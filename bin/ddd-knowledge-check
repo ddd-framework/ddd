@@ -1,0 +1,20 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * The knowledge gate of a package release: new public symbols are named by the skills, what the skills name exists.
+ * "vendor/bin/ddd-knowledge-check" in CI; "report" and "release" before the tag. Plain PHP: boots no kernel.
+ */
+
+use DDD\Tools\Knowledge\KnowledgeCheckCommandLine;
+
+if (PHP_VERSION_ID < 80300) {
+    fwrite(STDERR, "[ddd-knowledge-check] PHP 8.3 or newer is required\n");
+    exit(2);
+}
+
+require_once dirname(__DIR__) . '/tools/Knowledge/autoload.php';
+
+exit(KnowledgeCheckCommandLine::runFromCommandLine(array_slice($argv, 1), (string)getcwd()));

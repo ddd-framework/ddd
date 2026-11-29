@@ -1,6 +1,6 @@
 ---
 name: ddd-composer-update-version
-description: "Release DDD packages and move apps onto them: version only at release (PRs set none, entries under Unreleased), Conventional Commits, bump, tag (tags never moved), Packagist. Apps pin every mgamadeus/* to an exact version; release freeze with a maintenance branch from the pinned tag; hotfix = patch release, a Composer patch only as exception. Covers the platform-flag policy (apps pin config.platform.php, plain composer update -W; broad --ignore-platform-reqs poisons the lock), the vendor-copy cwd hazard (never release from vendor/mgamadeus), the module release order, the dependency-floor cascade, troubleshooting a version that does not land. Use when releasing any DDD package, merging a PR that set a version, pinning or moving an app's mgamadeus/* versions, a freeze or hotfix, running composer update in an app, choosing platform-req flags, propagating a fix through the module chain, or moving an app to Symfony 7.4."
+description: "Release DDD packages and move apps onto them: knowledge gate before every tag (ddd-knowledge-check, knowledge-check.md), version only at release (PRs set none, entries under Unreleased), Conventional Commits, bump, tag (tags never moved), Packagist. Apps pin every mgamadeus/* exactly; freeze = a maintenance branch from the pinned tag; hotfix = patch release, a Composer patch only as exception. Covers the platform-flag policy (apps pin config.platform.php, plain composer update -W; broad --ignore-platform-reqs poisons the lock), the vendor-copy hazard (never release from vendor/mgamadeus), the module release order, the dependency-floor cascade, troubleshooting a version not landing. Use when releasing any DDD package, the knowledge check fails, merging a PR that set a version, pinning or moving an app's mgamadeus/* versions, a freeze or hotfix, running composer update in an app, choosing platform-req flags, propagating a fix through the module chain, or moving an app to Symfony 7.4."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -113,7 +113,7 @@ v[0] = str(int(v[0]) + 1); v[1] = '0'; v[2] = '0'
 ```bash
 git add composer.json
 git commit -m "$(cat <<'EOF'
-Bump version to X.Y.Z
+chore(release): X.Y.Z
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
@@ -122,22 +122,40 @@ EOF
 
 If your environment specifies an exact `Co-Authored-By` trailer (e.g. in the system prompt), use that verbatim instead of the generic line above.
 
-If other files were changed alongside the version bump (e.g., AGENTS.md, skills, README), include them in the same commit with a descriptive message:
+The release commit carries the version files, the changelog heading and `knowledge-check.md`; feature and
+documentation changes are their own Conventional Commits before it:
 
 ```bash
-git add composer.json AGENTS.md .claude/ README.md
+git add composer.json CHANGELOG.md knowledge-check.md
 git commit -m "$(cat <<'EOF'
-Add documentation and bump version to X.Y.Z
-
-- Add AGENTS.md with module architecture documentation
-- Add Claude Code skills for AI-assisted development
-- Update README with comprehensive examples
-- Bump version to X.Y.Z
+chore(release): X.Y.Z
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
+
+### Step 5a: Knowledge gate (before the tag, every package)
+
+No version is tagged before its knowledge is complete. In order:
+
+1. **With the feature:** the change updates the skill, reference or README that documents the behaviour (the same
+   commit; a handoff names its documentation delta).
+2. **Knowledge pass:** a session that did not build the change (a fresh one) gets the release's changelog entries and
+   the diff since the last tag, and runs `vendor/bin/ddd-knowledge-check report`. It fills in `knowledge-check.md`:
+   each changelog entry → the skill or reference that teaches it; new skill or update of an existing one (its
+   `description` triggers, the limits of `ddd-skill-creator`); stale knowledge removed — renamed or deleted symbols,
+   contradictions, sections that no longer hold, also in packages that link here.
+3. **Trigger questions:** 1–2 typical questions per feature; a fresh session must pick the right skill. The questions
+   and the skill picked go into `knowledge-check.md`.
+4. **Gate:** `vendor/bin/ddd-knowledge-check release` passes — every public symbol new since the last tag is named by
+   the knowledge (or left out with a reason in `knowledge-check.json`), every symbol and link the knowledge names
+   exists, `knowledge-check.md` names this version and has no `MISSING` / `TODO`. Commit `knowledge-check.md` with the
+   release commit. Red means no tag. The CI of every package runs `vendor/bin/ddd-knowledge-check` on `main`, so the
+   tag waits for that job as for the tests.
+
+Core has no CI: run `bin/ddd-knowledge-check release` in Core before its tag. Tool, settings and what counts:
+README › "Knowledge check of packages (release gate)".
 
 ### Step 5: Push and Tag
 
@@ -160,7 +178,9 @@ Packagist usually updates within a few minutes after the tag push.
 
 ## Complete One-Liner (Patch Bump)
 
-For a quick patch release after changes are already committed:
+For a quick patch release after changes are already committed. It bumps and tags in one go, so it skips the knowledge
+gate: a package release stops after the bump, passes Step 5a (`knowledge-check.md` for the new version committed,
+`ddd-knowledge-check release` green) and only then tags.
 
 ```bash
 NEW_VERSION=$(python3 -c "
@@ -171,7 +191,7 @@ v[-1] = str(int(v[-1]) + 1)
 d['version'] = '.'.join(v)
 with open('composer.json', 'w') as f: json.dump(d, f, indent=4, ensure_ascii=False); f.write('\n')
 print(d['version'])
-") && git add composer.json && git commit -m "Bump version to $NEW_VERSION
+") && git add composer.json && git commit -m "chore(release): $NEW_VERSION
 
 Co-Authored-By: Claude <noreply@anthropic.com>" && git push && git tag "v$NEW_VERSION" && git push origin "v$NEW_VERSION" && echo "Released v$NEW_VERSION"
 ```
@@ -279,6 +299,8 @@ See the `ddd-module-orchestrator` skill for the complete module ecosystem, depen
 
 ## Rules
 
+- **No tag before the knowledge gate passes** (Step 5a): `ddd-knowledge-check release` green, `knowledge-check.md`
+  complete for the version, filled in by a session that did not build the change.
 - **Only the release sets a version.** A pull request (and every change that is not the release) leaves
   `composer.json` / `package.json` `version` alone and writes its changelog entry under `## Unreleased`; the release
   bumps the version, renames `## Unreleased` to it and tags. Merging a PR that set a version anyway: keep `main`'s

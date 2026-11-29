@@ -518,6 +518,7 @@ Without the gate, a caller asking for "lite Entity without `setting`" pays an N-
 | Vendor skill links (bin) | `bin/ddd-link-skills`, `tools/SkillLinks/VendorSkillLinker.php` |
 | Server messages of packages (bin) | `bin/ddd-server-messages`, `tools/ServerMessages/ServerMessagesManifest.php`; a package's `i18n/server-messages.json`, README › "Server messages of packages (text export)" |
 | Renames of packages (bin) | `bin/ddd-renames`, `tools/Renames/` (`RenamesCommandLine`, `RenameMatcher`, `renames.schema.json`); a package's `renames.json`, the app's `.ddd-renames.json`; README › "Renames of packages (machine-readable)" |
+| Knowledge check of packages (bin) | `bin/ddd-knowledge-check`, `tools/Knowledge/` (`KnowledgeCheckCommandLine`, `KnowledgeCoverage`, `KnowledgeConsistency`, `KnowledgeCodeIndex`, `KnowledgeText`, `KnowledgeSettings`, `KnowledgeExceptions`, `KnowledgeSymbols`, `KnowledgeGit`, `KnowledgeDirectoryFilter`); a package's `knowledge-check.json` and `knowledge-check.md`; README › "Knowledge check of packages (release gate)" |
 | DDDBundle | `src/DDDBundle.php` |
 | DDDKernel | `src/Symfony/Kernels/DDDKernel.php` |
 | Untrusted-input helpers | `src/Infrastructure/Untrusted/`, `src/Infrastructure/Services/GuardedHttpFetchService.php` |
@@ -859,7 +860,10 @@ When a patch arrives from a consuming application tagged for ingest into Core --
 2. **Refuse non-conforming patches before merging.** If the patch contains array-shaped public surface, out-parameters, or other convention violations, report them up-front with the proposed reshape and ask the user before applying. Faithful reproduction of bad work is bad work in the framework.
 3. **"The app already did it this way" is not a defense.** Consumer apps are downstream of framework standards, not above them. A consumer's vendor copy can be edited locally before the framework ingests it, but the framework only accepts conforming shapes.
 4. **PHP lint and Qodana catch syntactic errors, not convention violations.** Manual scan is mandatory until a PHPStan rule lives in the repo to automate it.
-5. **Pre-modified vendor copies are NOT automatically trustworthy.** When the user says "ingest the changes from `vendor/mgamadeus/ddd/`" they are delegating quality control. A `diff -rq` against Core shows what changed; reading each change against framework conventions is the ingest, not the copy.
+5. **A handoff names its documentation delta:** which skills, references and READMEs it changes, and why the rest
+   needs no change. A handoff without it is completed before the ingest; the knowledge gate catches only what slips
+   through.
+6. **Pre-modified vendor copies are NOT automatically trustworthy.** When the user says "ingest the changes from `vendor/mgamadeus/ddd/`" they are delegating quality control. A `diff -rq` against Core shows what changed; reading each change against framework conventions is the ingest, not the copy.
 
 **Historical precedent (do not repeat):** v2.18 shipped `array $sqlStatements`, `?array $collationChange`, `?array $expectedDiffSignaturesBySqlTableName`, `?array` return on `getTableSizeStats()`, `&$sizeMb` out-params on `isLargeTable()`, and `string[]` return on `detectCopyForcingOperations()`. All slipped through because the ingest reproduced the handoff doc verbatim instead of vetting it. v2.19 then had to break the wire shape to fix them (`{"elements":[{...}]}` instead of the previous flat arrays). The version-burn was paid by every frontend consumer and is exactly what this rule prevents.
 
@@ -887,6 +891,11 @@ These hold for every package of the framework (Core, the modules, the npm packag
    there and merge the fix forward into `main`. No permanent `N.x` branches.
 8. **Hotfix:** a patch release is the normal way; a temporary Composer patch in the application is the exception
    (skill `ddd-composer-update-version` › "Applications: exact pins, freezes, hotfixes").
+9. **No tag before the knowledge is complete.** A feature changes its skill, reference or README in the same change;
+   before the tag a knowledge pass by a session that did not build the change fills in `knowledge-check.md`, and
+   `vendor/bin/ddd-knowledge-check release` passes (new public symbols named by the knowledge, every named symbol
+   and link exists). `ddd-knowledge-check` runs in the CI of every package; red means no tag. Skill
+   `ddd-composer-update-version` › "Step 5a: Knowledge gate".
 
 ## Ingesting a Pull Request
 

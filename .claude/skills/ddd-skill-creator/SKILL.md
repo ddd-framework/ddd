@@ -1,6 +1,6 @@
 ---
 name: ddd-skill-creator
-description: Create, audit, and fix Claude Code skills (SKILL.md files) so they actually get discovered — the description is the ONLY routing signal a session sees, so every capability must surface there with literal "Use when" triggers. Covers the should-this-be-a-skill gate, naming and placement, the description formula with hard limits (1,024 chars max; no unquoted hash character — YAML silently truncates there; double-quote it when it contains a colon followed by a space), body structure and the 500-line budget, progressive disclosure via references/ and scripts/, frontmatter fields, behavioral fresh-session trigger tests, and a capability-vs-description gap audit for existing skills (grep with symlink dereferencing — app skill dirs are vendor symlinks). Use when creating a new skill, writing or fixing a skill description, auditing a skill that never triggers, checking a listing for truncated descriptions, or deciding whether something should be a skill at all.
+description: Create, audit, and fix Claude Code skills (SKILL.md files) so they get discovered — the description is the ONLY routing signal, so every capability must surface there with literal "Use when" triggers. Covers the should-this-be-a-skill gate, naming and placement, the description formula with hard limits (1,024 chars max; no unquoted hash character — YAML truncates there; double-quote it when it holds a colon followed by a space), body structure and the 500-line budget, progressive disclosure via references/ and scripts/, frontmatter fields, behavioral fresh-session trigger tests, a capability-vs-description gap audit for existing skills (grep -R — app skill dirs are vendor symlinks), and ddd-knowledge-check (named symbols and links must exist). Use when creating a new skill, writing or fixing a skill description, auditing a skill that never triggers, checking a listing for truncated descriptions, fixing a knowledge-check finding in a skill, or deciding whether something should be a skill at all.
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -108,6 +108,12 @@ Spec-portable fields (survive packaging/upload): `name`, `description`, `license
 1. **Trigger test:** in a FRESH session, say 3 realistic phrasings of the need (not the skill name). The skill should route each time. Skill edits apply live — no restart needed.
 2. **Chain of Verification** — re-read the draft asking: Does the description name every body capability? Would each trigger phrase actually occur to a user? Is anything only discoverable by reading the body? Does it overlap an existing skill's description? Do all paths exist? Is any code example self-contradictory with the rules stated above it?
 3. Run the mechanical validator from Step 2 (limits + hash rule) over the final file.
+4. Run `vendor/bin/ddd-knowledge-check` (`bin/ddd-knowledge-check` in Core) in the package root. The release gate reads
+   every skill: each inline code span outside fenced blocks that names a class, a member (`Class::method()`,
+   `Class::$property`, `Class::CONSTANT`) or an `app:` command must exist in the package or its dependencies, every
+   relative link must lead to a file, and every public symbol new since the last tag must be named somewhere. A made-up
+   example name goes into a fenced block, or into `consistencyExceptions` of `knowledge-check.json` with its reason.
+   Rules: README › "Knowledge check of packages (release gate)".
 
 ## Auditing an EXISTING skill
 
@@ -152,4 +158,4 @@ Spec-portable fields (survive packaging/upload): `name`, `description`, `license
 ## Cross-Reference
 
 - Shipping a new Core skill to apps (generated vendor skill links, release, propagation): `ddd-module-orchestrator`
-- Releasing the skill change as a package version: `ddd-composer-update-version`
+- Releasing the skill change as a package version: `ddd-composer-update-version` (Step 5a: knowledge gate)

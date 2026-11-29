@@ -594,6 +594,45 @@ vendor/bin/ddd-renames --format=json            # the same report for tools
 - **Application wiring:** run `vendor/bin/ddd-renames` after `composer update` (it lists what the update renamed),
   `--apply`, review the diff, commit it with `.ddd-renames.json`; add `vendor/bin/ddd-renames --check` to CI.
 
+### Knowledge check of packages (release gate)
+
+No package version is tagged before its knowledge (agent skills, references, READMEs) names what the release adds and
+no longer names what is gone. The Composer bin `ddd-knowledge-check` (plain PHP, no kernel) checks both:
+
+```bash
+vendor/bin/ddd-knowledge-check            # check = coverage + consistency; exit 1 on a finding (CI of every package)
+vendor/bin/ddd-knowledge-check report     # writes knowledge-check.md for the release
+vendor/bin/ddd-knowledge-check release    # before the tag: check, and knowledge-check.md is complete for this version
+```
+
+- **coverage** — every public symbol new since the last `v*` tag (`--since <ref>` to choose): classes, interfaces,
+  traits and enums of files added below `src/` and `tools/` (a console command counts by its `#[AsCommand]` name), new console
+  command names, new names of a `public-api.json` (or, without one, of the `src/**/index.ts` files of an npm package)
+  and new `exports` subpaths of a `package.json`. Each must be named as a word in the knowledge: `.claude/skills/**`,
+  `README.md`, `AGENTS.md`, `docs/`, the READMEs of `web/`, `renderer/`, `runner/`. Generated models (`DB*Model`) and
+  DB repositories are left out.
+- **consistency** — every inline code span of the knowledge outside fenced code blocks that names a class-like symbol
+  (`ObjectStorageService`, `DDD\Domain\…`), a member (`S3CompatibleObjectStorage::saveObjectToFile()`,
+  `KnowledgeSettings::$knowledgePaths`, `Cache::CACHE_TTL_ONE_HOUR`; inherited members and trait members count) or an `app:` console command exists in the
+  package, its `vendor/` or its installed `@mgamadeus/*` npm packages; every relative link leads to a file. Wire names
+  in string literals of the package's own code (a widget's `WIDGET_TYPE`) count as existing.
+- **knowledge-check.md** (`report`) — the version, the changelog entries of the release, every new symbol with the
+  knowledge file that names it, and the knowledge pass to fill in: skills new or updated with their `description`
+  triggers, references, stale knowledge removed (also in packages that link here), trigger questions. `release` fails
+  while it names another version or holds `MISSING` / `TODO`.
+
+What a package leaves out, it lists with the reason in `knowledge-check.json` at its root:
+
+```json
+{
+    "knowledgePaths": ["docs"],
+    "coverageExceptions": [{"pattern": "*RequestDto", "reason": "request DTOs are documented by their route"}],
+    "consistencyExceptions": [{"pattern": "Notes*", "reason": "example classes of the templates"}]
+}
+```
+
+Patterns are shell globs over the symbol; an entry without a reason is refused.
+
 ### Untrusted Input
 
 Bytes and strings the server did not produce are never executed or interpreted as code. Core ships the helpers

@@ -302,7 +302,9 @@ EOF
 
 ### 3. Bump Version + Tag + Push
 
-Use the `ddd-composer-update-version` skill for the full process.
+Use the `ddd-composer-update-version` skill for the full process. No tag before its knowledge gate (Step 5a) passes:
+`vendor/bin/ddd-knowledge-check release` green and `knowledge-check.md` filled in by a session that did not build the
+change.
 
 ### 4. Propagate to Dependent Modules
 
@@ -354,7 +356,7 @@ When updating AGENTS.md, skills, or README across multiple modules:
 
 1. **Study current state** -- check line counts and content of AGENTS.md, skills, README in each module
 2. **Make changes** -- edit files directly in each module's directory
-3. **Commit + Release each** -- process in dependency order, bump version, push, tag
+3. **Commit + Release each** -- process in dependency order, bump version, knowledge gate, push, tag
 4. **Propagate** -- `composer update` in dependents after each release
 
 ---
@@ -367,6 +369,9 @@ When updating AGENTS.md, skills, or README across multiple modules:
 - **Consumers never patch `mgamadeus/*`.** No cweagans `extra.patches`, no hand-edited `vendor/mgamadeus/` files in a consuming app. A DDD bug is fixed in the DDD repo and released as a patch version; the app updates. An unavoidable short-lived workaround lives in APP code with a TODO naming the target release — never in `vendor/`. A patch found in an app is an ingest candidate: upstream it, release, then the app drops the patch.
 - **Always commit `composer.lock`** changes in modules after dependency updates
 - **Never force-push tags** unless explicitly asked
+- **Knowledge gate in every package:** each package's CI runs `vendor/bin/ddd-knowledge-check`; a release commits its
+  `knowledge-check.md` and is tagged only when `ddd-knowledge-check release` passes (README › "Knowledge check of
+  packages (release gate)"). A package without the CI job adds it with its next release.
 - **Tag format:** `v` prefix required (e.g., `v2.10.12`) -- Packagist matches `v*` pattern
 - **Version in `composer.json`** must match tag (without `v` prefix)
 - **Co-Authored-By** header required on all commits — use the exact trailer your harness specifies for the current model (the templates above show the generic form)
