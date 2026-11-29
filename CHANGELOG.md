@@ -2,6 +2,14 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **S3 reads stream without a local copy.** `S3CompatibleObjectStorage::saveObjectToFile()` and `readObjectChunks()`
+  read the object through a presigned GET with the store's HTTP client and an unbuffered response
+  (`streamObjectBody()`, `readStreamedBodyChunks()`, `STREAM_URL_SECONDS`): no response buffer and no php://temp copy
+  of the body any more. A range answered with 200 is an exception; a reader that stops early cancels the request.
+  Signatures unchanged. Applications: a store or proxy that refuses presigned GETs now fails reads.
+
 ## 3.49.2
 
 - Docs only: release rules of all DDD packages in `AGENTS.md` ("Release Rules"), the contributor side in every

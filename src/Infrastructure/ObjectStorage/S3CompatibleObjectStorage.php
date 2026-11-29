@@ -18,6 +18,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\RetryableHttpClient;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Symfony\Contracts\HttpClient\ResponseInterface;
 use Throwable;
 
 /**
@@ -44,6 +45,8 @@ class S3CompatibleObjectStorage implements StreamingObjectStorage, ParallelReada
     public const int MULTIPART_COPY_PART_BYTES = 1073741824;
     /** Keys per DeleteObjects request */
     public const int MAX_KEYS_PER_DELETE = 1000;
+    /** @var int How long the signed GET of a streamed read is valid (checked when the request starts, not while the body flows) */
+    public const int STREAM_URL_SECONDS = 900;
     public const int HTTP_STATUS_NOT_FOUND = 404;
     public const int HTTP_STATUS_CONFLICT = 409;
     public const int HTTP_STATUS_PRECONDITION_FAILED = 412;
@@ -281,32 +284,93 @@ class S3CompatibleObjectStorage implements StreamingObjectStorage, ParallelReada
         }
     }
 
+    /**
+     * The object streamed straight into the file: the file is the only local copy ({@see streamObjectBody()}). Through
+     * async-aws' body the object lay on the local disk twice more (the HTTP client's response buffer and the copy
+     * `ResultStream::getChunks()` keeps in php://temp), so a 1 GB object filled 3 GB of a worker's temporary disk.
+     */
     public function saveObjectToFile(string $key, string $filePath): bool
     {
-        try {
-            $getObjectOutput = $this->getS3Client()->getObject([
-                'Bucket' => $this->objectStorageSettings->bucket,
-                'Key' => $this->getStorageKey($key),
-            ]);
-            $fileHandle = @fopen($filePath, 'wb');
-            if ($fileHandle === false) {
-                throw new InternalErrorException('cannot write ' . $filePath);
-            }
-            try {
-                foreach ($getObjectOutput->getBody()->getChunks() as $chunk) {
-                    fwrite($fileHandle, $chunk);
-                }
-            } finally {
-                fclose($fileHandle);
-            }
-            return true;
-        } catch (NoSuchKeyException) {
+        $bodyChunks = $this->streamObjectBody($key);
+        if ($bodyChunks === null) {
             return false;
-        } catch (Throwable $throwable) {
-            if ($this->getHttpStatusCode($throwable) === self::HTTP_STATUS_NOT_FOUND) {
-                return false;
+        }
+        $fileHandle = @fopen($filePath, 'wb');
+        if ($fileHandle === false) {
+            throw $this->createStorageException('get', $key, new InternalErrorException('cannot write ' . $filePath));
+        }
+        try {
+            foreach ($bodyChunks as $bodyChunk) {
+                if (fwrite($fileHandle, $bodyChunk) !== strlen($bodyChunk)) {
+                    throw new InternalErrorException('cannot write ' . $filePath . ' (disk full?)');
+                }
             }
+        } catch (Throwable $throwable) {
             throw $this->createStorageException('get', $key, $throwable);
+        } finally {
+            fclose($fileHandle);
+        }
+        return true;
+    }
+
+    /**
+     * The body of an object (or of a byte range) as it arrives, without a local copy: a signed GET with the store's HTTP
+     * client and `buffer: false`, read chunk by chunk. Null when the object is missing; empty when the range cannot be
+     * satisfied. The status is known when this returns; the body is read while the caller iterates.
+     *
+     * @return iterable<string>|null
+     */
+    protected function streamObjectBody(string $key, ?ObjectStorageByteRange $byteRange = null): ?iterable
+    {
+        try {
+            $httpClient = $this->createHttpClient() ?? $this->createBaseHttpClient();
+            $response = $httpClient->request('GET', $this->createTemporaryUrl($key, self::STREAM_URL_SECONDS), [
+                'buffer' => false,
+                'headers' => $byteRange !== null ? ['Range' => $byteRange->toRangeHeaderValue()] : [],
+            ]);
+            $statusCode = $response->getStatusCode();
+        } catch (Throwable $throwable) {
+            throw $this->createStorageException('stream', $key, $throwable);
+        }
+        if ($statusCode === self::HTTP_STATUS_NOT_FOUND) {
+            return null;
+        }
+        if ($statusCode === self::HTTP_STATUS_RANGE_NOT_SATISFIABLE) {
+            return [];
+        }
+        if ($statusCode !== 200 && $statusCode !== 206) {
+            $response->cancel();
+            throw $this->createStorageException('stream', $key, new InternalErrorException('HTTP status ' . $statusCode));
+        }
+        if ($byteRange !== null && $statusCode !== 206) {
+            // a store that ignores the range would put the whole object into the caller's 206 answer
+            $response->cancel();
+            throw $this->createStorageException('stream', $key, new InternalErrorException('the store answered ' . $statusCode . ' to a range request'));
+        }
+        return $this->readStreamedBodyChunks($httpClient, $response);
+    }
+
+    /**
+     * The chunks of a streamed response as they arrive. A caller that stops early (a client that went away) cancels
+     * the response, so the rest of the object is not fetched.
+     *
+     * @return \Generator<string>
+     */
+    protected function readStreamedBodyChunks(HttpClientInterface $httpClient, ResponseInterface $response): \Generator
+    {
+        $isComplete = false;
+        try {
+            foreach ($httpClient->stream($response) as $chunk) {
+                $content = $chunk->getContent();
+                if ($content !== '') {
+                    yield $content;
+                }
+            }
+            $isComplete = true;
+        } finally {
+            if (!$isComplete) {
+                $response->cancel();
+            }
         }
     }
 
@@ -615,30 +679,12 @@ class S3CompatibleObjectStorage implements StreamingObjectStorage, ParallelReada
 
     public function readObjectChunks(string $key, ?ObjectStorageByteRange $byteRange = null, int $chunkBytes = self::DEFAULT_CHUNK_BYTES): ?iterable
     {
-        $getObjectRequest = [
-            'Bucket' => $this->objectStorageSettings->bucket,
-            'Key' => $this->getStorageKey($key),
-        ];
-        if ($byteRange !== null) {
-            $getObjectRequest['Range'] = $byteRange->toRangeHeaderValue();
+        // the body as it arrives, no local copy of it ({@see streamObjectBody()})
+        $bodyChunks = $this->streamObjectBody($key, $byteRange);
+        if ($bodyChunks === null || $bodyChunks === []) {
+            return $bodyChunks;
         }
-        try {
-            $getObjectOutput = $this->getS3Client()->getObject($getObjectRequest);
-            // waits for the status and the headers only; the body is read chunk by chunk below
-            $getObjectOutput->resolve();
-        } catch (NoSuchKeyException) {
-            return null;
-        } catch (Throwable $throwable) {
-            $httpStatusCode = $this->getHttpStatusCode($throwable);
-            if ($httpStatusCode === self::HTTP_STATUS_RANGE_NOT_SATISFIABLE) {
-                return [];
-            }
-            if ($httpStatusCode === self::HTTP_STATUS_NOT_FOUND) {
-                return null;
-            }
-            throw $this->createStorageException('stream', $key, $throwable);
-        }
-        return ObjectStorageChunks::regroupChunks($getObjectOutput->getBody()->getChunks(), $chunkBytes);
+        return ObjectStorageChunks::regroupChunks($bodyChunks, $chunkBytes);
     }
 
     public function putObjectFromStream(string $key, mixed $stream, int $contentLength, ?string $contentType = null): void
