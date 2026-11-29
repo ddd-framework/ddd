@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.49.3
 
 - **S3 reads stream without a local copy.** `S3CompatibleObjectStorage::saveObjectToFile()` and `readObjectChunks()`
   read the object through a presigned GET with the store's HTTP client and an unbuffered response
