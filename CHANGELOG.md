@@ -2,6 +2,16 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## 3.50.0
+
+- **Knowledge gate of package releases.** The Composer bin `ddd-knowledge-check` (`tools/Knowledge/`, plain PHP):
+  `coverage` (every public symbol new since the last `v*` tag is named by a skill, reference or README), `consistency`
+  (every symbol, member, `app:` command and relative link the knowledge names exists), `report` (writes
+  `knowledge-check.md`), `release` (both, and `knowledge-check.md` complete for the version). Exceptions with their
+  reason in a package's `knowledge-check.json`. `AGENTS.md` › Release Rules 9 and Ingest Discipline 5 (a handoff names
+  its documentation delta); skill `ddd-composer-update-version` › Step 5a. Packages: add a CI job
+  `vendor/bin/ddd-knowledge-check` and no tag while it is red.
+
 ## 3.49.3
 
 - **S3 reads stream without a local copy.** `S3CompatibleObjectStorage::saveObjectToFile()` and `readObjectChunks()`
