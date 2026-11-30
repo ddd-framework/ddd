@@ -2,6 +2,12 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- docs: S3 streamed reads (presigned GET with the store's HTTP client, no async-aws retries), the `Quota` attribute and
+  the 429 as JSON, framework config defaults at the lowest priority, image metadata helpers and
+  `InMemoryRedisSentinelCache` in the skills; `ddd-files-specialist` names `copyFiles`.
+
 ## 3.50.0
 
 - **Knowledge gate of package releases.** The Composer bin `ddd-knowledge-check` (`tools/Knowledge/`, plain PHP):

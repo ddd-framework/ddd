@@ -1,9 +1,9 @@
 ---
 name: ddd-service-specialist
-description: "DDD services, business logic, QueryBuilder and rights in mgamadeus/ddd — vector/semantic search, Translatable fulltext, concurrency-safe atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers instantiation (container), find() caller-side vs in-service, the null-getService() fix, createQueryBuilder(true), PHPDoc @throws, update/delete overrides, junctions, async, throwErrors (enable/restore), utilities (Config, Cache locks, Encrypt, IssuesLogService, ObjectStorage: S3/R2, app drivers by config, basic vs full level, OAuth refresh refused vs failed). Use when creating services, writing custom queries or raw SQL for both databases, changing a JSON column atomically, implementing rights, vector or fulltext search, storing files or adding a storage driver, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
+description: "DDD services, business logic, QueryBuilder and rights in mgamadeus/ddd — vector/semantic search, Translatable fulltext, concurrency-safe atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers instantiation, find() caller-side vs in-service, createQueryBuilder(true), update/delete overrides, junctions, async, throwErrors (enable/restore), utilities (Config, Cache locks, Encrypt, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, basic vs full level, OAuth refresh refused vs failed). Use when creating services, writing custom queries or raw SQL for both databases, changing a JSON column atomically, implementing rights, vector or fulltext search, storing files or adding a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
 metadata:
   author: mgamadeus
-  version: "1.4.1"
+  version: "1.4.2"
   framework: mgamadeus/ddd
 ---
 
@@ -752,6 +752,11 @@ A file and a folder of the same name (`Common/Translations.php` beside `Common/T
 read: a key the file defines wins, any other key is looked up in the folder (same root, then lower roots). An
 application file still replaces the module file at the same path whole.
 
+Config roots, highest first: the application (`config/app/`), the modules, the framework's own `config/app/` (lowest
+priority; its defaults such as `Common.Quota`, `Common.TooManyRequestsJsonResponse`, `Common.AIBadgeStamp` are read
+since 3.49.0 — before, `DDDBundle` registered a directory below `src/` and they were never loaded). A file at a higher
+root replaces the lower file at the same path whole: copy every key you keep.
+
 ### Caching
 
 ```php
@@ -798,6 +803,11 @@ try {
     $cache->releaseLock("import.{$importId}", $lockToken);
 }
 ```
+
+**Tests without a Redis Sentinel:** `DDD\Testing\Cache\InMemoryRedisSentinelCache::installForCacheGroup()` puts an
+in-process double in place of the `redisSentinel` group (`Cache::instance(Cache::CACHE_GROUP_REDIS_SENTINEL)` answers
+it; no connection, every written and deleted key recorded), `restore()` puts back the instance and the environment's
+cache type. For an application test whose write path sends a cache DEL to the sentinel group.
 
 ### Encryption
 
@@ -886,8 +896,18 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   with `abortMultipartUpload()`). With these an application passes every byte through its backend: no presigned URL
   for clients, no CORS rule, no bucket lifecycle rule. Serving: `ObjectStorageStreamResponseDto`
   (`ddd-endpoint-specialist` › "Streamed downloads and uploads").
+- **Streamed reads on s3 (`S3CompatibleObjectStorage`):** `readObjectChunks()` and `saveObjectToFile()` read the
+  object through a presigned GET (`createTemporaryUrl()` for `STREAM_URL_SECONDS` = 900 s) with the store's HTTP client
+  and an unbuffered response (`streamObjectBody()`, chunks from `readStreamedBodyChunks()`): no response buffer and no
+  `php://temp` copy, so `saveObjectToFile()` leaves exactly one local copy (the target file). The status is known before
+  the first chunk: 404 → null, 416 → no chunks, a range answered with 200 (a store or proxy that ignores `Range`) or any
+  other status → exception. A caller that stops iterating early cancels the request (the rest is not fetched).
+  Consequences: a store or proxy that refuses presigned GETs (signature checks, a gateway without query-string auth)
+  now fails these reads although `getObjectContent()` still works; the async-aws retries below do not apply to them
+  (one GET; `timeoutSeconds` / `maxDurationSeconds` of the store still do). Override points: both methods are
+  `protected` (a store subclass can stream differently).
 - **Retries:** the s3 adapter does not retry itself — async-aws does: 3 retries with 1 s / 2 s / 4 s backoff on
-  transport errors, 429, 5xx and `SlowDown` / `Throttling` answers, for every method. `ObjectStorageService` passes the
+  transport errors, 429, 5xx and `SlowDown` / `Throttling` answers, for every call through the async-aws client (not the streamed reads above). `ObjectStorageService` passes the
   application logger, so each retry is logged at level **info** (`Try #n after …ms`). An `InternalErrorException`
   therefore means the backend kept failing for ~7 s: reduce the parallelism (fewer concurrent loads, presigned URLs
   for the browser) instead of adding a retry loop on top.
@@ -962,6 +982,21 @@ PNG or WebP for a target display (config `Common.AIBadgeStamp`). Only an applica
 publishes an AI image on a social platform; never by default, never for websites (CSS overlay), no jurisdiction rule
 in the package. Size from the target display, EXIF orientation honoured, JPEG quality and metadata kept, C2PA dropped
 with a warning: [references/ai-badge-stamp.md](references/ai-badge-stamp.md).
+
+### Image bytes: metadata and structure without Imagick
+
+Pure helpers in `DDD\Domain\Common\Entities\MediaItems` (no repository, no service, no Imagick), for code that
+re-encodes a picture and must not lose its marks:
+
+- `ImageMetadata::fromImageBytes($bytes)` reads EXIF, IPTC (IIM in Photoshop APP13) and XMP of a JPEG or PNG;
+  `buildImageBytesWithMissingMetadataInserted($targetBytes)` inserts every kind the target lacks, also across the two
+  formats; `isEmpty()`. C2PA (JPEG APP11, PNG `caBX`) is never read or copied: a re-encode breaks its signature. Holds
+  raw binary, never serialised or persisted (not a value object).
+- `ImageFileStructure::isJpeg()`, `isPng()`, `isEndingWhereItsImageEnds()` (a structurally complete JPEG or PNG, no
+  bytes appended), `listJpegSegmentsBeforeFirstScan()`, `listPngChunks()`.
+- `ExifOrientation` names the orientation values (`getKnownOrientationForReadValue()`, `isSideways()`).
+- Test fixtures for an application's tests: `DDD\Testing\MediaItems\ImageMarkFixtureBuilder` (EXIF / XMP / IPTC /
+  JUMBF segments and PNG chunks, inserted into a JPEG or PNG) and `ImageStructureWalker`.
 
 ### OAuth API client (`OauthHttpClientService`)
 

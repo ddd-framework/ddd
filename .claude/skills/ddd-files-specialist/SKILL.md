@@ -3,7 +3,7 @@ name: ddd-files-specialist
 description: "Builds and wires file sources in mgamadeus/ddd: files of any store (media library, attachments, a drive) behind one port, named by a reference <source>/<id>. Covers FileReference (names a FILE, never a record), FileReferences, the FileSource port (tag ddd.file_source, repository rights, audience per file, cap before the read, measured type/size/sha256), FileSourcesService (facts, content, previews, removeImageMetadata), FileAudience, FileFamily, the flow rule FileFlowPolicyService (FileFlowTarget, FileFlowDecision, the audience x target matrix, a host rule skeleton with consent and expiry), where each check sits (25 MB / 50 MP / edge 16-2048), FileSourcesControllerTrait, a source skeleton and checklist. Use when adding a file source, exposing stored files to the agent or the drive, a reference does not resolve, a file is not found for a caller, deciding who may copy a file where, replacing the flow rule, serving a file by reference, or rendering a picture of a stored file."
 metadata:
   author: mgamadeus
-  version: 1.1.0
+  version: 1.1.1
   framework: mgamadeus/ddd >= 3.48.0
 ---
 
@@ -303,7 +303,7 @@ The order the sinks run, for every file of a call (the drive's import and the ag
 | # | Check | Where | Answer when it fails |
 |---|---|---|---|
 | 1 | the reference names a registered source | `FileSourcesService::findFileReference()` / `resolveFileReference()` | not a reference (a path) / 400 |
-| 2 | the caller may write the destination | the sink first: the drive's write right on the space (`DriveImportsService`), a read-only mount (`saveDriveFile`) | 403 for the whole call |
+| 2 | the caller may write the destination | the sink first: the drive's write right on the space (`DriveImportsService`), a read-only mount (`copyFiles` of ddd-agents) | 403 for the whole call |
 | 3 | (agent, consent mount) the refusals known without bytes | the store's precheck (`AgentDriveSavePrecheck`, ddd-agents) runs steps 4–5 for every file | refused lines; those files are never put to the owner |
 | 4 | the caller may read the file (facts) | the source's `findFilesFacts()`, through its repository's read rights | left out / 404, same as an unknown id |
 | 5 | the file may go to this target | `FileFlowPolicyService::decideFileFlow()` — BEFORE any byte is read | `refusalReason` (a refused line, or 403) |

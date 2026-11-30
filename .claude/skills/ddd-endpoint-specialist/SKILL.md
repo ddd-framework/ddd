@@ -1,9 +1,9 @@
 ---
 name: ddd-endpoint-specialist
-description: "Create REST API controllers, DTOs, route attributes, error handling, and OpenAPI documentation in the mgamadeus/ddd framework — CRUD templates for the Admin/Client/Public/Batch audiences, request DTOs (path/query/body params, QueryOptions via DtoQueryOptions, file uploads via FileSetsDtoTrait), specialized response DTOs (Excel, PDF, ZIP, image, file download, HTML, redirect), GET caching via the RequestCache attribute with noCache bypass, request logging via LogRequest, multi-DTO merging, and Summary/Tag naming rules. Also explains autodocumentation: how DTOs/entities become the OpenAPI schema, MCP tool schema, and TypeScript SDK, the @var T[] docblock rule (never array<T>), the inert schema attributes (Enum, Length, ClassName), SharedRequestParameter, and fixing INVALID_ARGUMENT / HTTP 500 schema errors. Use when creating or modifying endpoints, DTOs, or controllers, returning file downloads, caching or logging a route, or debugging generated API/MCP/TS schemas."
+description: "Create REST API controllers, DTOs, route attributes, error handling, and OpenAPI documentation in mgamadeus/ddd — CRUD templates for the Admin/Client/Public/Batch audiences, request DTOs (path/query/body params, QueryOptions via DtoQueryOptions, file uploads via FileSetsDtoTrait), specialized response DTOs (Excel, PDF, ZIP, image, file download, HTML, redirect), GET caching via the RequestCache attribute with noCache bypass, request logging via LogRequest, rate limits via the Quota attribute (429 as JSON), multi-DTO merging, and Summary/Tag naming rules. Also explains autodocumentation: how DTOs/entities become the OpenAPI schema, MCP tool schema, and TypeScript SDK, the @var T[] docblock rule (never array<T>), the inert schema attributes (Enum, Length, ClassName), SharedRequestParameter, and fixing INVALID_ARGUMENT / HTTP 500 schema errors. Use when creating or modifying endpoints, DTOs, or controllers, returning file downloads, caching or logging a route, or debugging generated API/MCP/TS schemas."
 metadata:
   author: mgamadeus
-  version: "1.1.1"
+  version: "1.1.2"
   framework: mgamadeus/ddd
 ---
 
@@ -556,6 +556,23 @@ use DDD\Infrastructure\Exceptions\BadGatewayException;         // 502
 
 `throwErrors = true` auto-throws `NotFoundException` from `find()`, `BadRequestException` for validation.
 DTO validation is handled automatically by the framework before the controller method executes.
+
+### Rate limits: the `Quota` attribute and a 429 as JSON
+
+`DDD\Infrastructure\Quota\Quota` on a controller or action (method level overrides class level) names a quota type:
+`Quota('ai.message')`, `Quota('ai.generic', disabled: true)` (opt-out), `keyOverride` for
+`QuotaKeyStrategy::BY_CUSTOM`. `QuotaSubscriber` enforces the limiter groups `QuotaRegistry` maps for the type from
+`Common.Quota` (`cacheGroup`, `sharedGroups` appended to every type, `types` → groups with `keyBy`
+`QuotaKeyStrategy::BY_IP` / `BY_ACCOUNT` / `BY_LOCATION` / `BY_ACCOUNT_LOCATION` / `BY_CUSTOM`, `limits` per minute / hour
+/ day, optional `policy`); the first rejecting limiter answers 429 with `Retry-After`. The framework ships no types:
+an application defines them in `config/app/Common/Quota.php`, so a limit change never touches a controller.
+
+The 429 is Symfony's `TooManyRequestsHttpException`, which the framework's `ExceptionListener` does not convert (it
+converts DDD exceptions only): without more it becomes Symfony's HTML error page. `TooManyRequestsJsonResponseListener`
+(since 3.49.0) answers it as `{"error": "<message>"}` and keeps `Retry-After`, only on the path prefixes of
+`Common.TooManyRequestsJsonResponse` `pathPrefixes` (default none: nothing changes until the application names them in
+`config/app/Common/TooManyRequestsJsonResponse.php`); skipped with `?errors_as_json`. Other Symfony HTTP exceptions keep
+their response.
 
 ---
 
