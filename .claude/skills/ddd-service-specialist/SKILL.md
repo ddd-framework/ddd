@@ -1,6 +1,6 @@
 ---
 name: ddd-service-specialist
-description: "DDD services, business logic, QueryBuilder and rights in mgamadeus/ddd — vector/semantic search, Translatable fulltext, concurrency-safe atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers instantiation, find() caller-side vs in-service, createQueryBuilder(true), update/delete overrides, junctions, async, throwErrors (enable/restore), utilities (Config, Cache locks, Encrypt, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, basic vs full level, OAuth refresh refused vs failed). Use when creating services, writing custom queries or raw SQL for both databases, changing a JSON column atomically, implementing rights, vector or fulltext search, storing files or adding a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
+description: "DDD services, business logic, QueryBuilder and rights in mgamadeus/ddd — vector/semantic search, Translatable fulltext, concurrency-safe atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() caller-side vs in-service, createQueryBuilder(true), update/delete overrides, junctions, async, throwErrors, utilities (Config and its defaults, Cache locks, a Redis Sentinel test double, Encrypt, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, image EXIF/XMP kept on re-encode, OAuth refresh refused vs failed). Use when creating services, writing custom queries or raw SQL for both databases, changing a JSON column atomically, implementing rights, vector or fulltext search, storing files or adding a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
 metadata:
   author: mgamadeus
   version: "1.4.2"
@@ -806,8 +806,9 @@ try {
 
 **Tests without a Redis Sentinel:** `DDD\Testing\Cache\InMemoryRedisSentinelCache::installForCacheGroup()` puts an
 in-process double in place of the `redisSentinel` group (`Cache::instance(Cache::CACHE_GROUP_REDIS_SENTINEL)` answers
-it; no connection, every written and deleted key recorded), `restore()` puts back the instance and the environment's
-cache type. For an application test whose write path sends a cache DEL to the sentinel group.
+it; no connection, every key in `$writtenKeys` / `$deletedKeys`), `restore()` puts back the instance and the
+environment's cache type. For an application test whose write path sends a cache DEL to the sentinel group. Locks
+(`acquireLock()`) are not doubled: they fail loudly on the double instead of reaching the sentinels.
 
 ### Encryption
 
@@ -904,8 +905,8 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   other status → exception. A caller that stops iterating early cancels the request (the rest is not fetched).
   Consequences: a store or proxy that refuses presigned GETs (signature checks, a gateway without query-string auth)
   now fails these reads although `getObjectContent()` still works; the async-aws retries below do not apply to them
-  (one GET; `timeoutSeconds` / `maxDurationSeconds` of the store still do). Override points: both methods are
-  `protected` (a store subclass can stream differently).
+  (one GET; `timeoutSeconds` / `maxDurationSeconds` of the store still do). Override points: `streamObjectBody()` and
+  `readStreamedBodyChunks()` are `protected` (a store subclass can stream differently).
 - **Retries:** the s3 adapter does not retry itself — async-aws does: 3 retries with 1 s / 2 s / 4 s backoff on
   transport errors, 429, 5xx and `SlowDown` / `Throttling` answers, for every call through the async-aws client (not the streamed reads above). `ObjectStorageService` passes the
   application logger, so each retry is logged at level **info** (`Try #n after …ms`). An `InternalErrorException`
