@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.51.0
 
 - Added: `DDD\Testing\Modules\ShippedDoctrineModelsTestCase` — one subclass in every package suite
   (`getPackageRootDirectory()`) fails on a concrete DB repository whose `BASE_ORM_MODEL` names a model the package
