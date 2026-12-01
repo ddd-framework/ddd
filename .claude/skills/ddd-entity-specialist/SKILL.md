@@ -200,6 +200,10 @@ needs an int-only id, that is a ValueObject concern, not an Entity -- Entities k
 
 `DB{EntityName}Model.php` files are **auto-generated** from entity attributes. Never create, modify, or delete them manually.
 
+A package (Core, a module) still commits the generated models of its concrete DB repositories, generated with an empty
+table prefix (`app:generate-doctrine-models-for-entities`), because an application installed with `--no-scripts` never
+generates them; `DDD\Testing\Modules\ShippedDoctrineModelsTestCase` in the package suite fails on a missing one.
+
 ### NEVER Use `private` -- ALWAYS `protected`
 
 The `private` keyword **destroys extensibility** by preventing subclasses from overriding or accessing members. This is a DDD framework -- every class may be extended by consuming applications or modules. Properties, methods, constants -- ALL must be `protected` (or `public` where appropriate). **No exceptions, no edge cases, no "but this is internal".** If you write `private`, you are creating a wall that future developers cannot work around without forking the class.

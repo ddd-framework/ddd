@@ -21,9 +21,9 @@ use SplFileInfo;
  *       protected function getPackageRootDirectory(): string { return dirname(__DIR__); }
  *   }
  *
- * The repositories are read as source files (no class of the package is loaded): a file `DB*.php` below `src/` that
- * is not abstract and declares `BASE_ORM_MODEL = <Model>::class`. The model is resolved through the file's namespace
- * and `use` statements and must exist as a class (the package's autoloader is the suite's).
+ * The repositories are read as source files (no repository class is loaded): a file `DB*.php` below `src/` that is
+ * not abstract and declares `BASE_ORM_MODEL = <Model>::class`. The model is resolved through the file's namespace and
+ * `use` statements (grouped imports are not read) and must exist for the suite's autoloader (`class_exists()`).
  */
 abstract class ShippedDoctrineModelsTestCase extends TestCase
 {
@@ -84,9 +84,20 @@ abstract class ShippedDoctrineModelsTestCase extends TestCase
             return null;
         }
         $namedClass = $constantMatch[1];
-        if (str_contains($namedClass, '\\')) {
+        if (preg_match('/=\s*\\\\/', $constantMatch[0]) === 1) {
             return ltrim($namedClass, '\\');
         }
+        if (str_contains($namedClass, '\\')) {
+            [$firstSegment, $restOfName] = explode('\\', $namedClass, 2);
+            $resolvedFirstSegment = $this->resolveImportedName($sourceCode, $firstSegment);
+            return $resolvedFirstSegment . '\\' . $restOfName;
+        }
+        return $this->resolveImportedName($sourceCode, $namedClass);
+    }
+
+    /** A short name through the file's `use` statements, else below the file's namespace. */
+    protected function resolveImportedName(string $sourceCode, string $namedClass): string
+    {
         if (preg_match('/^use\s+([\w\\\\]+\\\\' . preg_quote($namedClass, '/') . ');/m', $sourceCode, $useMatch) === 1) {
             return $useMatch[1];
         }

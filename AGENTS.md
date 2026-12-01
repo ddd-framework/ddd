@@ -576,8 +576,9 @@ classes and config files override on purpose).
 
 **Shipped models:** a package commits the `DB*Model.php` of every concrete DB repository, generated with an empty table
 prefix (an application installed with `--no-scripts` never generates them). `DDD\Testing\Modules\ShippedDoctrineModelsTestCase`
-— one subclass in every package suite (`getPackageRootDirectory()` only) — fails on a repository whose
-`BASE_ORM_MODEL` names a class the package does not ship.
+— one subclass in every package suite (`getPackageRootDirectory()` only) — reads the non-abstract `DB*.php` files
+below `src/` as source and fails when the class their `BASE_ORM_MODEL` names (resolved through namespace and `use`)
+does not exist for the suite's autoloader.
 
 **Cuts and names:** a package owns ONE feature word, shown in every outward layer (package and repository name,
 module class, config path, console and env prefix, image, skill topic, package id); a domain is a functional area

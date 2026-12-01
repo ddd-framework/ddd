@@ -34,6 +34,10 @@ class ShippedDoctrineModelsTestCaseTest extends TestCase
         self::assertSame('Other\\Models\\DBLogModel', $checker->findNamedModelClassOf($imported));
         $qualified = "<?php\nnamespace Vendor\\Repo;\nclass DBLog extends DBEntity\n{\n    public const BASE_ORM_MODEL = \\Other\\DBLogModel::class;\n}\n";
         self::assertSame('Other\\DBLogModel', $checker->findNamedModelClassOf($qualified));
+        $partlyQualified = "<?php\nnamespace Vendor\\Repo;\nuse Other\\Models;\nclass DBLog extends DBEntity\n{\n    public const string BASE_ORM_MODEL = Models\\DBLogModel::class;\n}\n";
+        self::assertSame('Other\\Models\\DBLogModel', $checker->findNamedModelClassOf($partlyQualified));
+        $belowTheNamespace = "<?php\nnamespace Vendor\\Repo;\nclass DBLog extends DBEntity\n{\n    public const string BASE_ORM_MODEL = Logs\\DBLogModel::class;\n}\n";
+        self::assertSame('Vendor\\Repo\\Logs\\DBLogModel', $checker->findNamedModelClassOf($belowTheNamespace));
     }
 
     public function testAnAbstractRepositoryOrOneWithoutTheConstantNamesNoModel(): void
