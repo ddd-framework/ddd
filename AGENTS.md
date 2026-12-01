@@ -574,6 +574,11 @@ packages ship one class name or one `config/app/` file, or a package that declar
 them. It reads the source files (no kernel, no class loaded); the application is no package there (its same-path
 classes and config files override on purpose).
 
+**Shipped models:** a package commits the `DB*Model.php` of every concrete DB repository, generated with an empty table
+prefix (an application installed with `--no-scripts` never generates them). `DDD\Testing\Modules\ShippedDoctrineModelsTestCase`
+— one subclass in every package suite (`getPackageRootDirectory()` only) — fails on a repository whose
+`BASE_ORM_MODEL` names a class the package does not ship.
+
 **Cuts and names:** a package owns ONE feature word, shown in every outward layer (package and repository name,
 module class, config path, console and env prefix, image, skill topic, package id); a domain is a functional area
 packages share. An organ of the agent is `ddd-agent-<word>`. Agent skills are `<Topic>.<Feature>` (never an audience

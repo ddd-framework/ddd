@@ -195,7 +195,10 @@ config below `config/app/<Domain>/<Feature>/`, and returns those prefixes from `
 module suite and host suite runs one subclass of `DDD\Testing\Modules\ModuleNamespacesTestCase` (only
 `getProjectDirectory()`); it fails on a class name or a `config/app/` file shipped by two installed packages and on a
 class outside the declared prefixes. A shared config file kept during a move goes into `getAcceptedSharedConfigFiles()`,
-a list that only shrinks.
+a list that only shrinks. Every package suite also runs one subclass of
+`DDD\Testing\Modules\ShippedDoctrineModelsTestCase` (only `getPackageRootDirectory()`): a package commits the
+`DB*Model.php` of every concrete DB repository (empty table prefix), since an application installed with `--no-scripts`
+never generates them.
 
 ### npm-only packages of the ecosystem
 

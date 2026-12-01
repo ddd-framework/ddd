@@ -2,6 +2,13 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- Added: `DDD\Testing\Modules\ShippedDoctrineModelsTestCase` — one subclass in every package suite
+  (`getPackageRootDirectory()`) fails on a concrete DB repository whose `BASE_ORM_MODEL` names a model the package
+  does not ship. A package installed without its post-update scripts (`--no-scripts`) has only the models it commits.
+  Nothing changes for applications.
+
 ## 3.50.1
 
 - docs: S3 streamed reads (presigned GET with the store's HTTP client, no async-aws retries), the `Quota` attribute and

@@ -101,7 +101,8 @@ to that package — ask for it there. Core ships no agent part; tools for Core's
 5. `Agent.UI`: implement the screen catalog port on the server and the four client adapters (ddd-admin-ui ships
    adapters for an admin built from its blocks).
 6. Document know-how goes into preloaded sandbox content, not into document skills of its own.
-7. Run the skill lint, `ModuleNamespacesTestCase` and the package suites in its own suite from the first commit.
+7. Run the skill lint, `ModuleNamespacesTestCase`, `ShippedDoctrineModelsTestCase` and the package suites in its own
+   suite from the first commit.
 
 ## 9. Anti-patterns
 
@@ -128,5 +129,6 @@ to that package — ask for it there. Core ships no agent part; tools for Core's
 | `skillPackages.php` names classes only | the same |
 | a right a skill requires is on every package it binds | the same |
 | no two packages own one namespace, no class outside the declared ones | Core `ModuleNamespacesTestCase` |
+| every concrete DB repository ships the model its `BASE_ORM_MODEL` names | Core `ShippedDoctrineModelsTestCase` |
 
 Older names go into `AI.skillLintAllowList`, a list that only shrinks.
