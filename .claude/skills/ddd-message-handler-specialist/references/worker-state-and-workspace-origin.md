@@ -32,7 +32,11 @@ swallow the next message's writes. A transaction that was already open before th
 - Default query options a job set — in place, through `setDefaultQueryOptions()` or a snapshot it never restored —
   are gone in the next job; defaults the application set while booting stay (the first reset of a process takes them
   as the baseline; a class first touched in a job goes to its attribute defaults). Still scope a change inside a job
-  with snapshot/restore: the reset is per job, not per call.
+  with snapshot/restore: the reset is per job, not per call. The registry knows each class that composes
+  `QueryOptionsTrait` (its storage is a trait static) and goes through the trait's
+  `copyDefaultQueryOptionsOfStorage()` / `replaceDefaultQueryOptionsOfStorageForNewJob()` (clones, snapshots
+  dropped); `resetDefaultQueryOptionsForNewJob()` (back to the attribute defaults) only for a class not in the
+  baseline. A handler that opts out of the reset also keeps the defaults of the job before.
 
 **A handler leaves no service state behind.** Container services are shared across messages. The framework resets
 between two consumed messages — independent of the opt-outs above — `throwErrors` of every instantiated DDD service to

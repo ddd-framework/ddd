@@ -424,7 +424,8 @@ Two layers sit above it, and they behave differently:
 
 **Every framework write forgets the row** — `update()` / `insert()` (also of a copy that is not the registry's
 instance), `updatePartialIgnoringRights()`, `delete()`, `DatabaseRepoEntitySet::batchUpdate()`: the registry drops
-every entry of the row and the cached sets of its repository, and the row's managed Doctrine model is detached. A
+every entry of the row and the cached sets of its repository. `update()` / `insert()` and the partial write also detach
+the row's managed Doctrine model (`delete()` removes it through the unit of work; `batchUpdate()` detaches the models of the rows with an id). A
 process reads its own writes. **Your own SQL write** (a compare-and-set `UPDATE … WHERE id = ? AND status = ?`) does
 the same after it: `DoctrineEntityRegistry::getInstance()->forgetEntity(DBThing::class, $id);` — the repo class the
 row's `find()` runs on (`forgetSetsOfRepoClass()` when only sets may change). Not reached: extended-cache entries

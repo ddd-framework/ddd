@@ -8,7 +8,7 @@ Notes on what applications must do after an upgrade. Every release is described 
   registry entry of a row (any find query: rights, translation, select) and every cached set of its repository; the
   registry indexes keys by repository and id when it adds them (emptied with the registry). Called by `update()` /
   `insert()` (also of a copy that is not the registry's instance), `updatePartialIgnoringRights()`, `delete()` and
-  `DatabaseRepoEntitySet::batchUpdate()`; a full write also detaches the row's managed Doctrine model
+  `DatabaseRepoEntitySet::batchUpdate()`; a full write and a batch write also detach the rows' managed Doctrine models
   (`detachManagedOrmInstanceOfRow()` moved to `DatabaseRepoEntity`). An application's own SQL write of a row (a
   compare-and-set) calls `forgetEntity()` after it. `forgetSetsOfRepoClass()` for batch writes; `add()` takes the id of
   a cached "not found". Cost: after a write, the next find of the row and of the repository's sets reads the database.

@@ -39,7 +39,7 @@ The message class, the handler class and the service method behind them. Transpo
 - `logIssue(Throwable, AppMessage, ?string)` -- comprehensive exception logging with message payload
 - `extractMessagePayload(AppMessage)` -- extracts scalar properties for JSON logging
 - `RESET_WORKER_STATE_BEFORE_JOB` (const, default `true`) -- a consumed job starts on fresh process state; override with `false` on a handler that deliberately keeps warm state across messages
-- `resetWorkerStateForNewJob()` (static) -- the ONE fresh-state implementation: Doctrine unit of work cleared, every DB connection without an active transaction closed (lazy reconnect = fresh session/snapshot), `DoctrineEntityRegistry::clear()` + `VirtualEntityRegistry::clear()`; run by the core `FreshWorkerStateMiddleware` before every message with a `ReceivedStamp`
+- `resetWorkerStateForNewJob()` (static) -- the ONE fresh-state implementation: Doctrine unit of work cleared, every DB connection without an active transaction closed (lazy reconnect = fresh session/snapshot), `DoctrineEntityRegistry::clear()` + `VirtualEntityRegistry::clear()`, the default query options of every class put back to their state before the first job (`DefaultQueryOptionsRegistry::restoreDefaultQueryOptionsForNewJob()`); run by the core `FreshWorkerStateMiddleware` before every message the Worker consumed (`ConsumedByWorkerStamp`)
 - `renewDatabaseConnection()` (static) -- the connection part alone (`EntityManagerFactory::renewAllConnections()`), fail-soft; agent loops call it before every tool call
 
 ## Prefer IDs in Message Payload
