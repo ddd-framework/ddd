@@ -161,6 +161,26 @@ class DatabaseModel extends ValueObject
     }
 
     /**
+     * Whether a relation to the class gets a foreign key: the class declares a database repository (`DB` or
+     * `LEGACY_DB`). An entity served only by ARGUS or another deployment (`LazyLoadRepo::REMOTE`) is no table of this
+     * application; a relation to it keeps only its id column.
+     *
+     * @param string $entityClassName
+     * @return bool
+     */
+    public static function hasDatabaseRelatedRepo(string $entityClassName): bool
+    {
+        foreach (ReflectionClass::instance($entityClassName)->getAttributes(LazyLoadRepo::class, ReflectionAttribute::IS_INSTANCEOF) as $repoAttribute) {
+            /** @var LazyLoadRepo $repoAttributeInstance */
+            $repoAttributeInstance = $repoAttribute->newInstance();
+            if (in_array($repoAttributeInstance->repoType, LazyLoadRepo::DATABASE_REPOS, true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * The entity class a relation property's foreign key points to: the `entityClassName` of its `#[LazyLoad]` when it
      * names a subclass of the declared type (as lazy loading resolves it, see `LazyLoadTrait::getRepoClass()`), else
      * the declared type — each as the application's class of it when that declares repositories of its own
@@ -506,16 +526,8 @@ class DatabaseModel extends ValueObject
                     $propertyLazyLoadEntityClassName
                 );
                 $foreignClassReflectionClass = ReflectionClass::instance((string)$foreignClassName);
-                $hasDBRelatedRepo = false;
-                foreach ($foreignClassReflectionClass->getAttributes(LazyLoadRepo::class, ReflectionAttribute::IS_INSTANCEOF) as $repoAttribute) {
-                    /** @var LazyLoadRepo $repoAttributeInstance */
-                    $repoAttributeInstance = $repoAttribute->newInstance();
-                    if (in_array($repoAttributeInstance->repoType, LazyLoadRepo::DATABASE_REPOS)) {
-                        $hasDBRelatedRepo = true;
-                    }
-                }
-                // we create foreign keys only for Entities which have a DB related repo (we skip Argus only Entities)
-                if (!$hasDBRelatedRepo) {
+                // we create foreign keys only for Entities which have a DB related repo (we skip Argus or REMOTE only Entities)
+                if (!static::hasDatabaseRelatedRepo((string)$foreignClassName)) {
                     continue;
                 }
                 $foreignClassWithNamespace = $foreignClassReflectionClass->getClassWithNamespace();

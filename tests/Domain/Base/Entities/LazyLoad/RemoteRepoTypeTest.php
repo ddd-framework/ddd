@@ -6,8 +6,10 @@ namespace DDD\Tests\Domain\Base\Entities\LazyLoad;
 
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
+use DDD\Domain\Base\Repo\DB\Database\DatabaseModel;
 use DDD\Infrastructure\Reflection\ReflectionClass;
 use DDD\Tests\Domain\Base\Entities\LazyLoad\Fixtures\HolderOfRemoteRelations;
+use DDD\Tests\Domain\Base\Entities\LazyLoad\Fixtures\RemoteHostedRecord;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -38,5 +40,11 @@ class RemoteRepoTypeTest extends TestCase
 
         self::assertNull(DatabaseColumn::createFromReflectionProperty($reflectionClass, $reflectionClass->getProperty('remoteHostedRecord')));
         self::assertNotNull(DatabaseColumn::createFromReflectionProperty($reflectionClass, $reflectionClass->getProperty('remoteHostedRecordId')));
+    }
+
+    public function testARemoteOnlyEntityGetsNoForeignKeyADatabaseEntityDoes(): void
+    {
+        self::assertFalse(DatabaseModel::hasDatabaseRelatedRepo(RemoteHostedRecord::class));
+        self::assertTrue(DatabaseModel::hasDatabaseRelatedRepo(HolderOfRemoteRelations::class));
     }
 }
