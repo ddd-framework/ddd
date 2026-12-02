@@ -10,6 +10,7 @@
 
 namespace DDD\Infrastructure\Libs;
 
+use DDD\DDDBundle;
 use HTMLPurifier;
 use HTMLPurifier_AttrDef_CSS_Length;
 use HTMLPurifier_AttrDef_CSS_Multiple;
@@ -19,6 +20,7 @@ use libphonenumber\NumberParseException;
 use libphonenumber\PhoneNumberFormat;
 use libphonenumber\PhoneNumberUtil;
 use stdClass;
+use Throwable;
 
 define('_is_utf8_split', 5000);
 
@@ -242,6 +244,34 @@ class Datafilter
     }
 
     /**
+     * A writable directory for HTMLPurifier's definition cache: `htmlpurifier` below the kernel's cache directory, else
+     * below the system temp directory; null when neither can be created (the purifier then runs without that cache).
+     */
+    public static function findWritablePurifierSerializerPath(): ?string
+    {
+        $candidateBaseDirectories = [];
+        try {
+            $candidateBaseDirectories[] = (string)DDDBundle::getContainer()->getParameter('kernel.cache_dir');
+        } catch (Throwable) {
+            // no booted kernel (a plain script, a unit test): the temp directory only
+        }
+        $candidateBaseDirectories[] = sys_get_temp_dir();
+        foreach ($candidateBaseDirectories as $candidateBaseDirectory) {
+            if ($candidateBaseDirectory === '') {
+                continue;
+            }
+            $serializerPath = rtrim($candidateBaseDirectory, '/') . '/htmlpurifier';
+            if (!is_dir($serializerPath)) {
+                @mkdir($serializerPath, 0775, true);
+            }
+            if (is_dir($serializerPath) && is_writable($serializerPath)) {
+                return $serializerPath;
+            }
+        }
+        return null;
+    }
+
+    /**
      * @param array $customDefinitions
      *
      * Example of $customDefinitions structure:
@@ -270,6 +300,14 @@ class Datafilter
         $config->set('HTML.Doctype', 'HTML 4.01 Transitional');
         $config->set('HTML.DefinitionID', $customDefinitions['definition_id'] ?? 'default');
         $config->set('HTML.DefinitionRev', $customDefinitions['definition_rev'] ?? 1);
+        // the definition cache goes to a writable directory: its default lies below vendor/, read-only in an image,
+        // where every purify() call wrote a "not writable" warning and nothing was cached
+        $purifierSerializerPath = static::findWritablePurifierSerializerPath();
+        if ($purifierSerializerPath !== null) {
+            $config->set('Cache.SerializerPath', $purifierSerializerPath);
+        } else {
+            $config->set('Cache.DefinitionImpl', null);
+        }
 
         // Explicitly restrict URL schemes. This prevents javascript:, vbscript:, data: etc.
         // (If you ever need data:image/... for inline images, it must be added consciously.)
