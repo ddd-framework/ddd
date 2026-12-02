@@ -94,6 +94,7 @@ trait QueryOptionsTrait
         }
         $queryOptions = new AppliedQueryOptions($queryOptionsAttributeInstance, $className);
         self::$defaultQueryOptions[$className] = $queryOptions;
+        DefaultQueryOptionsRegistry::noteStorageClass(self::class);
         return $queryOptions;
     }
 
@@ -120,6 +121,7 @@ trait QueryOptionsTrait
         }
         $className = static::resolveDefaultQueryOptionsClassKey();
         self::$defaultQueryOptions[$className] = $queryOptions;
+        DefaultQueryOptionsRegistry::noteStorageClass(self::class);
     }
 
     /**
@@ -157,6 +159,7 @@ trait QueryOptionsTrait
         // Clone so subsequent set...() calls don't bleed into the snapshot.
         self::$defaultQueryOptionsSnapshotStack[$className][] =
             clone static::getDefaultQueryOptions();
+        DefaultQueryOptionsRegistry::noteStorageClass(self::class);
     }
 
     /**
@@ -181,13 +184,44 @@ trait QueryOptionsTrait
     }
 
     /**
-     * A new worker job starts on the ATTRIBUTE-declared default query options of every class this trait is composed
-     * into: the previous job's mutated defaults (a geo bias, a distance filter set through
-     * {@see self::setDefaultQueryOptions()} or an expand without a snapshot) and its unrestored snapshots are
-     * dropped; {@see self::getDefaultQueryOptions()} rebuilds them from the attributes on the next read. The
-     * storage is a trait static, so every class that USES the trait holds its own copy and the reset must run on
-     * each of them (a class that merely inherits the trait shares its parent's copy). Called by the handler base's
-     * job reset only.
+     * A copy of the default query options this class's storage holds (each cloned), for the baseline of
+     * {@see DefaultQueryOptionsRegistry}.
+     *
+     * @return array<string, AppliedQueryOptions>
+     */
+    public static function copyDefaultQueryOptionsOfStorage(): array
+    {
+        $copiedDefaultQueryOptions = [];
+        foreach (self::$defaultQueryOptions as $className => $queryOptions) {
+            $copiedDefaultQueryOptions[$className] = clone $queryOptions;
+        }
+        return $copiedDefaultQueryOptions;
+    }
+
+    /**
+     * Puts the storage of this class back to the given defaults (copies of them: the next job may mutate the
+     * defaults in place) and drops unrestored snapshots. Called by {@see DefaultQueryOptionsRegistry} before a job.
+     *
+     * @param array<string, AppliedQueryOptions> $defaultQueryOptions
+     * @return void
+     */
+    public static function replaceDefaultQueryOptionsOfStorageForNewJob(array $defaultQueryOptions): void
+    {
+        self::$defaultQueryOptions = [];
+        foreach ($defaultQueryOptions as $className => $queryOptions) {
+            self::$defaultQueryOptions[$className] = clone $queryOptions;
+        }
+        self::$defaultQueryOptionsSnapshotStack = [];
+    }
+
+    /**
+     * The storage of this class goes back to the ATTRIBUTE-declared default query options (the framework's start
+     * state, not what the application set before its first job — that is {@see DefaultQueryOptionsRegistry}, which
+     * the worker job reset uses; it calls this for a class first touched during a job): mutated defaults (a geo
+     * bias, a distance filter set through {@see self::setDefaultQueryOptions()} or an expand without a snapshot) and
+     * unrestored snapshots are dropped; {@see self::getDefaultQueryOptions()} rebuilds them from the attributes on the
+     * next read. The storage is a trait static, so every class that USES the trait holds its own copy and the reset
+     * must run on each of them (a class that merely inherits the trait shares its parent's copy).
      */
     public static function resetDefaultQueryOptionsForNewJob(): void
     {

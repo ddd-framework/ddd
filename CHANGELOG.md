@@ -2,6 +2,25 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed: a process reads its own writes.** `DoctrineEntityRegistry::forgetEntity($repoClass, $id)` drops every
+  registry entry of a row (any find query: rights, translation, select) and every cached set of its repository; the
+  registry indexes keys by repository and id when it adds them (emptied with the registry). Called by `update()` /
+  `insert()` (also of a copy that is not the registry's instance), `updatePartialIgnoringRights()`, `delete()` and
+  `DatabaseRepoEntitySet::batchUpdate()`; a full write also detaches the row's managed Doctrine model
+  (`detachManagedOrmInstanceOfRow()` moved to `DatabaseRepoEntity`). An application's own SQL write of a row (a
+  compare-and-set) calls `forgetEntity()` after it. `forgetSetsOfRepoClass()` for batch writes; `add()` takes the id of
+  a cached "not found". Cost: after a write, the next find of the row and of the repository's sets reads the database.
+- **Changed: `#[NoRecursiveUpdate]` on an element class stops every set of it.** A holder's recursive save no longer
+  cascades into a loaded set whose elements carry the attribute, whatever the set class says. An application that
+  saved such elements through their holder saves them itself (`$element->update()` or the set repository's
+  `update($set)`).
+- **Fixed: default query options no longer leak from job to job.** `DefaultQueryOptionsRegistry` (run by
+  `AppMessageHandler::resetWorkerStateForNewJob()`) puts the defaults of every class back to their state before the
+  first job of the process (boot-time defaults stay); a class first touched in a job goes to its attribute defaults.
+  `QueryOptionsTrait::copyDefaultQueryOptionsOfStorage()`, `replaceDefaultQueryOptionsOfStorageForNewJob()`.
+
 ## 3.51.0
 
 - Added: `DDD\Testing\Modules\ShippedDoctrineModelsTestCase` — one subclass in every package suite

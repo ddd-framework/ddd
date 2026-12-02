@@ -419,8 +419,16 @@ Two layers sit above it, and they behave differently:
 | Layer | After a partial write |
 |---|---|
 | Doctrine identity map | fixed — the written row's managed instance is detached |
-| `DoctrineEntityRegistry` per-id entry | holds the instance the caller mutated, so it is already right |
-| `DoctrineEntityRegistry` cached SET entry | still holds pre-write clones — load the set with `useEntityRegistrCache: false` when you must read fresh right after the write |
+| `DoctrineEntityRegistry` entries of the row (any find query) | forgotten (`forgetEntity()`): the next `find($id)` reads the row |
+| `DoctrineEntityRegistry` cached SETs of the repo class | forgotten too: a set holds copies, and the write may move the row into or out of its result |
+
+**Every framework write forgets the row** — `update()` / `insert()` (also of a copy that is not the registry's
+instance), `updatePartialIgnoringRights()`, `delete()`, `DatabaseRepoEntitySet::batchUpdate()`: the registry drops
+every entry of the row and the cached sets of its repository, and the row's managed Doctrine model is detached. A
+process reads its own writes. **Your own SQL write** (a compare-and-set `UPDATE … WHERE id = ? AND status = ?`) does
+the same after it: `DoctrineEntityRegistry::getInstance()->forgetEntity(DBThing::class, $id);` — the repo class the
+row's `find()` runs on (`forgetSetsOfRepoClass()` when only sets may change). Not reached: extended-cache entries
+another process stored (they expire with their TTL).
 
 **NEVER** hand-roll a "bare entity" partial write (`newInstanceWithoutConstructor()` + set one column + `update(0)`): `newInstanceWithoutConstructor` applies inline defaults so the "bare" model isn't bare → `update()` maps every initialized column and clobbers; and the read-after-write reload detaches your live entity. That anti-pattern is exactly what `updatePartialIgnoringRights()` replaces.
 
@@ -1029,7 +1037,7 @@ and, on a refusal, re-read the stored token before treating the connection as lo
 ### Memory release of the process caches (`DDDService`)
 
 Every entity / set read and every entity registry `add()` checks `DDDService::isMemoryReleaseDue()`; when it answers
-true, the entity registry is emptied and `EntityManagerFactory::clearAllInstanceCaches()` runs (`clear()` on every
+true, the entity registry (with the indexes of `forgetEntity()`) is emptied and `EntityManagerFactory::clearAllInstanceCaches()` runs (`clear()` on every
 entity manager, `gc_collect_cycles()`, then `noteMemoryReleased()`).
 
 | Usage | Release |

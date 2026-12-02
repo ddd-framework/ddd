@@ -591,6 +591,10 @@ class Location extends Entity {
 }
 ```
 
+On an ELEMENT class it also stops every set of it: `$business->update()` does not cascade into a loaded `Locations`
+set when `Location` carries the attribute, whether or not the set class does. Save such elements yourself
+(`$location->update()`), or through the set repository's `update($set)`.
+
 ### Partial saves keep stored values (`#[PreserveOnOmission]`)
 
 An entity written as a full upsert persists every *initialized* property, and an inline default (`= 0`, `= true`,

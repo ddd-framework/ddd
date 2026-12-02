@@ -44,6 +44,7 @@ use Doctrine\Persistence\Mapping\MappingException;
 use JsonException;
 use Psr\Cache\InvalidArgumentException;
 use ReflectionException;
+use Doctrine\ORM\EntityManagerInterface;
 use Throwable;
 
 abstract class DatabaseRepoEntity extends RepoEntity
@@ -317,7 +318,14 @@ abstract class DatabaseRepoEntity extends RepoEntity
             // store empty null result
             if ($useEntityRegistrCache) {
                 $null = null;
-                $entityRegistry->add($null, static::class, $queryBuilder, $deferredCaching);
+                // a find by id names the row the cached "not found" stands for: an insert of it forgets the entry
+                $entityRegistry->add(
+                    $null,
+                    static::class,
+                    $queryBuilder,
+                    $deferredCaching,
+                    is_int($idOrQueryBuilder) || is_string($idOrQueryBuilder) ? $idOrQueryBuilder : null
+                );
             }
             return null;
         }
@@ -719,6 +727,13 @@ abstract class DatabaseRepoEntity extends RepoEntity
                         throw $t;
                     }
                     if ($updatedID) {
+                        // the registry forgets every copy of the row and the cached sets of this repository, also when
+                        // the written instance is not the registry's (a copy read with find($id, false)): the next
+                        // find() reads what was just written (before the read-after-write reload, which re-registers it)
+                        DoctrineEntityRegistry::getInstance()->forgetEntity(static::class, $updatedID);
+                        // ... and Doctrine's identity map: the upsert is SQL, so a model of the row managed since an
+                        // earlier load keeps the old values and the next find() would map them again
+                        $this->detachManagedOrmInstanceOfRow($entityManager, $this->ormInstance::class, $updatedID);
                         if ($entityId && $useReadAfterWrite) {
                             // Re-read entity from DB to capture generated columns, JSON merges, timestamps etc.
                             $entityManager->clear();
@@ -790,6 +805,7 @@ abstract class DatabaseRepoEntity extends RepoEntity
                     }
                 }
                 $translationAttributeInstance->updateOrCreateTranslation($entity, $this);
+                DoctrineEntityRegistry::getInstance()->forgetEntity(static::class, $entityId);
             }
         }
         $this->updateDependentEntities(
@@ -921,12 +937,9 @@ abstract class DatabaseRepoEntity extends RepoEntity
                     }
                 }
                 $databaseRepoCLasses = $value::getDatabaseRelatedRepoClasses();
+                $hasNoRecursiveUpdateAttribute = static::isExcludedFromRecursiveUpdate($value);
                 foreach ($databaseRepoCLasses as $repoClass) {
                     $repoInstance = $repoClass && class_exists($repoClass) ? new $repoClass() : null;
-                    $hasNoRecursiveUpdateAttribute = $propertyReflectionClass->hasAttribute(
-                        NoRecursiveUpdate::class,
-                        \ReflectionAttribute::IS_INSTANCEOF
-                    );
 
                     if ($repoInstance && !$hasNoRecursiveUpdateAttribute) {
                         if (method_exists($repoInstance, 'update')) {
@@ -955,6 +968,67 @@ abstract class DatabaseRepoEntity extends RepoEntity
             }
         }
         return $updatedChildProperties;
+    }
+
+    /**
+     * Drops the UnitOfWork's managed instance of ONE row after a write that bypassed it, so the next hydration of
+     * that row reads the DB instead of the stale identity-map copy. No-op when the row is not managed.
+     *
+     * The identity map is keyed by the ROOT entity class of the hierarchy, not by the concrete model: for a
+     * single-table-inheritance model ({@see \DDD\Domain\Base\Repo\DB\Database\SubclassIndicator}, which
+     * generates `#[ORM\InheritanceType('SINGLE_TABLE')]`) a lookup with the subclass name silently finds nothing
+     * and the stale instance survives — so the class metadata resolves the root first.
+     *
+     * @param EntityManagerInterface $entityManager
+     * @param string $ormModelClass The concrete Doctrine model class of the written row
+     * @param int|string $id
+     * @return void
+     */
+    protected function detachManagedOrmInstanceOfRow(
+        EntityManagerInterface $entityManager,
+        string $ormModelClass,
+        int|string $id
+    ): void {
+        try {
+            $rootOrmModelClass = $entityManager->getClassMetadata($ormModelClass)->rootEntityName ?: $ormModelClass;
+            $managedOrmInstance = $entityManager->getUnitOfWork()->tryGetById(['id' => $id], $rootOrmModelClass);
+            if (is_object($managedOrmInstance)) {
+                $entityManager->detach($managedOrmInstance);
+            }
+        } catch (Throwable) {
+            // fail-soft: a metadata lookup that cannot resolve the class must never break the write that happened
+        }
+    }
+
+    /**
+     * Whether a loaded relation is left out of the recursive save of its holder: its class carries
+     * #[NoRecursiveUpdate], or — for a set — the class of its elements does. An element class marked so (an Account,
+     * a Challenge: records with their own save rules) was still saved through any set of it whose set class lacked the
+     * attribute; the set and its element are one decision. An empty set writes nothing either way.
+     *
+     * @param DefaultObject|EntitySet $value The loaded relation
+     * @return bool
+     * @throws ReflectionException
+     */
+    protected static function isExcludedFromRecursiveUpdate(DefaultObject|EntitySet $value): bool
+    {
+        if (ReflectionClass::instance($value::class)->hasAttribute(NoRecursiveUpdate::class, \ReflectionAttribute::IS_INSTANCEOF)) {
+            return true;
+        }
+        if (!$value instanceof EntitySet) {
+            return false;
+        }
+        $checkedElementClasses = [];
+        foreach ($value->getElements() as $element) {
+            if (isset($checkedElementClasses[$element::class])) {
+                continue;
+            }
+            $checkedElementClasses[$element::class] = true;
+            if (ReflectionClass::instance($element::class)->hasAttribute(NoRecursiveUpdate::class, \ReflectionAttribute::IS_INSTANCEOF)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1027,6 +1101,8 @@ abstract class DatabaseRepoEntity extends RepoEntity
                     // Invalidate entity registry cache using the same QueryBuilder structure as find()
                     $cacheQueryBuilder = $this->buildFindQueryBuilder($entity->id);
                     DoctrineEntityRegistry::getInstance()->remove(static::class, $cacheQueryBuilder);
+                    // and the entries under every other find query of the row, and the cached sets of this repository
+                    DoctrineEntityRegistry::getInstance()->forgetEntity(static::class, $entity->id);
                 } catch (Throwable $t) {
                     throw new BadRequestException('Error deleting ' . $this::BASE_ORM_MODEL . ': ' . $t);
                 }

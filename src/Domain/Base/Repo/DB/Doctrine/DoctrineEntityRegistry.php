@@ -41,6 +41,36 @@ class DoctrineEntityRegistry
     protected static array $deferredCacheGroups = [];
 
     /**
+     * The registry keys of one stored row: repository class → entity id → registry index → true. A registry key is
+     * the repository class plus the HASH of the find query (rights, translation join and select applied), so the
+     * entries of one row cannot be derived from its id; this index is how {@see self::forgetEntity()} finds them.
+     * Filled by {@see self::add()} for an entity with an id (or a cached "not found" whose id the caller names),
+     * emptied with the registry.
+     *
+     * @var array<string, array<int|string, array<string, true>>>
+     */
+    protected static array $registryIndexesByRepoClassAndEntityId = [];
+
+    /**
+     * The registry keys of cached SETS by the repository class of their elements (the set repository's
+     * BASE_REPO_CLASS): entity repository class → registry index → true. A write of one row forgets every set of its
+     * repository class: a set holds its own element copies, and a changed row may also enter or leave the result of a
+     * set query (a filter on the changed column) — which no index by element id could tell.
+     *
+     * @var array<string, array<string, true>>
+     */
+    protected static array $setRegistryIndexesByEntityRepoClass = [];
+
+    /**
+     * Reverse of the two indexes, to drop a key from them when {@see self::remove()} or a re-add replaces it:
+     * registry index → [entity repository class, entity id or null for a set, repository class the entry was added
+     * for (a set's own repository; its EntityCache attribute decides the extended cache)].
+     *
+     * @var array<string, array{0: string, 1: int|string|null, 2: string}>
+     */
+    protected static array $indexedOwnerOfRegistryIndex = [];
+
+    /**
      * Empties the process-static registry ONCE (entities and deferred cache groups) — the state a fresh PHP process
      * would have. Unlike {@see self::$clearCache}, which DISABLES the registry while it is set, the registry keeps
      * working afterwards. Called by {@see \DDD\Domain\Base\Entities\MessageHandlers\AppMessageHandler::resetWorkerStateForNewJob()}
@@ -50,6 +80,20 @@ class DoctrineEntityRegistry
     {
         self::$entityRegistry = [];
         self::$deferredCacheGroups = [];
+        self::clearIndexes();
+    }
+
+    /**
+     * Empties the indexes of {@see self::forgetEntity()} — always together with the registry they point into, so they
+     * never outgrow it in a long-running worker.
+     *
+     * @return void
+     */
+    protected static function clearIndexes(): void
+    {
+        self::$registryIndexesByRepoClassAndEntityId = [];
+        self::$setRegistryIndexesByEntityRepoClass = [];
+        self::$indexedOwnerOfRegistryIndex = [];
     }
 
     /**
@@ -59,6 +103,8 @@ class DoctrineEntityRegistry
      * @param string $repoClass
      * @param string|int|DoctrineQueryBuilder $idOrQuery
      * @param bool $deferredCaching
+     * @param int|string|null $entityId The id of the row a cached "not found" (null entity) stands for, when the
+     *     caller knows it (a find by id): indexed for {@see self::forgetEntity()}. An entity's own id is used anyway.
      * @return void
      * @throws InvalidArgumentException
      */
@@ -66,7 +112,8 @@ class DoctrineEntityRegistry
         ?DefaultObject &$entity,
         string $repoClass,
         string|int|DoctrineQueryBuilder $idOrQuery,
-        bool $deferredCaching = false
+        bool $deferredCaching = false,
+        int|string|null $entityId = null
     ):void {
         // above half the memory limit the registry and the unit of work caches are released, but only when a release
         // is due (the first crossing, then each time the usage has grown by the release step since the last one). In
@@ -74,6 +121,7 @@ class DoctrineEntityRegistry
         // release on every add and answer no find() from the registry
         if (DDDService::instance()->isMemoryReleaseDue()) {
             self::$entityRegistry = [];
+            self::clearIndexes();
             EntityManagerFactory::clearAllInstanceCaches();
         }
         $registryIndex = $repoClass . '_' . ($idOrQuery instanceof DoctrineQueryBuilder ? $idOrQuery->getQueryHash(
@@ -98,6 +146,133 @@ class DoctrineEntityRegistry
         }
         // by cloning we want to avoid issues when reference is returned and the reference is manipulated somewhere else
         self::$entityRegistry[$registryIndex] = is_object($entity) ? clone $entity : $entity;
+        self::indexRegistryIndex($registryIndex, $repoClass, $entity, $entityId);
+    }
+
+    /**
+     * Notes a registry key in the indexes of {@see self::forgetEntity()}: an entity (or a "not found" of a known id)
+     * under its repository class and id, a set under the repository class of its elements.
+     *
+     * @param string $registryIndex
+     * @param string $repoClass The repository class the entry was added for (an entity's or a set's repository)
+     * @param DefaultObject|null $entity
+     * @param int|string|null $entityId
+     * @return void
+     */
+    protected static function indexRegistryIndex(string $registryIndex, string $repoClass, ?DefaultObject $entity, int|string|null $entityId): void
+    {
+        self::unindexRegistryIndex($registryIndex);
+        if ($entity instanceof EntitySet) {
+            $entityRepoClass = defined($repoClass . '::BASE_REPO_CLASS') ? (string)constant($repoClass . '::BASE_REPO_CLASS') : '';
+            if ($entityRepoClass === '') {
+                return;
+            }
+            self::$setRegistryIndexesByEntityRepoClass[$entityRepoClass][$registryIndex] = true;
+            self::$indexedOwnerOfRegistryIndex[$registryIndex] = [$entityRepoClass, null, $repoClass];
+            return;
+        }
+        $indexedEntityId = $entity !== null && DefaultObject::isEntity($entity) && isset($entity->id) ? $entity->id : $entityId;
+        if ($indexedEntityId === null || $indexedEntityId === '') {
+            return;
+        }
+        self::$registryIndexesByRepoClassAndEntityId[$repoClass][$indexedEntityId][$registryIndex] = true;
+        self::$indexedOwnerOfRegistryIndex[$registryIndex] = [$repoClass, $indexedEntityId, $repoClass];
+    }
+
+    /**
+     * Drops a registry key from the indexes (it was removed or is about to be replaced).
+     *
+     * @param string $registryIndex
+     * @return void
+     */
+    protected static function unindexRegistryIndex(string $registryIndex): void
+    {
+        if (!isset(self::$indexedOwnerOfRegistryIndex[$registryIndex])) {
+            return;
+        }
+        [$indexedRepoClass, $indexedEntityId] = self::$indexedOwnerOfRegistryIndex[$registryIndex];
+        unset(self::$indexedOwnerOfRegistryIndex[$registryIndex]);
+        if ($indexedEntityId === null) {
+            unset(self::$setRegistryIndexesByEntityRepoClass[$indexedRepoClass][$registryIndex]);
+            if (empty(self::$setRegistryIndexesByEntityRepoClass[$indexedRepoClass])) {
+                unset(self::$setRegistryIndexesByEntityRepoClass[$indexedRepoClass]);
+            }
+            return;
+        }
+        unset(self::$registryIndexesByRepoClassAndEntityId[$indexedRepoClass][$indexedEntityId][$registryIndex]);
+        if (empty(self::$registryIndexesByRepoClassAndEntityId[$indexedRepoClass][$indexedEntityId])) {
+            unset(self::$registryIndexesByRepoClassAndEntityId[$indexedRepoClass][$indexedEntityId]);
+        }
+        if (empty(self::$registryIndexesByRepoClassAndEntityId[$indexedRepoClass])) {
+            unset(self::$registryIndexesByRepoClassAndEntityId[$indexedRepoClass]);
+        }
+    }
+
+    /**
+     * Forgets everything the registry holds of one stored row after a write of it: every entry of the row under any
+     * find query (rights, translation, select — the keys {@see self::add()} indexed), and every cached SET of the same
+     * repository class (a set holds its own copy of the row, and the write may move the row into or out of a set's
+     * result). The next find() reads the row from the database. Also removes the entries from the extended registry
+     * cache (EntityCache useExtendedRegistryCache) of this process's keys; entries another process cached under query
+     * hashes this process never built stay until their TTL, as before.
+     *
+     * Called by the framework's writes themselves: {@see \DDD\Domain\Base\Repo\DatabaseRepoEntity::update()} /
+     * insert() (also of a copy that is not the registry's instance, e.g. one read with find($id, false)),
+     * {@see \DDD\Domain\Base\Repo\DB\DBEntity::updatePartialIgnoringRights()} and delete(). A host that writes a
+     * row with its own SQL (a compare-and-set UPDATE) calls it after the write.
+     *
+     * @param string $repoClass The repository class of the row (the one its find() runs on)
+     * @param int|string $entityId
+     * @return void
+     * @throws InvalidArgumentException
+     * @throws ReflectionException
+     */
+    public function forgetEntity(string $repoClass, int|string $entityId): void
+    {
+        foreach (array_keys(self::$registryIndexesByRepoClassAndEntityId[$repoClass][$entityId] ?? []) as $registryIndex) {
+            $this->removeByRegistryIndex(self::$indexedOwnerOfRegistryIndex[$registryIndex][2] ?? $repoClass, $registryIndex);
+        }
+        $this->forgetSetsOfRepoClass($repoClass);
+    }
+
+    /**
+     * Forgets every cached set whose elements are rows of the repository class: after a write that may change which
+     * rows a set query finds (a new row, a batch write).
+     *
+     * @param string $repoClass The repository class of the elements (a set repository's BASE_REPO_CLASS)
+     * @return void
+     * @throws InvalidArgumentException
+     * @throws ReflectionException
+     */
+    public function forgetSetsOfRepoClass(string $repoClass): void
+    {
+        foreach (array_keys(self::$setRegistryIndexesByEntityRepoClass[$repoClass] ?? []) as $setRegistryIndex) {
+            $this->removeByRegistryIndex(self::$indexedOwnerOfRegistryIndex[$setRegistryIndex][2] ?? $repoClass, $setRegistryIndex);
+        }
+    }
+
+    /**
+     * Removes one registry key from the static registry, the indexes and the extended registry cache.
+     *
+     * @param string $repoClass The repository class the entry was added for (its EntityCache attribute decides the
+     *     extended cache)
+     * @param string $registryIndex
+     * @return void
+     * @throws InvalidArgumentException
+     * @throws ReflectionException
+     */
+    protected function removeByRegistryIndex(string $repoClass, string $registryIndex): void
+    {
+        unset(self::$entityRegistry[$registryIndex]);
+        self::unindexRegistryIndex($registryIndex);
+        if (!class_exists($repoClass)) {
+            return;
+        }
+        /** @var EntityCache $entityCacheAttribute */
+        $entityCacheAttribute = ReflectionClass::instance($repoClass)->getAttributeInstance(EntityCache::class);
+        if ($entityCacheAttribute && $entityCacheAttribute->useExtendedRegistryCache && $entityCacheAttribute->ttl) {
+            Cache::instance($entityCacheAttribute->cacheGroup)->delete(self::getCacheKey($registryIndex));
+        }
     }
 
     /**
@@ -117,6 +292,7 @@ class DoctrineEntityRegistry
 
         // Remove from static in-memory registry
         unset(self::$entityRegistry[$registryIndex]);
+        self::unindexRegistryIndex($registryIndex);
 
         // Remove from extended cache (APCu) if configured
         /** @var EntityCache $entityCacheAttribute */
@@ -191,6 +367,7 @@ class DoctrineEntityRegistry
                     }
                     // we store value retrieved from cache also in static registry
                     self::$entityRegistry[$registryIndex] = $return;
+                    self::indexRegistryIndex($registryIndex, $repoClass, $return, null);
                 }
             }
         }

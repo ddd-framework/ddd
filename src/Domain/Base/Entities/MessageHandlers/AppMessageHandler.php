@@ -4,6 +4,7 @@ declare (strict_types=1);
 
 namespace DDD\Domain\Base\Entities\MessageHandlers;
 
+use DDD\Domain\Base\Entities\QueryOptions\DefaultQueryOptionsRegistry;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Base\Repo\Virtual\VirtualEntityRegistry;
@@ -58,7 +59,9 @@ abstract class AppMessageHandler
     /**
      * Resets the process to the state a fresh PHP process would have before a job runs: Doctrine unit-of-work caches
      * cleared, every database connection without an active transaction closed (lazy reconnect = new session, new
-     * snapshot, no inherited session state) and the static entity registries (Doctrine + virtual) emptied. A
+     * snapshot, no inherited session state), the static entity registries (Doctrine + virtual) emptied and the
+     * default query options of every class put back to their state before the first job
+     * ({@see DefaultQueryOptionsRegistry}). A
      * long-lived worker otherwise serves a later job from what an earlier job left behind — a session whose
      * REPEATABLE READ snapshot predates the previous job's writes, and registries holding the earlier entities.
      * ONE implementation for every handler: the {@see \DDD\Symfony\Messenger\Middleware\FreshWorkerStateMiddleware}
@@ -74,6 +77,9 @@ abstract class AppMessageHandler
         static::renewDatabaseConnection();
         DoctrineEntityRegistry::clear();
         VirtualEntityRegistry::clear();
+        // the default query options of every class as they were before the first job of the process: a select, filter
+        // or expand an earlier job set (or mutated in place without a snapshot) does not narrow this job's loads
+        DefaultQueryOptionsRegistry::restoreDefaultQueryOptionsForNewJob();
         DDDService::instance()->noteMemoryReleased();
     }
 

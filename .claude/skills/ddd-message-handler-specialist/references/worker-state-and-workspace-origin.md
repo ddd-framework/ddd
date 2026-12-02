@@ -5,7 +5,8 @@ What the framework resets before every consumed message, what it does not, and w
 ## Every consumed job starts FRESH — never clear caches per handler
 
 A long-lived worker otherwise serves job N+1 from job N's leftovers: a DB session whose REPEATABLE READ snapshot predates
-the previous job's writes, the Doctrine unit of work, the process-static entity registries. The framework therefore
+the previous job's writes, the Doctrine unit of work, the process-static entity registries, and the default query
+options of every class (back to their state before the first job: `DefaultQueryOptionsRegistry`). The framework therefore
 prepends `DDD\Symfony\Messenger\Middleware\FreshWorkerStateMiddleware` to EVERY bus (`FreshWorkerStateMiddlewarePass`,
 registered by `DDDKernel::build()` ahead of Symfony's MessengerPass) — no app config, no handler code. It runs
 `AppMessageHandler::resetWorkerStateForNewJob()` for messages the Worker consumed (`ConsumedByWorkerStamp`;
@@ -28,6 +29,10 @@ swallow the next message's writes. A transaction that was already open before th
 - A stale baseline read in a worker is a SESSION problem, never a reason for a per-write transaction: a transaction
   joins the already open one and keeps its snapshot. Renew the connection instead (`renewDatabaseConnection()`).
 - Do not rely on registry-cached entities across messages; reload by id at the start of the job.
+- Default query options a job set — in place, through `setDefaultQueryOptions()` or a snapshot it never restored —
+  are gone in the next job; defaults the application set while booting stay (the first reset of a process takes them
+  as the baseline; a class first touched in a job goes to its attribute defaults). Still scope a change inside a job
+  with snapshot/restore: the reset is per job, not per call.
 
 **A handler leaves no service state behind.** Container services are shared across messages. The framework resets
 between two consumed messages — independent of the opt-outs above — `throwErrors` of every instantiated DDD service to

@@ -21,6 +21,7 @@ use DDD\Domain\Base\Entities\ValueObject;
 use DDD\Domain\Base\Repo\DatabaseRepoEntity;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseVirtualColumn;
+use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineModel;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Common\Entities\Encryption\EncryptionScopes;
@@ -618,37 +619,13 @@ class DBEntity extends DatabaseRepoEntity
         // read the DB. The caller's live entity is untouched, which is the whole point of the partial write (the
         // full update() path solves this with an EntityManager::clear() that the partial write must not do).
         $this->detachManagedOrmInstanceOfRow($entityManager, $this->ormInstance::class, $entity->id);
-        return $rowId;
-    }
-
-    /**
-     * Drops the UnitOfWork's managed instance of ONE row after a write that bypassed it, so the next hydration of
-     * that row reads the DB instead of the stale identity-map copy. No-op when the row is not managed.
-     *
-     * The identity map is keyed by the ROOT entity class of the hierarchy, not by the concrete model: for a
-     * single-table-inheritance model ({@see \DDD\Domain\Base\Repo\DB\Database\SubclassIndicator}, which
-     * generates `#[ORM\InheritanceType('SINGLE_TABLE')]`) a lookup with the subclass name silently finds nothing
-     * and the stale instance survives — so the class metadata resolves the root first.
-     *
-     * @param EntityManagerInterface $entityManager
-     * @param string $ormModelClass The concrete Doctrine model class of the written row
-     * @param int|string $id
-     * @return void
-     */
-    protected function detachManagedOrmInstanceOfRow(
-        EntityManagerInterface $entityManager,
-        string $ormModelClass,
-        int|string $id
-    ): void {
-        try {
-            $rootOrmModelClass = $entityManager->getClassMetadata($ormModelClass)->rootEntityName ?: $ormModelClass;
-            $managedOrmInstance = $entityManager->getUnitOfWork()->tryGetById(['id' => $id], $rootOrmModelClass);
-            if (is_object($managedOrmInstance)) {
-                $entityManager->detach($managedOrmInstance);
-            }
-        } catch (Throwable) {
-            // fail-soft: a metadata lookup that cannot resolve the class must never break the write that happened
+        // Every registry copy of the row (under any find query) and the cached sets of this repository are forgotten:
+        // a later find($id) of the process read the copy from before the write, and a full save of that copy wrote
+        // the old column values back. The caller's live entity is untouched.
+        if ($rowId !== null) {
+            DoctrineEntityRegistry::getInstance()->forgetEntity(static::class, $entity->id);
         }
+        return $rowId;
     }
 
     public function mapCreatedAndUpdatedTime(DefaultObject &$entity): void

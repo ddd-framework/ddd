@@ -478,6 +478,8 @@ EntityNames::setDefaultQueryOptions($originalQueryOptions);
 ```
 
 **Always clone and restore** the original QueryOptions. Other code (lazy loading, controllers) relies on defaults being unmodified.
+A worker job starts on the defaults from before the first job (`DefaultQueryOptionsRegistry`, run by the job reset);
+within a job the leak rule still holds.
 
 Equivalent built-in (preferred, nestable): `EntityNames::setDefaultQueryOptionsSnapshot();` before mutating, then `finally { EntityNames::restoreDefaultQueryOptionsSnapshot(); }` — same effect as the manual clone/restore above.
 

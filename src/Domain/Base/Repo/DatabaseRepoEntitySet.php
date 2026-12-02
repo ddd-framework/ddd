@@ -7,6 +7,7 @@ namespace DDD\Domain\Base\Repo;
 use DDD\Domain\Base\Entities\DefaultObject;
 use DDD\Domain\Base\Entities\Entity;
 use DDD\Domain\Base\Entities\EntitySet;
+use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineModel;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineQueryBuilder;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
@@ -93,5 +94,14 @@ abstract class DatabaseRepoEntitySet
         }
         $entityManager = EntityManagerFactory::getInstance();
         $entityManager->upsertMultiple($doctrineModels, $useInsertIgnore);
+        // the registry forgets the written rows it knows and the cached sets of their repository (new rows have no id
+        // here: the sets alone tell a later find of the set)
+        $entityRegistry = DoctrineEntityRegistry::getInstance();
+        foreach ($entitySet->getElements() as $entity) {
+            if (isset($entity->id) && $entity->id) {
+                $entityRegistry->forgetEntity($baseRepoClass, $entity->id);
+            }
+        }
+        $entityRegistry->forgetSetsOfRepoClass($baseRepoClass);
     }
 }
