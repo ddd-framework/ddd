@@ -1,50 +1,67 @@
-# Knowledge check 3.53.0
+# Knowledge check 3.53.1
 
-Version: 3.53.0
-Since: v3.52.1
+Version: 3.53.1
+Since: v3.53.0
 
 ## Changelog entries
 
-- Added: `LazyLoadRepo::REMOTE` (an entity served by another deployment's API) and
-  `LazyLoadRepo::NON_PERSISTED_VALUE_OBJECT_REPOS` (VIRTUAL, REMOTE: value objects loaded, never a column of the
-  holder) — `ddd-entity-specialist` › "Repository Types" and "Property-Level"; `AGENTS.md` › "Repository Types";
-  README › "Lazy Loading"
+- Fixed: `ddd-knowledge-check report` drafts the entries of `## Unreleased` and, before the bump, drafts the version
+  as an open marker instead of the released version — README › "Knowledge check of packages (release gate)"
+  (knowledge-check.md bullet); `ddd-composer-update-version` › "Step 5a: Knowledge gate", item 2
+- Fixed: `ClassFinder` skips a directory that does not exist instead of raising `scandir()` warnings — changelog only
+  (internal robustness of an existing helper, no new behaviour for callers to learn); covered by
+  `tests/Infrastructure/Libs/ClassFinderMissingDirectoryTest.php`
+- Fixed: `ddd-knowledge-check release` counts the open markers in `knowledge-check.md` as whole words only (a constant
+  name that merely ends in one no longer blocks the release) — README › "Knowledge check of packages (release gate)";
+  `ddd-composer-update-version` › "Step 5a: Knowledge gate", item 4
 
 ## New symbols
 
-| Symbol | Declared in | Knowledge |
-|---|---|---|
-| `LazyLoadRepo::REMOTE` | src/Domain/Base/Entities/LazyLoad/LazyLoadRepo.php | .claude/skills/ddd-entity-specialist/SKILL.md, AGENTS.md, README.md |
-| `LazyLoadRepo::NON_PERSISTED_VALUE_OBJECT_REPOS` | src/Domain/Base/Entities/LazyLoad/LazyLoadRepo.php | .claude/skills/ddd-entity-specialist/SKILL.md |
-| `DatabaseModel::hasDatabaseRelatedRepo()` | src/Domain/Base/Repo/DB/Database/DatabaseModel.php | .claude/skills/ddd-entity-specialist/SKILL.md |
-
-Test fixtures without own knowledge: `HolderOfRemoteRelations`, `RemoteHostedRecord`, `RemoteLoadedSummary`
-(tests only).
+None: no class, interface, trait, enum, console command or export was added since v3.53.0. The new public static
+helpers `KnowledgeCheckCommandLine::hasUnreleasedChangelogEntries()`, `KnowledgeCheckCommandLine::hasChangelogSection()`
+and `KnowledgeCheckCommandLine::findChangelogSectionEntries()` are members of an existing tool class (internal to the
+bin, not taught).
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change; read `git show cfaabe6` and verified each statement
-  against the code: `DatabaseColumn::createFromReflectionProperty()` returns no column for a value object whose
-  `#[LazyLoad]` repo type is in `NON_PERSISTED_VALUE_OBJECT_REPOS`; `DBEntity` skips such a value object when mapping
-  to the model; `DatabaseModel` creates a foreign key only when the target class carries a repo of
-  `LazyLoadRepo::DATABASE_REPOS` (a REMOTE-only target: `continue`, its id column stays as a plain column);
-  `EntityModelGeneratorService::getAllEntityClasses()` takes only classes with a DB repo, so a REMOTE-only entity gets
-  no model; the lazy load itself goes through the generic repo path of `LazyLoadTrait` (no REMOTE special case needed).
-- Skills new or updated, their `description` triggers: no new skill; `ddd-entity-specialist` description unchanged
-  (names repositories and lazy loading already); its body updated.
-- References and READMEs updated: `AGENTS.md` repository-types table and README feature line and lazy-load example
-  gained REMOTE; no other document lists the repo types.
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): none found; no
-  document claimed VIRTUAL to be the only repo type whose value objects get no column.
+- Checked by: a fresh session that did not build the change; read `git diff v3.53.0..HEAD` and verified each statement
+  against the code: `buildReport()` replaces the version with the open marker when `## Unreleased` has entries AND the
+  changelog already has a section of the `composer.json` version (the state before the bump);
+  `findChangelogEntries()` now prefers `## Unreleased` and falls back to the version's section (the old order was the
+  reverse, so a draft before the bump listed the released version's entries); the `release` marker test is a regex
+  with no letter, digit or underscore on either side; `ClassFinder::getPHPFilesInDirectory()` returns the unchanged
+  results for a path that is no directory.
+- Skills new or updated, their `description` triggers: no new skill. `ddd-composer-update-version` Step 5a updated
+  (body only; its description already names the knowledge gate and "the knowledge check fails"; 1,024-char limit and
+  quoting unchanged). `ddd-skill-creator` mentions the tool only for consistency findings in skills — still correct,
+  no change.
+- References and READMEs updated: README › "Knowledge check of packages (release gate)" (with the change). `AGENTS.md`
+  › Release Rules item 9 and the key-files row describe the gate in general terms — still correct, no change.
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): Step 5a said the pass
+  runs `report` and fills in the file, without saying that a draft before the bump carries an open version and needs
+  the target version set by hand — added. Step 5a said the file must hold no open marker without the whole-word rule
+  — aligned with the README. No module links to these sections with a contrary statement.
 - Findings and fixes of this pass:
-  1. The entity skill and the changelog said "no foreign key to such an entity" without the condition — the skip
-     applies only while the target has no DB / LEGACY_DB repo; an entity with REMOTE and DB repos still gets one.
-     Qualified in both.
-  2. REMOTE was missing from the repository-types table of `AGENTS.md`, the README and the property-level examples of
-     the entity skill — added.
+  1. Step 5a of `ddd-composer-update-version` was silent on the new draft behaviour (entries from `## Unreleased`,
+     version left open before the bump) and on the whole-word rule — added in items 2 and 4.
+  2. The `report` draft cuts every changelog entry after its first line, mid-sentence (the parser takes the first
+     line of each `- …` bullet); the pass writes the entries out by hand. Not fixed here (tool code is out of scope
+     of a knowledge pass).
+  3. The `report` draft writes a `## New symbols` table with only its header when nothing is new; replaced by a
+     sentence here. Cosmetic.
+  4. A knowledge-check.md that quotes the open markers literally (for example a changelog entry about them, copied
+     verbatim) fails `release` — the entries above paraphrase them.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "My entity lives in another deployment and I load it through an HTTP client; which repo type, and will the
-     model generator create a table for it?" → `ddd-entity-specialist` › "Repository Types"; answer:
-     `LazyLoadRepo::REMOTE` with a `RepoEntity` subclass; no model, no foreign key, the id column stays.
-  2. "A value object on my DB entity is loaded from a remote API; why is it no column?" → same section; answer: its
-     repo type is in `LazyLoadRepo::NON_PERSISTED_VALUE_OBJECT_REPOS` (VIRTUAL, REMOTE).
+  1. "I ran `ddd-knowledge-check report` before bumping the version and the file has no version in it — what do I
+     put there?" → `ddd-composer-update-version` › "Step 5a: Knowledge gate"; answer: the target version of the
+     release, in the heading and the `Version:` line.
+  2. "`ddd-knowledge-check release` complains about open lines but my knowledge-check.md only mentions a constant
+     ending in that word — is that still a problem?" → `ddd-composer-update-version` › Step 5a, then README ›
+     "Knowledge check of packages (release gate)"; answer: since this release only whole words count.
+  3. "The model generator printed `scandir()` warnings for a missing `src/Domain` folder" → no skill needed; the
+     changelog of this release answers it (upgrade, the directory is skipped).
+
+## Open points
+
+- The truncated changelog entries in the `report` draft (finding 2) are worth a follow-up fix in the tool: take the
+  whole bullet, not its first line.

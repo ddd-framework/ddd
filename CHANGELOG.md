@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.53.1
 
 - **Fixed: `ddd-knowledge-check report`** drafts the entries of `## Unreleased` (it took the section of the
   version already released) and, before the bump, writes `Version: TODO` instead of the released version.
