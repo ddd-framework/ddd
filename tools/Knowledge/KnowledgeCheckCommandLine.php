@@ -161,10 +161,13 @@ class KnowledgeCheckCommandLine
         $reportLines[] = '';
         $reportLines[] = '## New symbols';
         $reportLines[] = '';
-        $reportLines[] = '| Symbol | Declared in | Knowledge |';
-        $reportLines[] = '|---|---|---|';
-        if ($knowledgeCoverage !== null) {
-            foreach ($knowledgeCoverage->newSymbols->getSymbols() as $symbol) {
+        $newSymbols = $knowledgeCoverage?->newSymbols->getSymbols() ?? [];
+        if ($newSymbols === []) {
+            $reportLines[] = $knowledgeCoverage === null ? 'Not compared (no tag and no --since).' : 'None: no public symbol is new since ' . $sinceRef . '.';
+        } else {
+            $reportLines[] = '| Symbol | Declared in | Knowledge |';
+            $reportLines[] = '|---|---|---|';
+            foreach ($newSymbols as $symbol) {
                 $knowledgeState = match (true) {
                     $knowledgeCoverage->coveredSymbols->hasSymbol($symbol) => (string)$knowledgeCoverage->coveredSymbols->findOriginOfSymbol($symbol),
                     $knowledgeCoverage->excludedSymbols->hasSymbol($symbol) => 'left out: ' . $knowledgeCoverage->excludedSymbols->findOriginOfSymbol($symbol),
@@ -264,8 +267,9 @@ class KnowledgeCheckCommandLine
         if ($sectionText === null) {
             return [];
         }
-        preg_match_all('/^- (.+)$/m', $sectionText, $entryMatches);
-        return array_map('strval', array_map('trim', $entryMatches[0]));
+        // an entry runs from its `- ` line through its indented continuation lines, joined into one line
+        preg_match_all('/^- .+(?:\n[ \t]+\S.*)*/m', $sectionText, $entryMatches);
+        return array_map(static fn(string $entryText): string => (string)preg_replace('/\s*\n\s*/', ' ', trim($entryText)), $entryMatches[0]);
     }
 
     /** The text of the changelog's section `## <name>` up to the next heading; null without that section */

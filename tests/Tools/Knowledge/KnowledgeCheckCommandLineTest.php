@@ -121,6 +121,16 @@ class KnowledgeCheckCommandLineTest extends TestCase
         self::assertStringNotContainsString('- First.', $reportText);
     }
 
+    public function testAReportKeepsAWholeEntryOfSeveralLines(): void
+    {
+        $this->createPackage();
+        $this->writeFile('CHANGELOG.md', "# Changelog\n\n## Unreleased\n\n- **Report exports.** A CSV of the rows,\n  written in pages.\n- Second.\n\n## 1.0.0\n\n- First.\n");
+        $this->runBin(['report']);
+        $reportText = (string)file_get_contents($this->packageDirectory . '/knowledge-check.md');
+        self::assertStringContainsString('- **Report exports.** A CSV of the rows, written in pages. — TODO: skill / reference', $reportText);
+        self::assertStringContainsString('- Second. — TODO: skill / reference', $reportText);
+    }
+
     public function testInlineCodeSpansAndLinksLeaveFencedBlocksOut(): void
     {
         $text = "Use `Alpha` and [b](b.md).\n\n```php\n\$x = `Beta`; [c](c.md)\n```\n\n`Gamma`";
