@@ -1012,7 +1012,7 @@ abstract class DatabaseRepoEntity extends RepoEntity
      */
     protected static function isExcludedFromRecursiveUpdate(DefaultObject|EntitySet $value): bool
     {
-        if (ReflectionClass::instance($value::class)->hasAttribute(NoRecursiveUpdate::class, \ReflectionAttribute::IS_INSTANCEOF)) {
+        if (static::isClassMarkedNoRecursiveUpdate($value::class)) {
             return true;
         }
         if (!$value instanceof EntitySet) {
@@ -1024,7 +1024,26 @@ abstract class DatabaseRepoEntity extends RepoEntity
                 continue;
             }
             $checkedElementClasses[$element::class] = true;
-            if (ReflectionClass::instance($element::class)->hasAttribute(NoRecursiveUpdate::class, \ReflectionAttribute::IS_INSTANCEOF)) {
+            if (static::isClassMarkedNoRecursiveUpdate($element::class)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the class or one of its parent classes carries #[NoRecursiveUpdate]. PHP attributes are not inherited:
+     * an application's subclass of a marked module entity (`App\…\Account extends DDD\…\Account`) keeps the
+     * module's decision this way.
+     *
+     * @param string $className
+     * @return bool
+     * @throws ReflectionException
+     */
+    protected static function isClassMarkedNoRecursiveUpdate(string $className): bool
+    {
+        for ($checkedClassName = $className; $checkedClassName !== false; $checkedClassName = get_parent_class($checkedClassName)) {
+            if (ReflectionClass::instance($checkedClassName)->hasAttribute(NoRecursiveUpdate::class, \ReflectionAttribute::IS_INSTANCEOF)) {
                 return true;
             }
         }

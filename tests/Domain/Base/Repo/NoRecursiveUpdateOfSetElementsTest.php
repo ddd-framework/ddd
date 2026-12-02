@@ -32,6 +32,16 @@ class NoRecursiveUpdateOfSetElementsTest extends TestCase
         self::assertTrue(self::isExcluded($records));
     }
 
+    public function testASubclassOfAMarkedClassIsExcludedAloneAndInASet(): void
+    {
+        $derivedRecord = new DerivedOwnSaveRulesProbeRecord();
+        self::assertTrue(self::isExcluded($derivedRecord));
+
+        $records = new PlainProbeRecords();
+        $records->add($derivedRecord);
+        self::assertTrue(self::isExcluded($records));
+    }
+
     public function testASetOfPlainElementsIsStillSavedAlong(): void
     {
         $records = new PlainProbeRecords();

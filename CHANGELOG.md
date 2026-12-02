@@ -2,6 +2,13 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed: `#[NoRecursiveUpdate]` on a parent class counts for its subclasses.** PHP attributes are not inherited, so
+  an application's subclass of a marked module entity (and a set of such elements) was saved along with its holder.
+  `DatabaseRepoEntity::isClassMarkedNoRecursiveUpdate()` walks the class and its parents. An application that marked
+  its set classes only because of this may remove those attributes.
+
 ## 3.52.0
 
 - **Fixed: a process reads its own writes.** `DoctrineEntityRegistry::forgetEntity($repoClass, $id)` drops every

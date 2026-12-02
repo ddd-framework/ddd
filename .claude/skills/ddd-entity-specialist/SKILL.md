@@ -595,7 +595,9 @@ On an ELEMENT class it also stops every set of it: `$business->update()` does no
 set when `Location` carries the attribute (or any element of the loaded set does), whether or not the set class does.
 An empty set writes nothing either way. Save such elements yourself
 (`$location->update()`), or through the set repository's `update($set)`. The decision is
-`DatabaseRepoEntity::isExcludedFromRecursiveUpdate()` (protected static; a repository may override it).
+`DatabaseRepoEntity::isExcludedFromRecursiveUpdate()` (protected static; a repository may override it). The attribute
+counts on the class or any parent class (`isClassMarkedNoRecursiveUpdate()`): an application's subclass of a marked
+module entity stays marked, though PHP does not inherit attributes.
 
 ### Partial saves keep stored values (`#[PreserveOnOmission]`)
 
