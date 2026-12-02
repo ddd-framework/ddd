@@ -142,7 +142,9 @@ No version is tagged before its knowledge is complete. In order:
 1. **With the feature:** the change updates the skill, reference or README that documents the behaviour (the same
    commit; a handoff names its documentation delta).
 2. **Knowledge pass:** a session that did not build the change (a fresh one) gets the release's changelog entries and
-   the diff since the last tag, and runs `vendor/bin/ddd-knowledge-check report`. It fills in `knowledge-check.md`:
+   the diff since the last tag, and runs `vendor/bin/ddd-knowledge-check report`. The draft takes its entries from
+   `## Unreleased` while it has any; run before the bump (`composer.json` still names the released version), it writes
+   `Version: TODO`: set the target version there and in the heading. It fills in `knowledge-check.md`:
    each changelog entry → the skill or reference that teaches it; new skill or update of an existing one (its
    `description` triggers, the limits of `ddd-skill-creator`); stale knowledge removed — renamed or deleted symbols,
    contradictions, sections that no longer hold, also in packages that link here.
@@ -150,8 +152,8 @@ No version is tagged before its knowledge is complete. In order:
    and the skill picked go into `knowledge-check.md`.
 4. **Gate:** `vendor/bin/ddd-knowledge-check release` passes — every public symbol new since the last tag is named by
    the knowledge (or left out with a reason in `knowledge-check.json`), every symbol and link the knowledge names
-   exists, `knowledge-check.md` names this version and has no `MISSING` / `TODO`. Commit `knowledge-check.md` with the
-   release commit. Red means no tag. The CI of every package runs `vendor/bin/ddd-knowledge-check` on `main`, so the
+   exists, `knowledge-check.md` names this version and has no `MISSING` / `TODO` as a word (a name such as
+   `CONTENT_OBJECT_MISSING` does not count). Commit `knowledge-check.md` with the release commit. Red means no tag. The CI of every package runs `vendor/bin/ddd-knowledge-check` on `main`, so the
    tag waits for that job as for the tests.
 
 Core has no CI: run `bin/ddd-knowledge-check release` in Core before its tag. Tool, settings and what counts:
