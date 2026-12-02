@@ -109,6 +109,18 @@ class KnowledgeCheckCommandLineTest extends TestCase
         self::assertSame(KnowledgeCheckCommandLine::EXIT_SUCCESS, $exitCode, $output);
     }
 
+    public function testAReportBeforeTheBumpDraftsTheUnreleasedEntriesForAVersionStillOpen(): void
+    {
+        $this->createPackage();
+        $this->writeFile('composer.json', json_encode(['name' => 'acme/reports', 'version' => '1.0.0']));
+        [$exitCode] = $this->runBin(['report']);
+        self::assertSame(KnowledgeCheckCommandLine::EXIT_SUCCESS, $exitCode);
+        $reportText = (string)file_get_contents($this->packageDirectory . '/knowledge-check.md');
+        self::assertStringContainsString("Version: TODO\n", $reportText);
+        self::assertStringContainsString('- **Report exports.** A CSV of the rows. — TODO: skill / reference', $reportText);
+        self::assertStringNotContainsString('- First.', $reportText);
+    }
+
     public function testInlineCodeSpansAndLinksLeaveFencedBlocksOut(): void
     {
         $text = "Use `Alpha` and [b](b.md).\n\n```php\n\$x = `Beta`; [c](c.md)\n```\n\n`Gamma`";

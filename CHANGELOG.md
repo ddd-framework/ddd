@@ -4,6 +4,10 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+- **Fixed: `ddd-knowledge-check report`** drafts the entries of `## Unreleased` (it took the section of the
+  version already released) and, before the bump, writes `Version: TODO` instead of the released version.
+- **Fixed: `ClassFinder`** skips a directory that does not exist instead of raising `scandir()` warnings (an
+  application image without `src/Domain`).
 - **Fixed: `ddd-knowledge-check release`** counts `MISSING` / `TODO` in `knowledge-check.md` as whole words only: a
   name such as `CONTENT_OBJECT_MISSING` no longer blocks the release.
 

@@ -54,6 +54,10 @@ class ClassFinder
      */
     protected static function getPHPFilesInDirectory(string $dir, &$results = [], array $excludedFiles = [])
     {
+        // a directory that does not exist (an application without src/Domain, a module part left out) holds no class
+        if (!is_dir($dir)) {
+            return $results;
+        }
         $files = scandir($dir);
 
         foreach ($files as $value) {

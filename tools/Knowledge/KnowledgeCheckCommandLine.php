@@ -142,6 +142,10 @@ class KnowledgeCheckCommandLine
     protected function buildReport(string $packageRoot, ?string $sinceRef, ?KnowledgeCoverage $knowledgeCoverage): string
     {
         $packageVersion = static::findPackageVersion($packageRoot) ?? 'TODO';
+        // before the bump the package still names the released version: the draft is for the next one, not yet known
+        if (static::hasUnreleasedChangelogEntries($packageRoot) && static::hasChangelogSection($packageRoot, $packageVersion)) {
+            $packageVersion = 'TODO';
+        }
         $reportLines = [
             '# Knowledge check ' . $packageVersion,
             '',
@@ -226,22 +230,53 @@ class KnowledgeCheckCommandLine
         return null;
     }
 
-    /** @return string[] The top-level entries (`- …`, first line) of the changelog's section of the version, else of `## Unreleased` */
+    /**
+     * @return string[] The top-level entries (`- …`, first line) of `## Unreleased` when it has any (the draft before
+     * the bump), else of the changelog's section of the version (after the bump renamed it)
+     */
     public static function findChangelogEntries(string $packageRoot, string $packageVersion): array
     {
-        $changelogFile = $packageRoot . '/CHANGELOG.md';
-        if (!is_file($changelogFile)) {
-            return [];
-        }
-        $changelogText = (string)file_get_contents($changelogFile);
-        foreach (['## ' . $packageVersion, '## Unreleased'] as $sectionHeading) {
-            $sectionPattern = '/^' . preg_quote($sectionHeading, '/') . '\s*$(.*?)(?=^## |\z)/ms';
-            if (preg_match($sectionPattern, $changelogText, $sectionMatch) === 1) {
-                preg_match_all('/^- (.+)$/m', $sectionMatch[1], $entryMatches);
-                return array_map('strval', array_map('trim', $entryMatches[0]));
+        foreach (['Unreleased', $packageVersion] as $sectionName) {
+            $sectionEntries = static::findChangelogSectionEntries($packageRoot, $sectionName);
+            if ($sectionEntries !== []) {
+                return $sectionEntries;
             }
         }
         return [];
+    }
+
+    /** Whether `## Unreleased` of the changelog has at least one entry */
+    public static function hasUnreleasedChangelogEntries(string $packageRoot): bool
+    {
+        return static::findChangelogSectionEntries($packageRoot, 'Unreleased') !== [];
+    }
+
+    /** Whether the changelog has a section `## <name>` */
+    public static function hasChangelogSection(string $packageRoot, string $sectionName): bool
+    {
+        return static::findChangelogSectionText($packageRoot, $sectionName) !== null;
+    }
+
+    /** @return string[] The top-level entries (`- …`, first line) of the changelog's section `## <name>` */
+    public static function findChangelogSectionEntries(string $packageRoot, string $sectionName): array
+    {
+        $sectionText = static::findChangelogSectionText($packageRoot, $sectionName);
+        if ($sectionText === null) {
+            return [];
+        }
+        preg_match_all('/^- (.+)$/m', $sectionText, $entryMatches);
+        return array_map('strval', array_map('trim', $entryMatches[0]));
+    }
+
+    /** The text of the changelog's section `## <name>` up to the next heading; null without that section */
+    protected static function findChangelogSectionText(string $packageRoot, string $sectionName): ?string
+    {
+        $changelogFile = $packageRoot . '/CHANGELOG.md';
+        if (!is_file($changelogFile)) {
+            return null;
+        }
+        $sectionPattern = '/^' . preg_quote('## ' . $sectionName, '/') . '\s*$(.*?)(?=^## |\z)/ms';
+        return preg_match($sectionPattern, (string)file_get_contents($changelogFile), $sectionMatch) === 1 ? $sectionMatch[1] : null;
     }
 
     protected function writeLine(string $line): void
