@@ -91,6 +91,7 @@ BaseObject (abstract)
 | Virtual | `LazyLoadRepo::VIRTUAL` | Computed/derived data |
 | Class Method | `LazyLoadRepo::CLASS_METHOD` | Entity method loading |
 | Legacy DB | `LazyLoadRepo::LEGACY_DB` | Legacy database support |
+| Remote | `LazyLoadRepo::REMOTE` | Entities served by another deployment's API: no Doctrine model, no foreign key to them, no column for a value object loaded through it |
 
 > **CRITICAL:** `DB{EntityName}Model.php` files are **auto-generated** from entity attributes. Never create, modify, or delete them manually.
 

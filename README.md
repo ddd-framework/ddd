@@ -8,7 +8,7 @@ A Domain-Driven Design entity framework built on top of Symfony 7.3 and Doctrine
 
 - **Entities & Value Objects** with identity, validation, serialization, parent-child relationships, and single table inheritance
 - **Lazy Loading** via `#[LazyLoad]` attributes -- relationships load on-demand from DB, Virtual, or Class Method repositories
-- **Repository Pattern** with DB (Doctrine), Virtual, and Class Method repository types, plus auto-generated ORM model classes
+- **Repository Pattern** with DB (Doctrine), Virtual, Class Method and Remote (another deployment's API) repository types, plus auto-generated ORM model classes
 - **Service Layer** with `EntitiesService` for entity management and `Service` for cross-cutting concerns
 - **OData-Style QueryOptions** -- `$filter`, `$select`, `$expand`, `$orderBy`, `$top`, `$skip` with 11 filter operators (eq, ne, gt, ge, lt, le, in, ni, bw, ft, fb)
 - **Rights Protection** -- query-level access control via `applyReadRightsQuery()`, `applyUpdateRightsQuery()`, `applyDeleteRightsQuery()`
@@ -214,6 +214,9 @@ public ?Money $total;                                          // Custom method
 
 #[LazyLoad(repoType: LazyLoadRepo::VIRTUAL, loadMethod: 'lazyloadRankings')]
 public Rankings $rankings;                                     // Virtual/computed
+
+#[LazyLoad(repoType: LazyLoadRepo::REMOTE)]
+public ?RemoteRecord $remoteRecord;                            // Served by another deployment's API
 
 #[LazyLoad(addAsParent: true)]
 public ?ParentEntity $parent;                                  // Parent-child

@@ -535,6 +535,7 @@ class DB{EntityName}s extends DBEntitySet
 #[LazyLoad]                                          // Load from default repo (see below)
 #[LazyLoad(repoType: LazyLoadRepo::VIRTUAL)]         // Virtual repo
 #[LazyLoad(repoType: LazyLoadRepo::CLASS_METHOD, loadMethod: 'getCustomValue')]
+#[LazyLoad(repoType: LazyLoadRepo::REMOTE)]          // Served by another deployment's API (see Repository Types)
 
 // Without repoType: the application's LAZYLOAD_DEFAULT_REPO_TYPE when the target class has a repo of that type,
 // else the target's own default (its isDefault repo, else its first database repo). A module entity read by an
@@ -1072,7 +1073,7 @@ target row. Never rely on a relation being "there anyway": expand it or read it.
 | DB | `LazyLoadRepo::DB` | Database (default) |
 | CLASS_METHOD | `LazyLoadRepo::CLASS_METHOD` | Custom logic within entity |
 | VIRTUAL | `LazyLoadRepo::VIRTUAL` | Complex loading, N-N relationships |
-| REMOTE | `LazyLoadRepo::REMOTE` | Entities served by another deployment's API (the repository is a `RepoEntity` subclass that calls a client): no Doctrine model; a relation to such an entity keeps its id column but gets no foreign key; a value object loaded through it gets no column (`LazyLoadRepo::NON_PERSISTED_VALUE_OBJECT_REPOS`, like VIRTUAL) |
+| REMOTE | `LazyLoadRepo::REMOTE` | Entities served by another deployment's API (the repository is a `RepoEntity` subclass that calls a client): no Doctrine model (the model generator takes only entities with a DB repo); a relation to an entity without a DB / LEGACY_DB repo (`LazyLoadRepo::DATABASE_REPOS`) keeps its id column but gets no foreign key (`DatabaseModel::hasDatabaseRelatedRepo()`); a value object loaded through it gets no column (`LazyLoadRepo::NON_PERSISTED_VALUE_OBJECT_REPOS`, like VIRTUAL) |
 
 ### DB Loading (Most Common)
 
