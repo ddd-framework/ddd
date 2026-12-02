@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.53.0
 
 - **Added: `LazyLoadRepo::REMOTE`** — the repository type of an entity served by another deployment's API (a
   `RepoEntity` subclass that calls a client). Outside `DATABASE_REPOS`: an entity with only a REMOTE repository gets
