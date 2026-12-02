@@ -2,9 +2,9 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.53.2
 
-- **Fixed: `Datafilter::sanitizeHtml()` / `initializePurifier()`** keep HTMLPurifier's definition cache in a writable
+- **Fixed: `Datafilter::sanitizeHtml()`, `sanitizeInput()` / `initializePurifier()`** keep HTMLPurifier's definition cache in a writable
   directory (`htmlpurifier` below the kernel's cache directory, else below the temp directory;
   `Datafilter::findWritablePurifierSerializerPath()`). Its default lay below `vendor/`: in an image with a read-only
   `vendor/` every call wrote a "not writable" warning and nothing was cached.

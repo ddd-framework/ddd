@@ -1,67 +1,49 @@
-# Knowledge check 3.53.1
+# Knowledge check 3.53.2
 
-Version: 3.53.1
-Since: v3.53.0
+Version: 3.53.2
+Since: v3.53.1
 
 ## Changelog entries
 
-- Fixed: `ddd-knowledge-check report` drafts the entries of `## Unreleased` and, before the bump, drafts the version
-  as an open marker instead of the released version — README › "Knowledge check of packages (release gate)"
-  (knowledge-check.md bullet); `ddd-composer-update-version` › "Step 5a: Knowledge gate", item 2
-- Fixed: `ClassFinder` skips a directory that does not exist instead of raising `scandir()` warnings — changelog only
-  (internal robustness of an existing helper, no new behaviour for callers to learn); covered by
-  `tests/Infrastructure/Libs/ClassFinderMissingDirectoryTest.php`
-- Fixed: `ddd-knowledge-check release` counts the open markers in `knowledge-check.md` as whole words only (a constant
-  name that merely ends in one no longer blocks the release) — README › "Knowledge check of packages (release gate)";
-  `ddd-composer-update-version` › "Step 5a: Knowledge gate", item 4
+- Fixed: `Datafilter::sanitizeHtml()` / `initializePurifier()` keep HTMLPurifier's definition cache in a writable
+  directory (`htmlpurifier` below the kernel's cache directory, else below the temp directory;
+  `Datafilter::findWritablePurifierSerializerPath()`); before, the default lay below `vendor/` and an image with a
+  read-only `vendor/` logged a "not writable" warning per call — `ddd-untrusted-input-specialist` › Traps
+  ("HTMLPurifier Serializer ... not writable warnings"); README › "Untrusted Input" (helper paragraph); covered by
+  `tests/Infrastructure/Libs/DatafilterPurifierCacheTest.php`
 
 ## New symbols
 
-None: no class, interface, trait, enum, console command or export was added since v3.53.0. The new public static
-helpers `KnowledgeCheckCommandLine::hasUnreleasedChangelogEntries()`, `KnowledgeCheckCommandLine::hasChangelogSection()`
-and `KnowledgeCheckCommandLine::findChangelogSectionEntries()` are members of an existing tool class (internal to the
-bin, not taught).
+None: no class, interface, trait, enum, console command or export was added since v3.53.1. The new public static
+method `Datafilter::findWritablePurifierSerializerPath()` is a member of an existing class; it is named in the skill
+trap and the README paragraph above.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change; read `git diff v3.53.0..HEAD` and verified each statement
-  against the code: `buildReport()` replaces the version with the open marker when `## Unreleased` has entries AND the
-  changelog already has a section of the `composer.json` version (the state before the bump);
-  `findChangelogEntries()` now prefers `## Unreleased` and falls back to the version's section (the old order was the
-  reverse, so a draft before the bump listed the released version's entries); the `release` marker test is a regex
-  with no letter, digit or underscore on either side; `ClassFinder::getPHPFilesInDirectory()` returns the unchanged
-  results for a path that is no directory.
-- Skills new or updated, their `description` triggers: no new skill. `ddd-composer-update-version` Step 5a updated
-  (body only; its description already names the knowledge gate and "the knowledge check fails"; 1,024-char limit and
-  quoting unchanged). `ddd-skill-creator` mentions the tool only for consistency findings in skills — still correct,
-  no change.
-- References and READMEs updated: README › "Knowledge check of packages (release gate)" (with the change). `AGENTS.md`
-  › Release Rules item 9 and the key-files row describe the gate in general terms — still correct, no change.
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): Step 5a said the pass
-  runs `report` and fills in the file, without saying that a draft before the bump carries an open version and needs
-  the target version set by hand — added. Step 5a said the file must hold no open marker without the whole-word rule
-  — aligned with the README. No module links to these sections with a contrary statement.
+- Checked by: a fresh session that did not build the change; read `git show 9c46eed` and verified against the code:
+  `initializePurifier()` sets `Cache.SerializerPath` to the found directory, or `Cache.DefinitionImpl` to null when
+  none is writable; the candidates are `kernel.cache_dir` (skipped when no kernel is booted) and `sys_get_temp_dir()`,
+  each with a created `htmlpurifier` subdirectory that must be writable. Both `sanitizeHtml()` and `sanitizeInput()`
+  build their purifier through `initializePurifier()`, so both benefit.
+- Skills new or updated, their `description` triggers: no new skill. `ddd-untrusted-input-specialist` gained a trap
+  (body only). Its description already names "Datafilter sanitizeHtml" and sits near the 1,024-character limit, so no
+  trigger for the warning text was added; quoting unchanged, no unquoted hash character.
+- References and READMEs updated: README › "Untrusted Input" (one sentence on where the definition cache lives).
+  `ddd-composer-update-version` and its references carry no image or read-only `vendor/` notes that this touches —
+  no change. `AGENTS.md` › Untrusted Input names `Datafilter::sanitizeHtml()` only — still correct.
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): none found; no
+  document stated where HTMLPurifier caches its definitions.
 - Findings and fixes of this pass:
-  1. Step 5a of `ddd-composer-update-version` was silent on the new draft behaviour (entries from `## Unreleased`,
-     version left open before the bump) and on the whole-word rule — added in items 2 and 4.
-  2. The `report` draft cuts every changelog entry after its first line, mid-sentence (the parser takes the first
-     line of each `- …` bullet); the pass writes the entries out by hand. Not fixed here (tool code is out of scope
-     of a knowledge pass).
-  3. The `report` draft writes a `## New symbols` table with only its header when nothing is new; replaced by a
-     sentence here. Cosmetic.
-  4. A knowledge-check.md that quotes the open markers literally (for example a changelog entry about them, copied
-     verbatim) fails `release` — the entries above paraphrase them.
+  1. No skill or README said where the purifier cache lives or what the "not writable" warning means — added to the
+     untrusted-input skill (Traps) and the README.
+  2. The `report` draft again cut the changelog entry after its first line and wrote an empty symbols table; written
+     out by hand here (known from 3.53.1, tool code out of scope).
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "I ran `ddd-knowledge-check report` before bumping the version and the file has no version in it — what do I
-     put there?" → `ddd-composer-update-version` › "Step 5a: Knowledge gate"; answer: the target version of the
-     release, in the heading and the `Version:` line.
-  2. "`ddd-knowledge-check release` complains about open lines but my knowledge-check.md only mentions a constant
-     ending in that word — is that still a problem?" → `ddd-composer-update-version` › Step 5a, then README ›
-     "Knowledge check of packages (release gate)"; answer: since this release only whole words count.
-  3. "The model generator printed `scandir()` warnings for a missing `src/Domain` folder" → no skill needed; the
-     changelog of this release answers it (upgrade, the directory is skipped).
+  1. "Our production image logs an HTMLPurifier warning that the Serializer directory below vendor/ is not writable
+     every time we sanitise HTML — what do we change?" → `ddd-untrusted-input-specialist` › Traps; answer: upgrade to
+     3.53.2, the cache moves to `htmlpurifier` below the kernel cache directory (or the temp directory); nothing to
+     configure.
 
 ## Open points
 
-- The truncated changelog entries in the `report` draft (finding 2) are worth a follow-up fix in the tool: take the
-  whole bullet, not its first line.
+- The `report` draft truncates multi-line changelog entries (see finding 2).
