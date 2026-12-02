@@ -1072,6 +1072,7 @@ target row. Never rely on a relation being "there anyway": expand it or read it.
 | DB | `LazyLoadRepo::DB` | Database (default) |
 | CLASS_METHOD | `LazyLoadRepo::CLASS_METHOD` | Custom logic within entity |
 | VIRTUAL | `LazyLoadRepo::VIRTUAL` | Complex loading, N-N relationships |
+| REMOTE | `LazyLoadRepo::REMOTE` | Entities served by another deployment's API (the repository is a `RepoEntity` subclass that calls a client): no Doctrine model; a relation to such an entity keeps its id column but gets no foreign key; a value object loaded through it gets no column (`LazyLoadRepo::NON_PERSISTED_VALUE_OBJECT_REPOS`, like VIRTUAL) |
 
 ### DB Loading (Most Common)
 

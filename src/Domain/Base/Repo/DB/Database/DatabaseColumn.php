@@ -479,7 +479,7 @@ class DatabaseColumn extends ValueObject
                 foreach ($lazyloadAttributes as $lazyloadAttribute) {
                     /** @var LazyLoad $lazyloadAttributeInstance */
                     $lazyloadAttributeInstance = $lazyloadAttribute->newInstance();
-                    if ($lazyloadAttributeInstance->repoType == LazyLoadRepo::VIRTUAL) {
+                    if (in_array($lazyloadAttributeInstance->repoType, LazyLoadRepo::NON_PERSISTED_VALUE_OBJECT_REPOS, true)) {
                         return null;
                     }
                 }

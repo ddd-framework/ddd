@@ -2,6 +2,13 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Added: `LazyLoadRepo::REMOTE`** — the repository type of an entity served by another deployment's API (a
+  `RepoEntity` subclass that calls a client). Outside `DATABASE_REPOS`: no Doctrine model, no foreign key from a
+  relation to it (its id column stays); a value object loaded through it gets no column of the holder, like VIRTUAL
+  (`LazyLoadRepo::NON_PERSISTED_VALUE_OBJECT_REPOS`). Nothing changes for existing applications.
+
 ## 3.52.1
 
 - **Fixed: `#[NoRecursiveUpdate]` on a parent class counts for its subclasses.** PHP attributes are not inherited, so

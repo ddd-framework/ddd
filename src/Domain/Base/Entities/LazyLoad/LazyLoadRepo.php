@@ -28,8 +28,21 @@ class LazyLoadRepo
     /** @var string A method from the Entity Class itself */
     public const string CLASS_METHOD = 'CLASS_METHOD';
 
+    /**
+     * @var string A repository behind a remote service (an HTTP API of another deployment): the entity is no table of
+     * this application — no Doctrine model, no column for a value object loaded through it, no foreign key to it (a
+     * relation keeps only its id column)
+     */
+    public const string REMOTE = 'REMOTE';
+
     /** @var string[] Repositories that refer to database */
     public const array DATABASE_REPOS = [self::DB, self::LEGACY_DB];
+
+    /**
+     * @var string[] Repository types whose value objects are loaded, never stored in a column of the holder's table
+     * (the holder's write skips them)
+     */
+    public const array NON_PERSISTED_VALUE_OBJECT_REPOS = [self::VIRTUAL, self::REMOTE];
 
     /** @var string Default repo type */
     public static string $defaultRepoType;

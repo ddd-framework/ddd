@@ -807,7 +807,7 @@ class DBEntity extends DatabaseRepoEntity
                     in_array(
                         $instance->repoType,
                         LazyLoadRepo::DATABASE_REPOS
-                    ) || $instance->repoType == LazyLoadRepo::VIRTUAL
+                    ) || in_array($instance->repoType, LazyLoadRepo::NON_PERSISTED_VALUE_OBJECT_REPOS, true)
                 ) {
                     $hasDBOrVirtualLazyloadRepo = true;
                 }
