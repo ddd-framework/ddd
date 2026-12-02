@@ -105,6 +105,10 @@ Ghostscript from images that do not need it (LibreOffice and ClamAV do not).
   (`UntrustedContentHeaders::normalizeContentType()`) and use allow-lists.
 - **`html_entity_decode()` after a purifier** turns `&lt;script&gt;` into a tag: sanitise for output with
   `sanitizeHtml()` and never edit sanitised HTML by string replacement.
+- **HTMLPurifier "Serializer ... not writable" warnings** came from its definition cache below a read-only `vendor/`:
+  `sanitizeHtml()` now caches in `htmlpurifier` below the kernel cache directory, else below the temp directory
+  (`Datafilter::findWritablePurifierSerializerPath()`); neither writable → no definition cache, no warning. A
+  purifier built outside `Datafilter` sets `Cache.SerializerPath` the same way.
 - **Redirects**: following them in the HTTP client skips the guard for the new host — the fetcher re-guards each hop.
 - **Route requirement `.+`** on a parameter that reaches a file function = path traversal: contain it.
 - **Model output** is foreign: a URL, markdown image or file path an agent produced goes through the same helpers.
