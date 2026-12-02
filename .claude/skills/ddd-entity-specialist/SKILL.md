@@ -596,8 +596,9 @@ set when `Location` carries the attribute (or any element of the loaded set does
 An empty set writes nothing either way. Save such elements yourself
 (`$location->update()`), or through the set repository's `update($set)`. The decision is
 `DatabaseRepoEntity::isExcludedFromRecursiveUpdate()` (protected static; a repository may override it). The attribute
-counts on the class or any parent class (`isClassMarkedNoRecursiveUpdate()`): an application's subclass of a marked
-module entity stays marked, though PHP does not inherit attributes.
+counts on the class or any parent class (`DatabaseRepoEntity::isClassMarkedNoRecursiveUpdate()`, protected static),
+for the relation's own class and for every element class of a set: an application's subclass of a marked module entity
+stays marked, though PHP does not inherit attributes.
 
 ### Partial saves keep stored values (`#[PreserveOnOmission]`)
 
