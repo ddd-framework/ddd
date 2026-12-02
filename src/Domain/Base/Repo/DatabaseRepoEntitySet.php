@@ -13,6 +13,8 @@ use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineQueryBuilder;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Infrastructure\Traits\ReflectorTrait;
 use Doctrine\DBAL\Exception;
+use Doctrine\ORM\EntityManagerInterface;
+use Throwable;
 
 abstract class DatabaseRepoEntitySet
 {
@@ -103,5 +105,38 @@ abstract class DatabaseRepoEntitySet
             }
         }
         $entityRegistry->forgetSetsOfRepoClass($baseRepoClass);
+        // ... and Doctrine's identity map: the batch upsert is SQL, a model of a row managed since an earlier load
+        // would be mapped again with its old values on the next find
+        foreach ($doctrineModels as $doctrineModel) {
+            if (isset($doctrineModel->id) && $doctrineModel->id) {
+                $this->detachManagedOrmInstanceOfRow($entityManager, $doctrineModel::class, $doctrineModel->id);
+            }
+        }
+    }
+
+    /**
+     * Drops the unit of work's managed instance of ONE row after a write that bypassed it (the batch upsert is SQL);
+     * no-op when the row is not managed. The identity map is keyed by the root class of the hierarchy (single table
+     * inheritance), so the class metadata resolves it first. Fail-soft: the write already happened.
+     *
+     * @param EntityManagerInterface $entityManager
+     * @param string $ormModelClass The concrete Doctrine model class of the written row
+     * @param int|string $id
+     * @return void
+     */
+    protected function detachManagedOrmInstanceOfRow(
+        EntityManagerInterface $entityManager,
+        string $ormModelClass,
+        int|string $id
+    ): void {
+        try {
+            $rootOrmModelClass = $entityManager->getClassMetadata($ormModelClass)->rootEntityName ?: $ormModelClass;
+            $managedOrmInstance = $entityManager->getUnitOfWork()->tryGetById(['id' => $id], $rootOrmModelClass);
+            if (is_object($managedOrmInstance)) {
+                $entityManager->detach($managedOrmInstance);
+            }
+        } catch (Throwable) {
+            // fail-soft: a metadata lookup that cannot resolve the class must never break the write that happened
+        }
     }
 }
