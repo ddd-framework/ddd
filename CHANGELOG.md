@@ -2,6 +2,11 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed: `ddd-knowledge-check release`** counts `MISSING` / `TODO` in `knowledge-check.md` as whole words only: a
+  name such as `CONTENT_OBJECT_MISSING` no longer blocks the release.
+
 ## 3.53.0
 
 - **Added: `LazyLoadRepo::REMOTE`** — the repository type of an entity served by another deployment's API (a

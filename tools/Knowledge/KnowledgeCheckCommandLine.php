@@ -198,7 +198,8 @@ class KnowledgeCheckCommandLine
             $isComplete = false;
         }
         foreach (self::OPEN_REPORT_MARKERS as $openMarker) {
-            if (str_contains($reportText, $openMarker)) {
+            // a whole word only: `CONTENT_OBJECT_MISSING` or `TODOS` in the text is no open line
+            if (preg_match('/(?<![A-Za-z0-9_])' . preg_quote($openMarker, '/') . '(?![A-Za-z0-9_])/', $reportText) === 1) {
                 $this->writeLine('release: ' . self::REPORT_FILE_NAME . " still has {$openMarker} lines");
                 $isComplete = false;
             }

@@ -104,7 +104,7 @@ class KnowledgeCheckCommandLineTest extends TestCase
         self::assertSame(KnowledgeCheckCommandLine::EXIT_FAILURE, $exitCode);
         self::assertStringContainsString('still has TODO lines', $output);
 
-        file_put_contents($this->packageDirectory . '/knowledge-check.md', str_replace('TODO', 'done', $reportText));
+        file_put_contents($this->packageDirectory . '/knowledge-check.md', str_replace('TODO', 'done', $reportText) . "\nThe 404 `CONTENT_OBJECT_MISSING` and `TODO_LIST` are names, no open lines.\n");
         [$exitCode, $output] = $this->runBin(['release']);
         self::assertSame(KnowledgeCheckCommandLine::EXIT_SUCCESS, $exitCode, $output);
     }
