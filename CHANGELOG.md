@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.52.0
 
 - **Fixed: a process reads its own writes.** `DoctrineEntityRegistry::forgetEntity($repoClass, $id)` drops every
   registry entry of a row (any find query: rights, translation, select) and every cached set of its repository; the
