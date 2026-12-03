@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.53.3
 
 - **Fixed: `ddd-knowledge-check report`** keeps a changelog entry of several lines whole (it cut it after the first
   line) and writes one sentence instead of an empty table when no public symbol is new.
