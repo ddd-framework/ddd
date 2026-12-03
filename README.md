@@ -622,8 +622,8 @@ vendor/bin/ddd-knowledge-check release    # before the tag: check, and knowledge
 - **knowledge-check.md** (`report`) — the version, the changelog entries of the release, every new symbol with the
   knowledge file that names it, and the knowledge pass to fill in: skills new or updated with their `description`
   triggers, references, stale knowledge removed (also in packages that link here), trigger questions. The entries
-  come from `## Unreleased` while it has any (else from the version's section); before the bump the version is drafted
-  as `TODO`. `release` fails while it names another version or holds `MISSING` / `TODO` as a word (a name such as
+  come from `## Unreleased` while it has any (else from the version's section), a multi-line entry whole; without a new
+  symbol the table is one sentence; before the bump the version is drafted as `TODO`. `release` fails while it names another version or holds `MISSING` / `TODO` as a word (a name such as
   `CONTENT_OBJECT_MISSING` does not count).
 
 What a package leaves out, it lists with the reason in `knowledge-check.json` at its root:
