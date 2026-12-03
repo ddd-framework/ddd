@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.53.4
 
 - **Fixed: `ddd-link-skills`** (and the npm twin `ddd-web link-skills`) linked a skill from a nested, older copy of a
   package (a second Composer or npm root below the repository, e.g. a package's own `vendor/`) because the copies were
