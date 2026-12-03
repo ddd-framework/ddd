@@ -167,6 +167,33 @@ class VendorSkillLinkerTest extends TestCase
         $this->assertSame(VendorSkillLinker::EXIT_FAILURE, $this->runLinker($root, checkOnly: true)->run());
     }
 
+    public function testTheAppsOwnInstallWinsOverANestedOlderCopyOfTheSamePackage(): void
+    {
+        $root = $this->createNestedAppFixture();
+        $nestedPackageRoot = "{$root}/packages/drive-server";
+        $this->createSkill("{$nestedPackageRoot}/vendor/mgamadeus/ddd", 'ddd-entity-specialist');
+        mkdir("{$nestedPackageRoot}/vendor/composer", 0777, true);
+        file_put_contents("{$nestedPackageRoot}/vendor/composer/installed.json", json_encode(['packages' => [['name' => 'mgamadeus/ddd', 'version' => '3.30.0']]]));
+
+        $linkRun = $this->runLinker($root);
+        $this->assertSame(VendorSkillLinker::EXIT_SUCCESS, $linkRun->run());
+        $this->assertSame('../../app/vendor/mgamadeus/ddd/.claude/skills/ddd-entity-specialist', readlink("{$root}/.claude/skills/ddd-entity-specialist"));
+        $this->assertNotEmpty(array_filter($linkRun->getPrintedLines(), static fn(string $line): bool => str_contains($line, 'the copy 3.30.0')));
+        $this->assertSame([], $linkRun->getProblems());
+        $this->assertSame(VendorSkillLinker::EXIT_SUCCESS, $this->runLinker($root, checkOnly: true)->run());
+    }
+
+    public function testOfTwoCopiesAtTheSameDepthTheHigherVersionWins(): void
+    {
+        $root = $this->createNestedAppFixture();
+        $this->createSkill("{$root}/beta/vendor/mgamadeus/ddd", 'ddd-entity-specialist');
+        mkdir("{$root}/beta/vendor/composer", 0777, true);
+        file_put_contents("{$root}/beta/vendor/composer/installed.json", json_encode(['packages' => [['name' => 'mgamadeus/ddd', 'version' => '3.40.0']]]));
+
+        $this->runLinker($root)->run();
+        $this->assertSame('../../beta/vendor/mgamadeus/ddd/.claude/skills/ddd-entity-specialist', readlink("{$root}/.claude/skills/ddd-entity-specialist"));
+    }
+
     public function testEditedVendorSkillIsCaughtByCheck(): void
     {
         $root = $this->createNestedAppFixture();

@@ -2,6 +2,16 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed: `ddd-link-skills`** (and the npm twin `ddd-web link-skills`) linked a skill from a nested, older copy of a
+  package (a second Composer or npm root below the repository, e.g. a package's own `vendor/`) because the copies were
+  ordered by path. The copy whose install folder lies closest to the repository root (the app's own install) now wins,
+  at the same depth the higher version; the skipped copy is printed as a `copy` note (not a problem, `--check` passes).
+- **Skill `ddd-composer-update-version`:** an adoption moves every lagging `mgamadeus/*` / `@mgamadeus/*` package to
+  its newest release, not only the lane's; a range becomes an exact pin of the newest release, never of the version
+  the lock holds; a package held back on purpose is recorded in the app.
+
 ## 3.53.3
 
 - **Fixed: `ddd-knowledge-check report`** keeps a changelog entry of several lines whole (it cut it after the first

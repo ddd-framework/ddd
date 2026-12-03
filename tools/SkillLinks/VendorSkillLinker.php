@@ -279,6 +279,9 @@ TEXT;
         foreach ($plan['warnings'] as $warning) {
             $this->printWarning($warning);
         }
+        foreach ($plan['notes'] ?? [] as $note) {
+            $this->printInfo($note);
+        }
         $skillCount = count($plan['managedSkillNames']);
         $packageCount = count($plan['packageNames']);
         $changeCount = count($plan['operations']);
@@ -304,7 +307,7 @@ TEXT;
     /**
      * Computes every operation and warning without changing anything.
      *
-     * Plan keys: nothingToDo (bool), operations (list of operation arrays), warnings (string[]),
+     * Plan keys: nothingToDo (bool), operations (list of operation arrays), warnings (string[]), notes (string[]),
      * managedSkillNames (string[]), packageNames (string[]).
      */
     protected function createPlan(): array
@@ -314,6 +317,7 @@ TEXT;
         $warnings = [];
         $discovery = $this->discoverSkills();
         $warnings = [...$warnings, ...$discovery['warnings']];
+        $notes = $discovery['notes'];
         $winnersByName = $discovery['winners'];
 
         $primaryLogicalDirectory = $this->rootDirectory . '/' . self::PRIMARY_SKILLS_DIRECTORY;
@@ -523,6 +527,7 @@ TEXT;
             'nothingToDo' => false,
             'operations' => $visibleOperations,
             'warnings' => $warnings,
+            'notes' => $notes,
             'managedSkillNames' => array_map('strval', array_keys($managedEntries)),
             'packageNames' => array_keys($packageNames),
         ];
@@ -531,7 +536,8 @@ TEXT;
     /**
      * Finds the skills of all DDD packages below the root, in deterministic order (relative skill path, byte order).
      * The first package shipping a name wins; another package with the same name is a clash. The same package
-     * installed twice (two Composer roots) is not a clash.
+     * installed twice (two Composer roots) is not a clash: the copy closest to the root wins, then the higher version
+     * ({@see isPreferredCopyOverOther()}); the skipped copy is reported as a note.
      *
      * @return array{winners: array<string, array>, warnings: string[]}
      */
@@ -556,17 +562,45 @@ TEXT;
         usort($candidates, static fn(array $first, array $second): int => strcmp($first['directory'], $second['directory']));
         $winners = [];
         $warnings = [];
+        $notes = [];
         foreach ($candidates as $candidate) {
             $winner = $winners[$candidate['name']] ?? null;
             if ($winner === null) {
                 $winners[$candidate['name']] = $candidate;
-            } elseif ($winner['package'] !== $candidate['package']) {
+            } elseif ($winner['package'] === $candidate['package']) {
+                $preferredCopy = $this->isPreferredCopyOverOther($candidate, $winner) ? $candidate : $winner;
+                $skippedCopy = $preferredCopy === $candidate ? $winner : $candidate;
+                $winners[$candidate['name']] = $preferredCopy;
+                $notes[] = $this->formatLabel('copy') . "{$candidate['name']}: {$candidate['package']} "
+                    . ($preferredCopy['version'] ?? '?') . ' (' . $this->getRelativePath($this->rootDirectory, $preferredCopy['directory'])
+                    . ') linked; the copy ' . ($skippedCopy['version'] ?? '?') . ' ('
+                    . $this->getRelativePath($this->rootDirectory, $skippedCopy['directory']) . ') skipped';
+            } else {
                 $warnings[] = $this->formatLabel('clash') . "{$candidate['name']}: shipped by {$winner['package']} ("
                     . $this->getRelativePath($this->rootDirectory, $winner['directory']) . ") and {$candidate['package']} ("
                     . $this->getRelativePath($this->rootDirectory, $candidate['directory']) . "); {$winner['package']} kept";
             }
         }
-        return ['winners' => $winners, 'warnings' => $warnings];
+        return ['winners' => $winners, 'warnings' => $warnings, 'notes' => $notes];
+    }
+
+    /**
+     * Of two copies of the same package that ship one skill name (two Composer or npm roots below the repository),
+     * the app's own install wins: the copy whose install folder lies closest to the repository root; at the same
+     * depth the higher version; then the first in path order.
+     */
+    protected function isPreferredCopyOverOther(array $copy, array $otherCopy): bool
+    {
+        $copyDepth = substr_count($this->getRelativePath($this->rootDirectory, $copy['directory']), '/');
+        $otherCopyDepth = substr_count($this->getRelativePath($this->rootDirectory, $otherCopy['directory']), '/');
+        if ($copyDepth !== $otherCopyDepth) {
+            return $copyDepth < $otherCopyDepth;
+        }
+        $versionComparison = version_compare(ltrim((string)($copy['version'] ?? '0'), 'v'), ltrim((string)($otherCopy['version'] ?? '0'), 'v'));
+        if ($versionComparison !== 0) {
+            return $versionComparison > 0;
+        }
+        return strcmp($copy['directory'], $otherCopy['directory']) < 0;
     }
 
     /**

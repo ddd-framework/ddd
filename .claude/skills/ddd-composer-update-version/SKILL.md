@@ -1,6 +1,6 @@
 ---
 name: ddd-composer-update-version
-description: "Release DDD packages and move apps onto them: knowledge gate before every tag (ddd-knowledge-check, knowledge-check.md), version only at release (PRs set none, entries under Unreleased), Conventional Commits, bump, tag (tags never moved), Packagist. Apps pin every mgamadeus/* exactly; freeze = a maintenance branch from the pinned tag; hotfix = patch release, a Composer patch only as exception. Covers the platform-flag policy (apps pin config.platform.php, plain composer update -W; broad --ignore-platform-reqs poisons the lock), the vendor-copy hazard (never release from vendor/mgamadeus), the module release order, the dependency-floor cascade, troubleshooting a version not landing. Use when releasing any DDD package, the knowledge check fails, merging a PR that set a version, pinning or moving an app's mgamadeus/* versions, a freeze or hotfix, running composer update in an app, choosing platform-req flags, propagating a fix through the module chain, or moving an app to Symfony 7.4."
+description: "Release DDD packages and move apps onto them: knowledge gate before every tag (ddd-knowledge-check, knowledge-check.md), version only at release (PRs set none, entries under Unreleased), Conventional Commits, bump, tag (tags never moved), Packagist. Apps pin every mgamadeus/* exactly; freeze = a maintenance branch from the pinned tag; hotfix = patch release, a Composer patch only as exception. Covers the platform-flag policy (apps pin config.platform.php, plain composer update -W; broad --ignore-platform-reqs poisons the lock), the vendor-copy hazard (never release from vendor/mgamadeus), the module release order, the dependency-floor cascade, troubleshooting a version not landing. Use when releasing any DDD package, the knowledge check fails, merging a PR that set a version, pinning or moving an app's mgamadeus/* versions, an app lags behind a release, a freeze or hotfix, running composer update in an app, choosing platform flags, propagating a fix through the module chain, or moving an app to Symfony 7.4."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -203,6 +203,12 @@ Co-Authored-By: Claude <noreply@anthropic.com>" && git push && git tag "v$NEW_VE
 - **Every `mgamadeus/*` package is pinned to an exact version** in a consuming application's `composer.json`
   (`"mgamadeus/ddd": "3.49.1"`, no `^` / `~`). Moving to a new release is an explicit change of the pin:
   `composer require mgamadeus/ddd:3.49.1 -W` (then the update steps below), so no dependency moves by accident.
+- **An adoption moves every lagging package, not only the lane's.** Before pinning, compare EVERY `mgamadeus/*` in
+  `composer.json` and every `@mgamadeus/*` in the web `package.json` with the newest release (Packagist
+  `https://repo.packagist.org/p2/<name>.json`, `npm view <name> version`), read the changelogs and move all that lag.
+  Turning a range (`^0.18.0`) into an exact pin means the NEWEST release, never the version the lock happens to hold.
+  A package held back on purpose is recorded in the app (version, reason, who decided); otherwise lagging is a defect.
+  An app may enforce this with a check script in its pre-commit hook.
 - **Release freeze:** at a freeze the application keeps its pins. Needs it a fix on a line where the package's `main`
   already carries newer features, the maintainer branches a maintenance branch from the pinned tag, releases a patch
   there (e.g. `3.48.5` from `v3.48.4`), merges the fix forward into `main`, and the application pins that patch. No
