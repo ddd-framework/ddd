@@ -550,6 +550,7 @@ class DB{EntityName}s extends DBEntitySet
 #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_BIGINT)]
 #[DatabaseVirtualColumn(as: '(IFNULL(propertyName, 0))')]
 #[DatabaseForeignKey(onUpdateAction: DatabaseForeignKey::ACTION_NO_ACTION)]
+#[DatabaseForeignKey(applyForeignKeyConstraint: false)] // Column + index, no FOREIGN KEY (MariaDB, PostgreSQL, schema diff)
 
 // Validation
 #[Choice(choices: ['A', 'B'])]

@@ -786,10 +786,16 @@ class DatabaseModel extends ValueObject
         }
         $sql .= "\n";
 
+        $foreignKeyStatementCount = 0;
         foreach ($this->foreignKeys->getElements() as $foreignKey) {
+            // A relation declared without a constraint keeps its column and index, never a FOREIGN KEY
+            if (!$foreignKey->applyForeignKeyConstraint) {
+                continue;
+            }
             $sql .= "ALTER TABLE `$this->sqlTableName` " . $foreignKey->getSql($this->sqlTableName) . ";\n";
+            $foreignKeyStatementCount++;
         }
-        if ($this->foreignKeys->count()) {
+        if ($foreignKeyStatementCount > 0) {
             $sql .= "\n";
         }
 

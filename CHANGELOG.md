@@ -2,6 +2,13 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed: the MariaDB table SQL** (`app:entity:show-sql`, `DatabaseModel::getSql()`) emitted a FOREIGN KEY for a
+  relation declared with `#[DatabaseForeignKey(applyForeignKeyConstraint: false)]`; the PostgreSQL DDL and the schema
+  diff already left it out. Such a relation now gets its column and index only — a table whose column type differs
+  from the target id (errno 150) is created again. Nothing to do in an application.
+
 ## 3.53.4
 
 - **Fixed: `ddd-link-skills`** (and the npm twin `ddd-web link-skills`) linked a skill from a nested, older copy of a
