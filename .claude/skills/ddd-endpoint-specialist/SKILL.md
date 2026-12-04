@@ -435,6 +435,15 @@ that left stops the read. Missing object → `NotFoundException`.
 (`RequestDto::RAW_BODY_CONTENT_TYPES`) — and stream it: `$stream = $request->getContent(true)` (`php://input`,
 seekable under PHP-FPM; otherwise copy it once into `php://temp`), then `putObjectFromStream()` or, per part,
 `uploadPartFromStream()`. Never `$request->getContent()` (a string copy of the body), never one part twice in memory.
+**The DTO of such a route carries `#[RawRequestBody]`** (`DDD\Presentation\Base\Dtos\Attributes\RawRequestBody`,
+inherited, `RequestDto::hasRawRequestBody()`): the body is then never read as JSON whatever `Content-Type` arrives —
+a client that forgets `application/octet-stream` (or sends `text/plain`, `application/json`) would otherwise have its
+file decoded, and a file whose JSON keys name DTO properties would set them (body values are applied after path,
+query and header values and override them).
+
+**Body shapes of a JSON route:** only a JSON object sets properties. `[]`, `null` and an empty body are an empty body;
+any other JSON value (number, string, boolean, non-empty list) answers 400 "The request body must be a JSON object"
+when the DTO declares a `Parameter::BODY` property (`RequestDto::hasBodyParameters()`) and is ignored otherwise.
 
 **Host requirements** (nginx → PHP-FPM; equivalent settings elsewhere):
 - downloads: `X-Accel-Buffering: no` (sent by the DTO) or `fastcgi_buffering off;` on the route; no gzip of the

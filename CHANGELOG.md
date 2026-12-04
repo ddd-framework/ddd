@@ -2,6 +2,22 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed: a request body that is valid JSON but no object** (a number, a string, a boolean, a non-empty list) ended
+  in a `TypeError` (HTTP 500) in `RequestDto::setPropertiesFromRequest()` (`setPropertiesFromObject()` takes an
+  object). Now only a JSON object sets properties: `[]`, `null` and an empty body are an empty body as before; any
+  other value answers 400 "The request body must be a JSON object" when the DTO declares a `Parameter::BODY` property
+  (`RequestDto::hasBodyParameters()`), and is ignored by a DTO without one. A body `0` is no longer taken for an empty
+  body. JSON objects are read as before. Nothing to do in an application.
+- **Added: `#[RawRequestBody]`** (`DDD\Presentation\Base\Dtos\Attributes\RawRequestBody`) on a request DTO (inherited
+  by its subclasses, `RequestDto::hasRawRequestBody()`): the route's body is raw bytes and is never read as JSON,
+  whatever `Content-Type` arrives (also none, `application/json`, `text/plain`, `multipart/…`). Before, only
+  `application/octet-stream` kept a body unread: an upload sent with another type was decoded, and a file holding JSON
+  whose keys named properties of the DTO set them — body values are applied after the path, query and header values,
+  so they overrode those too. An application with a route that takes file bytes, audio or images in the body puts the
+  attribute on its DTO.
+
 ## 3.53.5
 
 - **Fixed: the MariaDB table SQL** (`app:entity:show-sql`, `DatabaseModel::getSql()`) emitted a FOREIGN KEY for a

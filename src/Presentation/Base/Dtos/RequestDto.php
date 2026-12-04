@@ -13,6 +13,7 @@ use DDD\Infrastructure\Libs\Encrypt;
 use DDD\Infrastructure\Reflection\ReflectionClass;
 use DDD\Infrastructure\Traits\Serializer\SerializerTrait;
 use DDD\Infrastructure\Traits\ValidatorTrait;
+use DDD\Presentation\Base\Dtos\Attributes\RawRequestBody;
 use DDD\Presentation\Base\OpenApi\Attributes\Parameter;
 use DDD\Presentation\Base\OpenApi\Attributes\SharedRequestParameter;
 use DDD\Symfony\Extended\EncryptedCookie;
@@ -64,6 +65,12 @@ class RequestDto
 
     protected array $propertiesSetFromBody = [];
 
+    /** @var bool[] by DTO class: whether it carries {@see RawRequestBody} (read once per class and process) */
+    protected static array $rawRequestBodyByClassName = [];
+
+    /** @var bool[] by DTO class: whether it declares a `Parameter::BODY` property (read once per class and process) */
+    protected static array $hasBodyParametersByClassName = [];
+
     public function __construct(?RequestStack $requestStack = null)
     {
         $this->requestStack = $requestStack;
@@ -89,6 +96,66 @@ class RequestDto
         return in_array(strtolower(trim(explode(';', $contentType)[0])), static::RAW_BODY_CONTENT_TYPES, true);
     }
 
+    /**
+     * True when the DTO (or a parent class) carries {@see RawRequestBody}: its route takes raw bytes, the body is never
+     * read as JSON, whatever the Content-Type
+     */
+    public static function hasRawRequestBody(): bool
+    {
+        if (isset(static::$rawRequestBodyByClassName[static::class])) {
+            return static::$rawRequestBodyByClassName[static::class];
+        }
+        // PHP does not inherit class attributes: the DTO and each of its parent classes are asked
+        $hasRawRequestBody = false;
+        for ($className = static::class; $className !== false; $className = get_parent_class($className)) {
+            if (ReflectionClass::instance($className)->getAttributes(RawRequestBody::class, ReflectionAttribute::IS_INSTANCEOF) !== []) {
+                $hasRawRequestBody = true;
+                break;
+            }
+        }
+        return static::$rawRequestBodyByClassName[static::class] = $hasRawRequestBody;
+    }
+
+    /** True when the DTO declares at least one `Parameter::BODY` property, i.e. it reads a JSON object from the body */
+    public static function hasBodyParameters(): bool
+    {
+        if (isset(static::$hasBodyParametersByClassName[static::class])) {
+            return static::$hasBodyParametersByClassName[static::class];
+        }
+        $hasBodyParameters = false;
+        foreach (ReflectionClass::instance(static::class)->getProperties(ReflectionProperty::IS_PUBLIC) as $property) {
+            foreach ($property->getAttributes(Parameter::class, ReflectionAttribute::IS_INSTANCEOF) as $parameterAttribute) {
+                if ($parameterAttribute->newInstance()->in === Parameter::BODY) {
+                    $hasBodyParameters = true;
+                    break 2;
+                }
+            }
+        }
+        return static::$hasBodyParametersByClassName[static::class] = $hasBodyParameters;
+    }
+
+    /**
+     * The decoded JSON body as the object whose properties the DTO takes, or null. Only a JSON object carries
+     * properties: `[]` is an empty object (PHP encodes an empty map so) and is ignored, as are `null` and an empty
+     * body. Any other JSON value (a number, a string, a boolean, a non-empty list) is refused with a 400 when the DTO
+     * reads a body ({@see hasBodyParameters()}); a DTO that reads none ignores it, it is not meant for the DTO.
+     *
+     * @throws BadRequestException
+     */
+    protected static function findBodyObject(mixed $bodyDecoded): ?object
+    {
+        if (is_object($bodyDecoded)) {
+            return $bodyDecoded;
+        }
+        if ($bodyDecoded === null || $bodyDecoded === []) {
+            return null;
+        }
+        if (static::hasBodyParameters()) {
+            throw new BadRequestException('The request body must be a JSON object, ' . get_debug_type($bodyDecoded) . ' given');
+        }
+        return null;
+    }
+
     public function setPropertiesFromRequest(Request $request): void
     {
         $reflection = ReflectionClass::instance(static::class);
@@ -112,15 +179,20 @@ class RequestDto
         //
         // A raw binary body (`application/octet-stream`: an upload streamed into an object store) is not read here:
         // reading it would hold the whole body in memory, the controller streams it with $request->getContent(true).
+        // A DTO with #[RawRequestBody] never reads its body, whatever the Content-Type: the body is the content of a
+        // file, and a file that happens to be JSON must not set properties of the request.
+        //
+        // Only a JSON object sets properties ({@see findBodyObject()}): any other JSON value is refused (400) or
+        // ignored, it never reaches setPropertiesFromObject() (which takes an object).
         $contentType = (string) $request->headers->get('Content-Type');
-        if (str_starts_with($contentType, 'multipart/')) {
-            $jsonEnvelope = $request->request->get('body');
-            $bodyDecoded = $jsonEnvelope ? json_decode($jsonEnvelope) : null;
-        } elseif (static::isRawBodyContentType($contentType)) {
+        if (static::hasRawRequestBody() || static::isRawBodyContentType($contentType)) {
             $bodyDecoded = null;
+        } elseif (str_starts_with($contentType, 'multipart/')) {
+            $jsonEnvelope = $request->request->get('body');
+            $bodyDecoded = static::findBodyObject(is_string($jsonEnvelope) && $jsonEnvelope !== '' ? json_decode($jsonEnvelope) : null);
         } else {
             $body = $request->getContent();
-            $bodyDecoded = $body ? json_decode($body) : null;
+            $bodyDecoded = static::findBodyObject($body !== '' ? json_decode($body) : null);
         }
 
         foreach ($reflection->getProperties(ReflectionProperty::IS_PUBLIC) as $property) {
