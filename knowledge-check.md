@@ -1,44 +1,41 @@
-# Knowledge check 3.53.4
+# Knowledge check 3.53.5
 
-Version: 3.53.4
-Since: v3.53.3
+Version: 3.53.5
+Since: v3.53.4
 
 ## Changelog entries
 
-- **Fixed: `ddd-link-skills`** (and the npm twin `ddd-web link-skills`) linked a skill from a nested, older copy of a
-  package (a second Composer or npm root below the repository, e.g. a package's own `vendor/`) because the copies were
-  ordered by path. The copy whose install folder lies closest to the repository root (the app's own install) now wins,
-  at the same depth the higher version; the skipped copy is printed as a `copy` note (not a problem, `--check` passes).
-  — README › "Agent Skills (vendor skill links)" (Discovery, point 2: the copy rule and the `copy` note), updated in the
-  same commit; `AGENTS.md` › "Vendor Skill Links" describes the linker in general and needed no change; covered by
-  `tests/Tools/SkillLinks/VendorSkillLinkerTest.php`
-- **Skill `ddd-composer-update-version`:** an adoption moves every lagging `mgamadeus/*` / `@mgamadeus/*` package to
-  its newest release, not only the lane's; a range becomes an exact pin of the newest release, never of the version
-  the lock holds; a package held back on purpose is recorded in the app. — skill `ddd-composer-update-version` ›
-  "Applications: exact pins, freezes, hotfixes" (new bullet "An adoption moves every lagging package"), trigger
-  "an app lags behind a release" added to its `description`
+- **Fixed: the MariaDB table SQL** (`app:entity:show-sql`, `DatabaseModel::getSql()`) emitted a FOREIGN KEY for a
+  relation declared with `#[DatabaseForeignKey(applyForeignKeyConstraint: false)]`; the PostgreSQL DDL and the schema
+  diff already left it out. Such a relation now gets its column and index only — a table whose column type differs
+  from the target id (errno 150) is created again. Nothing to do in an application.
+  — skill `ddd-entity-specialist` › attribute quick reference (line `#[DatabaseForeignKey(applyForeignKeyConstraint:
+  false)]`: column + index, no FOREIGN KEY on MariaDB, PostgreSQL and in the schema diff), added in the same commit;
+  skill `ddd-cli-command-specialist` › "Framework-Provided Commands" (`app:entity:show-sql` row names the exception),
+  added in the knowledge pass; covered by `tests/Domain/Base/Repo/DB/Database/ForeignKeyWithoutConstraintTest.php`
 
 ## New symbols
 
-None: no public symbol is new since v3.53.3.
+None: no public symbol is new since v3.53.4.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change; read `git show HEAD`, the README section and the skill.
-- Skills new or updated, their `description` triggers: `ddd-composer-update-version` — added "an app lags behind a
-  release" and shortened "platform-req flags" to "platform flags"; the description is 1022 characters and has no `#`.
-- References and READMEs updated: README › "Agent Skills (vendor skill links)", Discovery (the same package installed
-  twice: the copy closest to the root wins, then the higher version; the skipped copy is a `copy` note, not a problem).
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): none found; no other
-  skill or document describes the order of duplicate package copies, and the npm twin's README carries the same rule.
+- Checked by: a fresh session that did not build the change; read `git diff v3.53.4..HEAD`, the entity skill's
+  attribute reference, the CLI skill's `show-sql` row and the schema-diff skill's foreign key passages.
+- Skills new or updated, their `description` triggers: `ddd-entity-specialist` (one reference line) and
+  `ddd-cli-command-specialist` (the `show-sql` row); no description change needed — both already route "defining
+  indexes" / "inspecting entity DDL from the CLI".
+- References and READMEs updated: none; README and `AGENTS.md` list `#[DatabaseForeignKey]` only in general.
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): the CLI skill said
+  `show-sql` prints the foreign-key DDL without the exception; now named. No other skill or reference claims a FOREIGN
+  KEY for a relation without constraint; the schema-diff skill compares foreign keys logically and needed no change.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "`ddd-link-skills` linked a skill from an older copy of a package under a nested `vendor/`; which copy wins and
-     what is the `copy` line in its output?" → README › "Agent Skills (vendor skill links)" (and the
-     `ddd-module-orchestrator` doc layers for the linker); answer: the copy closest to the repository root, then the
-     higher version; the skipped copy is a note, `--check` passes.
-  2. "An app is being moved to a new release; do I pin only the package of this lane?" →
-     `ddd-composer-update-version` › "Applications: exact pins, freezes, hotfixes"; answer: no, every lagging
-     `mgamadeus/*` / `@mgamadeus/*` package moves, pinned exactly to the newest release.
+  1. "How do I declare a relation that keeps its id column and index but gets no FOREIGN KEY constraint?" →
+     `ddd-entity-specialist` › attribute reference; answer: `#[DatabaseForeignKey(applyForeignKeyConstraint: false)]`,
+     honoured by the MariaDB and PostgreSQL DDL and the schema diff.
+  2. "`app:entity:show-sql` printed an `ALTER TABLE … FOREIGN KEY` for a relation declared without constraint and the
+     CREATE fails with errno 150; is that expected?" → `ddd-cli-command-specialist` › "Framework-Provided Commands";
+     answer: no, since 3.53.5 such a relation gets no FOREIGN KEY; upgrade.
 
 ## Open points
 

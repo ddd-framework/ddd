@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.53.5
 
 - **Fixed: the MariaDB table SQL** (`app:entity:show-sql`, `DatabaseModel::getSql()`) emitted a FOREIGN KEY for a
   relation declared with `#[DatabaseForeignKey(applyForeignKeyConstraint: false)]`; the PostgreSQL DDL and the schema
