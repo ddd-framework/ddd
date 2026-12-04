@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.54.0
 
 - **Fixed: a request body that is valid JSON but no object** (a number, a string, a boolean, a non-empty list) ended
   in a `TypeError` (HTTP 500) in `RequestDto::setPropertiesFromRequest()` (`setPropertiesFromObject()` takes an
