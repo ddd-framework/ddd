@@ -62,6 +62,11 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
 - `FileResponseDto` (and every subclass) sends `nosniff` and the sandbox CSP (PDF without CSP); `ImageResponseDto`
   serves only image types, anything else as `application/octet-stream` attachment; PDF / Excel downloads encode the
   file name.
+- `RequestDto` reads only a JSON object from a body (any other JSON value: 400 or ignored) and leaves an
+  `application/octet-stream` body unread. A route that takes file bytes, audio or an image in the body puts
+  `#[RawRequestBody]` (`DDD\Presentation\Base\Dtos\Attributes\RawRequestBody`) on its DTO: the body is then never
+  decoded whatever `Content-Type` the client sends, so a file that happens to be JSON cannot set DTO properties
+  (skill `ddd-endpoint-specialist` › "Streamed downloads and uploads").
 - `#[RequestCache]` varies the key by the signed-in account by default (a cached answer never skips the controller's
   own access check for another account); `considerCurrentAuthAccountForCacheKey: false` only for routes whose answer
   is the same for every account and whose access is decided by the firewall.

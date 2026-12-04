@@ -1,6 +1,6 @@
 ---
 name: ddd-endpoint-specialist
-description: "Create REST API controllers, DTOs, route attributes, error handling, and OpenAPI documentation in mgamadeus/ddd — CRUD templates for the Admin/Client/Public/Batch audiences, request DTOs (path/query/body params, QueryOptions via DtoQueryOptions, file uploads via FileSetsDtoTrait), specialized response DTOs (Excel, PDF, ZIP, image, file download, HTML, redirect), GET caching via the RequestCache attribute with noCache bypass, request logging via LogRequest, rate limits via the Quota attribute (429 as JSON), multi-DTO merging, and Summary/Tag naming rules. Also explains autodocumentation: how DTOs/entities become the OpenAPI schema, MCP tool schema, and TypeScript SDK, the @var T[] docblock rule (never array<T>), the inert schema attributes (Enum, Length, ClassName), SharedRequestParameter, and fixing INVALID_ARGUMENT / HTTP 500 schema errors. Use when creating or modifying endpoints, DTOs, or controllers, returning file downloads, caching or logging a route, or debugging generated API/MCP/TS schemas."
+description: "Create REST API controllers, DTOs, route attributes, error handling, OpenAPI documentation in mgamadeus/ddd — CRUD templates for Admin/Client/Public/Batch audiences, request DTOs (path/query/body params, QueryOptions via DtoQueryOptions, file uploads via FileSetsDtoTrait, raw bodies via RawRequestBody), specialized response DTOs (Excel, PDF, ZIP, image, file download, HTML, redirect), GET caching via RequestCache with noCache bypass, request logging via LogRequest, rate limits via Quota (429 as JSON), multi-DTO merging, Summary/Tag naming rules. Explains how DTOs/entities become the OpenAPI schema, MCP tool schema and TypeScript SDK, the @var T[] docblock rule (never array<T>), inert schema attributes (Enum, Length, ClassName), SharedRequestParameter, INVALID_ARGUMENT / HTTP 500 schema errors. Use when creating or changing endpoints, DTOs or controllers, taking raw upload bytes, a JSON body answers 400, returning file downloads, caching or logging a route, or debugging generated API/MCP/TS schemas."
 metadata:
   author: mgamadeus
   version: "1.1.2"
@@ -319,6 +319,11 @@ class ResourceUpdateRequestDto extends RequestDto
     public Resource $resource;
 }
 ```
+
+Only a JSON object body sets properties; any other JSON value answers 400 on a DTO with a `Parameter::BODY`
+property (rules in "Body shapes of a JSON route" under [Streamed downloads and uploads](#streamed-downloads-and-uploads-object-store-behind-the-backend);
+the protected static `RequestDto::findBodyObject()` is the hook a subclass overrides to accept another shape). A route
+whose body is a file, audio or an image puts `#[RawRequestBody]` on its DTO so the body is never decoded.
 
 ### Translatable values in a request body
 
