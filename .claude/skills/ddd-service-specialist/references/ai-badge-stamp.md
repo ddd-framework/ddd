@@ -46,5 +46,8 @@ once per process (`AIBadgeStampService::forgetShippedSettings()` in tests). Inva
   quality cannot be estimated); CMYK stays CMYK.
 - EXIF, IPTC and XMP of a JPEG or PNG input are put back (`ImageMetadata`); without XMP, the IPTC `DigitalSourceType`
   of the kind is written (`AIImageIptcTag`: `trainedAlgorithmicMedia`, `compositeWithTrainedAlgorithmicMedia`).
+- Reading the mark back: `AIImageDigitalSourceType::findAIImageKindOfImageBytes()` (JPEG, PNG) or
+  `findAIImageKindOfXmpPacket()` (any XMP packet) gives the AI kind; `FileSourcesService::removeImageMetadata()` keeps
+  it when it removes metadata.
 - A C2PA manifest is dropped (the pixels changed, its signature would not hold): `isC2paManifestDropped` and a warning.
 - WebP: metadata only as far as ImageMagick keeps it, no digital source type; a warning says so.

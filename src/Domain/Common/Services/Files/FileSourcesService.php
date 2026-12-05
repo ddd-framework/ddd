@@ -10,6 +10,8 @@ use DDD\Domain\Common\Entities\Files\Sources\FileFactsSet;
 use DDD\Domain\Common\Entities\Files\Sources\FileImagePreview;
 use DDD\Domain\Common\Entities\Files\Sources\FileReference;
 use DDD\Domain\Common\Entities\Files\Sources\FileReferences;
+use DDD\Domain\Common\Entities\MediaItems\AIImageDigitalSourceType;
+use DDD\Domain\Common\Entities\MediaItems\AIImageIptcTag;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Infrastructure\Services\Service;
@@ -19,6 +21,7 @@ use Imagick;
 use ImagickException;
 use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 use Symfony\Contracts\Service\Attribute\Required;
+use UnexpectedValueException;
 
 /**
  * The registry of the file sources ({@see FileSource}, every service carrying the tag) and the one way to a file
@@ -264,6 +267,12 @@ class FileSourcesService extends Service
      * returned as they are; otherwise the picture is written again in its own format (HEIC as JPEG). For a sink
      * whose flow decision says {@see \DDD\Domain\Common\Entities\Files\Sources\FileFlowDecision::$stripsMetadata}.
      *
+     * The AI mark stays (isAIMarkKeptOnMetadataRemoval()): a picture whose XMP names an AI digital source type
+     * ({@see AIImageDigitalSourceType}: generated or edited with an AI model) carries afterwards exactly the fixed XMP
+     * packet of {@see AIImageIptcTag} for that kind (JPEG, PNG and WebP; a HEIC picture becomes a JPEG with the mark);
+     * every other XMP field goes. A GIF cannot carry it (ImageMagick writes no XMP into a GIF), and a C2PA manifest does
+     * not survive the new encoding.
+     *
      * @throws BadRequestException When the bytes are no raster picture or cannot be decoded
      */
     public function removeImageMetadata(string $bytes): string
@@ -275,29 +284,41 @@ class FileSourcesService extends Service
             $isSingleFrame = $imagick->getNumberImages() === 1;
             $orientation = $imagick->getImageOrientation();
             $needsTurn = !in_array($orientation, [Imagick::ORIENTATION_UNDEFINED, Imagick::ORIENTATION_TOPLEFT], true);
-            $removableProfiles = array_diff(
+            $removableProfiles = array_values(array_diff(
                 array_map('strtolower', $imagick->getImageProfiles('*', false)),
                 static::KEPT_IMAGE_PROFILES
-            );
-            if ($isSingleFrame && !$needsTurn && $removableProfiles === [] && $format !== RasterImageDecoder::FORMAT_HEIC) {
+            ));
+            $aiMarkXmpPacket = $this->isAIMarkKeptOnMetadataRemoval() ? $this->findAIMarkXmpPacketOfImage($imagick) : null;
+            $carriesOnlyTheAIMark = $removableProfiles === ['xmp'] && $aiMarkXmpPacket !== null
+                && $this->findXmpPacketOfImage($imagick) === $aiMarkXmpPacket;
+            if ($isSingleFrame && !$needsTurn && ($removableProfiles === [] || $carriesOnlyTheAIMark) && $format !== RasterImageDecoder::FORMAT_HEIC) {
                 return $bytes;
             }
             if (!$isSingleFrame) {
                 // an animation keeps its frames; only its profiles go
                 foreach ($imagick as $frame) {
-                    $this->removeMetadataOfImage($frame);
+                    $this->removeMetadataOfImage($frame, $aiMarkXmpPacket);
                 }
                 return $imagick->getImagesBlob();
             }
             $imagick->autoOrient();
-            $this->removeMetadataOfImage($imagick);
+            $this->removeMetadataOfImage($imagick, $aiMarkXmpPacket);
             if ($format === RasterImageDecoder::FORMAT_HEIC || $format === RasterImageDecoder::FORMAT_JPEG) {
                 RasterImageDecoder::setOutputFormat($imagick, RasterImageDecoder::FORMAT_JPEG);
                 $imagick->setImageCompressionQuality(max(static::JPEG_QUALITY, 92));
             } else {
                 RasterImageDecoder::setOutputFormat($imagick, $format);
             }
-            return $imagick->getImageBlob();
+            $cleanedBytes = $imagick->getImageBlob();
+            if ($aiMarkXmpPacket !== null) {
+                // a stripped PNG is written without text chunks: the mark goes in as bytes (JPEG and PNG; a picture
+                // that already carries XMP stays as it is)
+                $cleanedBytes = AIImageIptcTag::buildImageBytesWithTagIfCarryingNeitherC2paNorXmp(
+                    $cleanedBytes,
+                    AIImageDigitalSourceType::findAIImageKindOfXmpPacket($aiMarkXmpPacket)
+                );
+            }
+            return $cleanedBytes;
         } catch (UnsupportedImageFormatException) {
             throw new BadRequestException('The file is no raster picture (JPEG, PNG, GIF, WebP or HEIC).');
         } catch (ImagickException $imagickException) {
@@ -348,7 +369,51 @@ class FileSourcesService extends Service
      *
      * @throws ImagickException
      */
-    protected function removeMetadataOfImage(Imagick $imagick): void
+    /**
+     * Whether removeImageMetadata() keeps the AI mark of a picture (the IPTC digital source type of an image generated
+     * or edited with an AI model). True; an application that must remove it too overrides this.
+     */
+    protected function isAIMarkKeptOnMetadataRemoval(): bool
+    {
+        return true;
+    }
+
+    /**
+     * The XMP packet of the picture (the first frame's), null without one.
+     */
+    protected function findXmpPacketOfImage(Imagick $imagick): ?string
+    {
+        foreach ($imagick->getImageProfiles('xmp', true) as $profileName => $profileBytes) {
+            if (strtolower((string)$profileName) === 'xmp' && is_string($profileBytes) && $profileBytes !== '') {
+                return $profileBytes;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The fixed XMP packet of {@see AIImageIptcTag} for the AI kind the picture's XMP names, null when it names none
+     * (or cannot be searched).
+     */
+    protected function findAIMarkXmpPacketOfImage(Imagick $imagick): ?string
+    {
+        $xmpPacket = $this->findXmpPacketOfImage($imagick);
+        if ($xmpPacket === null) {
+            return null;
+        }
+        try {
+            $aiImageKind = AIImageDigitalSourceType::findAIImageKindOfXmpPacket($xmpPacket);
+        } catch (UnexpectedValueException) {
+            return null;
+        }
+        return AIImageIptcTag::getXmpPacketForAIImageKind($aiImageKind);
+    }
+
+    /**
+     * Removes every profile but the colour profile; with `$aiMarkXmpPacket` the picture gets that packet as its only
+     * XMP afterwards.
+     */
+    protected function removeMetadataOfImage(Imagick $imagick, ?string $aiMarkXmpPacket = null): void
     {
         $keptProfiles = [];
         foreach ($imagick->getImageProfiles('*', true) as $profileName => $profileBytes) {
@@ -359,6 +424,9 @@ class FileSourcesService extends Service
         $imagick->stripImage();
         foreach ($keptProfiles as $profileName => $profileBytes) {
             $imagick->profileImage($profileName, $profileBytes);
+        }
+        if ($aiMarkXmpPacket !== null) {
+            $imagick->setImageProfile('xmp', $aiMarkXmpPacket);
         }
         $imagick->setImageOrientation(Imagick::ORIENTATION_TOPLEFT);
     }

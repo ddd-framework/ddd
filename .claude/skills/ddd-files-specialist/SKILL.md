@@ -192,7 +192,8 @@ without any `services.yaml` entry, and `FileSourcesService::setFileSources()` re
 - **Personal files are not kept for a viewer.** For the model and the operator Core answers
   `isDurableCopyAllowed = false` for a PERSONAL file, so a picture of it stays in short-lived caches only.
 - **Metadata goes only when a file becomes public.** EXIF / XMP / IPTC (place, time, device) is removed for a PUBLIC
-  target; inside the team it stays, since it helps the people who work with the file. Previews never carry it.
+  target; inside the team it stays, since it helps the people who work with the file. Previews never carry it. The AI
+  mark stays: a picture generated or edited with an AI model keeps its IPTC digital source type (see below).
 - **Bytes are foreign.** Decoding only through `RasterImageDecoder`, serving only as `UntrustedContentResponseDto`
   (`ddd-untrusted-input-specialist`).
 - **One rule decides.** Every sink asks `FileFlowPolicyService`; no sink keeps its own audience logic beside it.
@@ -211,7 +212,7 @@ without any `services.yaml` entry, and `FileSourcesService::setFileSources()` re
 | `readFileContent(FileReference, int $maxBytes): FileContent` | the bytes with their facts; over the cap = 400 |
 | `renderImagePreview(FileReference, int $maxEdgePixels, ?$maxSourceBytes, ?$maxSourcePixels): FileImagePreview` | a picture for viewing: decoded pinned by `RasterImageDecoder` (JPEG, PNG, GIF, WebP, HEIC by magic bytes), first frame, upright, metadata removed, colour profile kept, never enlarged, PNG with alpha else JPEG; source caps 25 MB and 50 megapixels by default |
 | `renderImagePreviewOfContent(FileContent, …)` | the same for bytes already read |
-| `removeImageMetadata(string $bytes): string` | EXIF / XMP / IPTC removed (orientation applied first, colour profile kept); bytes unchanged when nothing has to go; a HEIC picture is always rewritten as JPEG (JPEG stays JPEG, the other formats keep theirs) — the sink takes content type and name extension from the result; for a sink whose decision says `stripsMetadata` |
+| `removeImageMetadata(string $bytes): string` | EXIF / XMP / IPTC removed (orientation applied first, colour profile kept); bytes unchanged when nothing has to go; a HEIC picture is always rewritten as JPEG (JPEG stays JPEG, the other formats keep theirs) — the sink takes content type and name extension from the result; for a sink whose decision says `stripsMetadata`; the AI mark stays (3.56.0): XMP naming an AI digital source type (`AIImageDigitalSourceType`) leaves exactly the fixed packet of `AIImageIptcTag` for its kind, every other XMP field goes (JPEG, PNG, WebP; HEIC → JPEG with the mark; a GIF cannot carry it); hook `isAIMarkKeptOnMetadataRemoval()` |
 
 A reference typed by anyone — a model included — resolves only here, under the running account's rights.
 

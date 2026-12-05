@@ -756,7 +756,9 @@ under the caller's rights.
   audience per file (`PUBLIC` < `SHARED` < `INTERNAL` < `PERSONAL`), checks the cap before the read, measures type,
   size and sha256 from the bytes and hands out no store URL (at most an application path via `setOpenLinkIfSafe()`).
 - **`FileSourcesService`**: resolves references, reads facts (`findFilesFacts(FileReferences)`) and bytes with a cap,
-  renders previews through `RasterImageDecoder` (upright, metadata removed) and removes image metadata.
+  renders previews through `RasterImageDecoder` (upright, metadata removed) and removes image metadata
+  (`removeImageMetadata()`; the AI mark — the IPTC digital source type of an image generated or edited with an AI
+  model, read by `AIImageDigitalSourceType` — stays as the fixed packet of `AIImageIptcTag`).
 - **`FileFlowPolicyService`**: the one flow rule every sink asks before it copies (STORE), hands bytes to a model
   (MODEL) or shows a file (OPERATOR). Core's default restricts nothing (3.55.0): every file may go into every store; the
   source's read right and the destination's write right protect it. It removes metadata when a file becomes PUBLIC and

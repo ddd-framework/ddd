@@ -6,12 +6,16 @@ namespace DDD\Tests\Domain\Common\Files;
 
 use DDD\Domain\Common\Entities\Files\Sources\FileReference;
 use DDD\Domain\Common\Entities\Files\Sources\FileReferences;
+use DDD\Domain\Common\Entities\MediaItems\AIImageDigitalSourceType;
+use DDD\Domain\Common\Entities\MediaItems\AIImageIptcTag;
+use DDD\Domain\Common\Entities\MediaItems\AIImageKind;
 use DDD\Domain\Common\Services\Files\FileSourcesService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
 use DDD\Tests\Domain\Common\Files\Fixtures\FixtureFileSource;
 use DDD\Tests\Domain\Common\Files\Fixtures\FixtureImages;
 use Imagick;
+use ImagickPixel;
 use PHPUnit\Framework\TestCase;
 
 class FileSourcesServiceTest extends TestCase
@@ -133,5 +137,50 @@ class FileSourcesServiceTest extends TestCase
 
         $this->expectException(BadRequestException::class);
         $this->fileSourcesService->removeImageMetadata('%PDF-1.4');
+    }
+
+    public function testTheAIMarkSurvivesTheRemovalOfMetadataInEveryFormat(): void
+    {
+        $xmpPacket = '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+            . '<rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"'
+            . ' Iptc4xmpExt:DigitalSourceType="' . AIImageIptcTag::DIGITAL_SOURCE_TYPE_COMPOSITE_WITH_TRAINED_ALGORITHMIC_MEDIA . '"'
+            . ' exif:GPSLatitude="51,30.0N" photoshop:City="Somewhere"/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>';
+        foreach (['jpeg', 'png', 'webp'] as $format) {
+            $markedBytes = static::drawPictureWithXmp($format, $xmpPacket);
+            $this->assertSame(AIImageKind::EDITED, AIImageDigitalSourceType::findAIImageKindOfXmpPacket((string)static::readXmpPacket($markedBytes)), $format . ' fixture');
+
+            $cleanedBytes = $this->fileSourcesService->removeImageMetadata($markedBytes);
+            $cleanedXmpPacket = (string)static::readXmpPacket($cleanedBytes);
+            $this->assertSame(AIImageKind::EDITED, AIImageDigitalSourceType::findAIImageKindOfXmpPacket($cleanedXmpPacket), $format);
+            $this->assertStringNotContainsString('GPSLatitude', $cleanedXmpPacket, $format);
+            $this->assertStringNotContainsString('Somewhere', $cleanedBytes, $format);
+            if ($format === 'jpeg' || $format === 'png') {
+                $this->assertSame(AIImageKind::EDITED, AIImageDigitalSourceType::findAIImageKindOfImageBytes($cleanedBytes), $format . ' bytes');
+                // a picture that carries only the mark is left as it is
+                $this->assertSame($cleanedBytes, $this->fileSourcesService->removeImageMetadata($cleanedBytes), $format . ' again');
+            }
+        }
+
+        // XMP without an AI digital source type goes completely
+        $unmarkedBytes = static::drawPictureWithXmp('jpeg', str_replace('compositeWithTrainedAlgorithmicMedia', 'digitalCapture', $xmpPacket));
+        $this->assertNull(static::readXmpPacket($this->fileSourcesService->removeImageMetadata($unmarkedBytes)));
+    }
+
+    protected static function drawPictureWithXmp(string $format, string $xmpPacket): string
+    {
+        $imagick = new Imagick();
+        $imagick->newImage(48, 32, new ImagickPixel('#2277aa'));
+        $imagick->setImageFormat($format);
+        $imagick->setImageProfile('xmp', $xmpPacket);
+        return $imagick->getImageBlob();
+    }
+
+    protected static function readXmpPacket(string $imageBytes): ?string
+    {
+        $imagick = new Imagick();
+        $imagick->readImageBlob($imageBytes);
+        $profiles = $imagick->getImageProfiles('xmp', true);
+        $imagick->clear();
+        return isset($profiles['xmp']) && $profiles['xmp'] !== '' ? $profiles['xmp'] : null;
     }
 }

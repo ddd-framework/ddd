@@ -2,6 +2,19 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Changed: `FileSourcesService::removeImageMetadata()` keeps the AI mark.** A picture whose XMP names an AI digital
+  source type (IPTC `trainedAlgorithmicMedia` or `compositeWithTrainedAlgorithmicMedia`) keeps exactly the fixed XMP
+  packet of `AIImageIptcTag` for its kind; every other XMP field, EXIF and IPTC still goes (place, time, device). JPEG,
+  PNG and WebP; a HEIC picture becomes a JPEG with the mark; a GIF cannot carry it; a C2PA manifest does not survive the
+  new encoding. A picture that carries nothing but the mark is returned unchanged. An application that must remove the
+  mark too overrides `isAIMarkKeptOnMetadataRemoval()` (false). Every sink that strips metadata (a copy into a PUBLIC
+  store, the media library) is covered without a change of its own.
+- **Added: `AIImageDigitalSourceType`** (`DDD\Domain\Common\Entities\MediaItems`): `findAIImageKindOfImageBytes()`
+  (JPEG, PNG) and `findAIImageKindOfXmpPacket()` (the three XMP spellings: attribute, element, `rdf:resource`) give the
+  AI kind (`AIImageKind::GENERATED` / `EDITED`) or null. An application that kept its own reader switches to this one.
+
 ## 3.55.0
 
 - **Changed: Core's default flow rule restricts nothing.** `FileFlowPolicyService::decideFileFlow()` now lets every
