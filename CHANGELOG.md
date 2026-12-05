@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.56.0
 
 - **Changed: `FileSourcesService::removeImageMetadata()` keeps the AI mark.** A picture whose XMP names an AI digital
   source type (IPTC `trainedAlgorithmicMedia` or `compositeWithTrainedAlgorithmicMedia`) keeps exactly the fixed XMP
