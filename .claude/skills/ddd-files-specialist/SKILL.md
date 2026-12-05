@@ -50,8 +50,8 @@ a new prefix without any change of their own.
    application path such as `/admin/media/901`; scheme, host, `//` and control characters are dropped). Bytes reach a
    browser only through the backend route.
 6. **Every sink asks the flow rule** before it writes or shows: after the destination's write right and the source's
-   read right, before any byte is read. A copy lives under the rights of its destination; the flow rule is what keeps a file
-   from reaching more people than where it lies.
+   read right, before any byte is read. A copy lives under the rights of its destination. Core's default rule restricts
+   no copy; an application that must keep files from reaching more people states that in its own rule.
 7. **A list of references is `FileReferences`** (ObjectSet, keyed by `<source>/<id>`, insertion order), never
    `FileReference[]` on a public signature (AGENTS.md › Arrays Are Not a Substitute for ValueObjects / ObjectSets).
 
@@ -185,8 +185,12 @@ without any `services.yaml` entry, and `FileSourcesService::setFileSources()` re
 - **A reference is a name, not a grant.** Anyone (a client, a model, a log line) may type one; it only works for a
   caller whose rights reach the entity, at the moment of the read. Never store a reference as proof of access.
 - **Unreadable = nonexistent.** No message, status or timing tells a caller that a file exists but is not theirs.
-- **Personal files never go durable.** Core's rule refuses every copy of a PERSONAL file into a store and answers
-  `isDurableCopyAllowed = false` for the model, so a picture of it stays in short-lived caches only.
+- **No copy is refused by default.** Core's rule lets every file into every store: the source's read right and the
+  destination's write right (or the owner's consent) protect a file. A copy into a drive can be shared on by whoever
+  may share there, so an audience gate in the flow rule would not keep a file in place anyway. An application that
+  wants one adopts `decideFileFlowWithinItsAudience()` in its own rule.
+- **Personal files are not kept for a viewer.** For the model and the operator Core answers
+  `isDurableCopyAllowed = false` for a PERSONAL file, so a picture of it stays in short-lived caches only.
 - **Metadata goes only when a file becomes public.** EXIF / XMP / IPTC (place, time, device) is removed for a PUBLIC
   target; inside the team it stays, since it helps the people who work with the file. Previews never carry it.
 - **Bytes are foreign.** Decoding only through `RasterImageDecoder`, serving only as `UntrustedContentResponseDto`
@@ -217,8 +221,19 @@ A reference typed by anyone — a model included — resolves only here, under t
 copy into a store (`forStore`), bytes or a picture for the model (`forModel`), a show to an operator on the file route
 (`forOperator`).
 
-Core's default knows no application. Principle: **a copy never reaches more people than could see the file where it
-lies**; a person's own file is copied nowhere. The matrix (file audience ↓, target →; a STORE target by its audience):
+Core's default knows no application and **restricts nothing** (since 3.55.0; before, it was the audience rule below):
+every file may go into every store, to the model and to the operator. It only shapes how a file arrives:
+
+| File \ target | STORE PUBLIC | STORE SHARED / INTERNAL / PERSONAL / unknown | MODEL | OPERATOR |
+|---|---|---|---|---|
+| any audience | allow, metadata stripped | allow | allow (PERSONAL: not durable) | allow (PERSONAL: not durable) |
+
+`stripsMetadata` comes from `isMetadataStrippedForAudience()` (PUBLIC only). "not durable" = `isDurableCopyAllowed =
+false` (`decideFileFlowToViewer()`): a picture of the file for the model stays in short-lived caches, never in an
+object store; a browser response is `private, no-store`. Default decisions never ask for consent and set no expiry.
+
+**The audience rule** `decideFileFlowWithinItsAudience()` — not the default, ready for an application's own rule: a
+copy never reaches more people than could see the file where it lies; a person's own file is copied nowhere.
 
 | File \ target | STORE PUBLIC | STORE SHARED | STORE INTERNAL | STORE PERSONAL | MODEL | OPERATOR |
 |---|---|---|---|---|---|---|
@@ -229,9 +244,8 @@ lies**; a person's own file is copied nowhere. The matrix (file audience ↓, ta
 | unknown audience | refuse | refuse | refuse | refuse | allow | allow |
 
 "wider" = `FileAudience::getRestrictionRank()` of the target is lower than the file's (PUBLIC 0 < SHARED 1 < INTERNAL 2
-< PERSONAL 3). `stripsMetadata` comes from `isMetadataStrippedForAudience()` (PUBLIC only). "not durable" =
-`isDurableCopyAllowed = false`: a picture of the file for the model stays in short-lived caches, never in an object
-store; a browser response is `private, no-store`. Default decisions never ask for consent and set no expiry.
+< PERSONAL 3). An application that wants it: `return $this->decideFileFlowWithinItsAudience($fileFacts,
+$fileFlowTarget);` in its `decideFileFlow()`.
 
 **An application replaces the rule** with a class at the same path under its root namespace —
 `App\Domain\Common\Services\Files\FileFlowPolicyService extends \DDD\Domain\Common\Services\Files\FileFlowPolicyService`
@@ -286,7 +300,7 @@ class FileFlowPolicyService extends CoreFileFlowPolicyService
             $fileFlowDecision->requiresOwnerConsent = true;
             return $fileFlowDecision;
         }
-        return parent::decideFileFlow($fileFacts, $fileFlowTarget);   // Core's matrix for everything else
+        return $this->decideFileFlowWithinItsAudience($fileFacts, $fileFlowTarget);   // the audience rule for everything else
     }
 
     protected function isCallerAllowedToMoveFiles(): bool
@@ -360,7 +374,7 @@ class AdminFilesController extends AdminController
 | `"x" names no file source. Known sources: …` | the source service is not registered: implements `FileSource`, autowired, in a `Services` namespace; `getSourceName()` returns `x` |
 | a file is "not found" although it exists | the caller lacks the read right on the entity (intended), or the id fails the source's own pattern |
 | `… is too large to be read here` | the caller's cap (`readFileContent` / the route's `getFileContentMaxBytes()`); the source's cap check runs first |
-| a copy is refused | the flow rule: audiences of file and target, PERSONAL, or the application's own rule |
+| a copy is refused | the application's own flow rule (Core's default refuses none since 3.55.0; before, the audience rule did) |
 | `… is no picture that can be rendered` | PREVIEW/THUMBNAIL of a non-raster file (SVG, PDF): only ORIGINAL exists for it |
 
 ## Cross-reference

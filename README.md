@@ -758,9 +758,12 @@ under the caller's rights.
 - **`FileSourcesService`**: resolves references, reads facts (`findFilesFacts(FileReferences)`) and bytes with a cap,
   renders previews through `RasterImageDecoder` (upright, metadata removed) and removes image metadata.
 - **`FileFlowPolicyService`**: the one flow rule every sink asks before it copies (STORE), hands bytes to a model
-  (MODEL) or shows a file (OPERATOR). Core's default never copies a file to more readers than it has, never copies a
-  PERSONAL file and keeps no durable copy of one for a model; metadata is removed when a file becomes PUBLIC. An
-  application replaces it with `App\Domain\Common\Services\Files\FileFlowPolicyService` (same path).
+  (MODEL) or shows a file (OPERATOR). Core's default restricts nothing (3.55.0): every file may go into every store; the
+  source's read right and the destination's write right protect it. It removes metadata when a file becomes PUBLIC and
+  keeps no durable copy of a PERSONAL file for a model. An application that wants a rule replaces it with
+  `App\Domain\Common\Services\Files\FileFlowPolicyService` (same path); `decideFileFlowWithinItsAudience()` is the
+  audience rule (a copy never reaches more readers than the file has, a PERSONAL file is copied nowhere) ready to call
+  from there.
 - **`FileSourcesControllerTrait`**: `GET /{source}/{id}/facts` and `/{source}/{id}/content?variant=ORIGINAL|PREVIEW|THUMBNAIL`,
   served through the backend and the session as untrusted content.
 

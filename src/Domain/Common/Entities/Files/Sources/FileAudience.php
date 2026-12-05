@@ -6,8 +6,10 @@ namespace DDD\Domain\Common\Entities\Files\Sources;
 
 /**
  * Who may see a file where it lies. A source states it per file ({@see FileFacts::$audience}); a destination has one
- * as well ({@see FileFlowTarget::$audience}). The flow rule of the application
- * ({@see \DDD\Domain\Common\Services\Files\FileFlowPolicyService}) decides from the two whether a file may be copied.
+ * as well ({@see FileFlowTarget::$audience}). The flow rule ({@see \DDD\Domain\Common\Services\Files\FileFlowPolicyService})
+ * may decide from the two whether a file may be copied: Core's default only removes metadata for a PUBLIC destination
+ * and keeps no durable copy of a PERSONAL file for a viewer; its audience rule (decideFileFlowWithinItsAudience()),
+ * which an application may adopt, ranks them with getRestrictionRank().
  */
 class FileAudience
 {
@@ -20,7 +22,7 @@ class FileAudience
     /** @var string The operating team only */
     public const string INTERNAL = 'INTERNAL';
 
-    /** @var string A person's own data (a customer's upload): only where the caller's area is open, never copied wider */
+    /** @var string A person's own data (a customer's upload): shown to a viewer, never kept durably for it */
     public const string PERSONAL = 'PERSONAL';
 
     /** @var string[] Every audience, from the widest to the narrowest */

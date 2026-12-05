@@ -2,6 +2,21 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Changed: Core's default flow rule restricts nothing.** `FileFlowPolicyService::decideFileFlow()` now lets every
+  file into every store (any audience of file and destination, unknown ones included); before, it refused a PERSONAL
+  file, a destination wider than the file, and an unknown audience. What protects a file is the source's read right
+  and the destination's write right or the owner's consent; a copy in a drive can be shared on there anyway. Kept: a
+  copy into a PUBLIC store loses its metadata (`stripsMetadata`), and a PERSONAL file shown to the model or the
+  operator is not kept durably (`isDurableCopyAllowed = false`, now `decideFileFlowToViewer()`).
+- **Added: `FileFlowPolicyService::decideFileFlowWithinItsAudience()`**, the previous default as a rule an application
+  may adopt. **An application that relied on Core's default to keep files in place** replaces the rule at
+  `App\Domain\Common\Services\Files\FileFlowPolicyService` (extends Core's) and returns
+  `$this->decideFileFlowWithinItsAudience($fileFacts, $fileFlowTarget)` from `decideFileFlow()`. An application with
+  its own rule that called `parent::decideFileFlow()` for the rest gets the permissive default there; to keep the old
+  behaviour it calls `decideFileFlowWithinItsAudience()` instead.
+
 ## 3.54.0
 
 - **Fixed: a request body that is valid JSON but no object** (a number, a string, a boolean, a non-empty list) ended

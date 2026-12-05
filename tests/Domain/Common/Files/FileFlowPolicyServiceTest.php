@@ -21,7 +21,24 @@ class FileFlowPolicyServiceTest extends TestCase
         return $fileFacts;
     }
 
-    public function testTheDefaultRuleLetsAFileGoOnlyWhereTheAudienceIsNotWider(): void
+    public function testTheDefaultRuleRestrictsNoCopy(): void
+    {
+        $fileFlowPolicyService = new FileFlowPolicyService();
+        foreach ([...FileAudience::AUDIENCES, 'SOMETHING'] as $sourceAudience) {
+            foreach ([...FileAudience::AUDIENCES, 'SOMEWHERE'] as $targetAudience) {
+                $fileFlowDecision = $fileFlowPolicyService->decideFileFlow(
+                    $this->buildFileFacts($sourceAudience),
+                    FileFlowTarget::forStore('drive', $targetAudience, 'the space')
+                );
+                $this->assertTrue($fileFlowDecision->isAllowed, $sourceAudience . ' -> ' . $targetAudience);
+                $this->assertNull($fileFlowDecision->refusalReason);
+                $this->assertFalse($fileFlowDecision->requiresOwnerConsent);
+                $this->assertSame($targetAudience === FileAudience::PUBLIC, $fileFlowDecision->stripsMetadata);
+            }
+        }
+    }
+
+    public function testTheAudienceRuleLetsAFileGoOnlyWhereTheAudienceIsNotWider(): void
     {
         $fileFlowPolicyService = new FileFlowPolicyService();
         $expectations = [
@@ -37,7 +54,7 @@ class FileFlowPolicyServiceTest extends TestCase
             ['SOMETHING', FileAudience::INTERNAL, false],
         ];
         foreach ($expectations as [$sourceAudience, $targetAudience, $isAllowed]) {
-            $fileFlowDecision = $fileFlowPolicyService->decideFileFlow(
+            $fileFlowDecision = $fileFlowPolicyService->decideFileFlowWithinItsAudience(
                 $this->buildFileFacts($sourceAudience),
                 FileFlowTarget::forStore('drive', $targetAudience, 'the space')
             );
@@ -66,6 +83,7 @@ class FileFlowPolicyServiceTest extends TestCase
             $this->assertTrue($fileFlowDecision->isAllowed);
             $this->assertFalse($fileFlowDecision->isDurableCopyAllowed);
             $this->assertTrue($fileFlowPolicyService->decideFileFlow($this->buildFileFacts(FileAudience::INTERNAL), $fileFlowTarget)->isDurableCopyAllowed);
+            $this->assertFalse($fileFlowPolicyService->decideFileFlowWithinItsAudience($this->buildFileFacts(FileAudience::PERSONAL), $fileFlowTarget)->isDurableCopyAllowed);
         }
     }
 
