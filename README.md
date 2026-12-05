@@ -774,8 +774,8 @@ route that takes references stay unchanged. Each sink checks in this order: the 
 write the destination (write right, a read-only mount), on the agent's consent mount the store's precheck (refusals
 known without bytes are never put to the owner), owner consent, the source's read right (facts), the flow rule (before
 any byte is read), the size and pixel limits (previews: 25 MB, 50 megapixels, edge 16–2048 px), the bytes measured,
-metadata removed when the target is public (a HEIC picture becomes a JPEG), durable copy and expiry as the decision
-says, then the destination's own rules (scan, quotas).
+metadata removed when the target is public (a HEIC picture becomes a JPEG; the AI mark stays), durable copy and
+expiry as the decision says, then the destination's own rules (scan, quotas).
 
 Building a source, the flow matrix, a host rule and the routes: skill `ddd-files-specialist`. Built on it: `mgamadeus/ddd-clouddrive`
 (the source `drive`, imports from other sources) and `mgamadeus/ddd-agents` (references in the drive tools, `viewImages`).

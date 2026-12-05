@@ -325,7 +325,7 @@ The order the sinks run, for every file of a call (the drive's import and the ag
 | 6 | owner consent | the mount `WRITE_WITH_CONSENT` asks the owner (agent path, after step 3, for the remaining files); a decision's `requiresOwnerConsent` is met only by such a consent | the sink stops and asks; nothing written |
 | 7 | size and pixel limits | `readFileContent($ref, $maxBytes)` before the read; previews: source ≤ 25 MB (`PREVIEW_SOURCE_MAX_BYTES`), ≤ 50 megapixels (`PREVIEW_SOURCE_MAX_PIXELS`), edge 16–2048 px (`PREVIEW_MIN_EDGE_PIXELS` / `PREVIEW_MAX_EDGE_PIXELS`); sinks may lower them | 400, nothing cut |
 | 8 | the bytes are what they claim | type, size, sha256 measured from the bytes; decode only through `RasterImageDecoder` | refused content (400) |
-| 9 | metadata | `decision->stripsMetadata` → `removeImageMetadata()` (may change the format: HEIC → JPEG; the sink takes type and extension from the result); previews always without | — |
+| 9 | metadata | `decision->stripsMetadata` → `removeImageMetadata()` (may change the format: HEIC → JPEG; the sink takes type and extension from the result; the AI mark stays); previews always without | — |
 | 10 | durable copy, expiry | `decision->isDurableCopyAllowed` (caches only), `decision->expiresAfterDays` (the sink sets the copy's expiry) | — |
 | 11 | the destination's own rules | the sink: malware scan, quotas, conflicts | the sink's error |
 

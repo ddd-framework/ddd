@@ -1004,6 +1004,10 @@ re-encodes a picture and must not lose its marks:
   raw binary, never serialised or persisted (not a value object).
 - `ImageFileStructure::isJpeg()`, `isPng()`, `isEndingWhereItsImageEnds()` (a structurally complete JPEG or PNG, no
   bytes appended), `listJpegSegmentsBeforeFirstScan()`, `listPngChunks()`.
+- `AIImageDigitalSourceType::findAIImageKindOfImageBytes($bytes)` (JPEG, PNG) and `findAIImageKindOfXmpPacket($xmp)`
+  read the AI mark (IPTC digital source type, attribute / element / `rdf:resource`) back as `AIImageKind::GENERATED` /
+  `EDITED` or null; the counterpart of `AIImageIptcTag`, which writes it. `FileSourcesService::removeImageMetadata()`
+  keeps the mark through it (skill `ddd-files-specialist`).
 - `ExifOrientation` names the orientation values (`getKnownOrientationForReadValue()`, `isSideways()`).
 - Test fixtures for an application's tests: `DDD\Testing\MediaItems\ImageMarkFixtureBuilder` (EXIF / XMP / IPTC /
   JUMBF segments and PNG chunks, inserted into a JPEG or PNG) and `ImageStructureWalker`.

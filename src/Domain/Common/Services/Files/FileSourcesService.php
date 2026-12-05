@@ -365,11 +365,6 @@ class FileSourcesService extends Service
     }
 
     /**
-     * Removes every profile and property of an image except its colour profile.
-     *
-     * @throws ImagickException
-     */
-    /**
      * Whether removeImageMetadata() keeps the AI mark of a picture (the IPTC digital source type of an image generated
      * or edited with an AI model). True; an application that must remove it too overrides this.
      */
@@ -410,8 +405,10 @@ class FileSourcesService extends Service
     }
 
     /**
-     * Removes every profile but the colour profile; with `$aiMarkXmpPacket` the picture gets that packet as its only
-     * XMP afterwards.
+     * Removes every profile and property of an image except its colour profile; with `$aiMarkXmpPacket` the picture
+     * gets that packet as its only XMP afterwards.
+     *
+     * @throws ImagickException
      */
     protected function removeMetadataOfImage(Imagick $imagick, ?string $aiMarkXmpPacket = null): void
     {
