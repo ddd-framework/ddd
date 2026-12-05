@@ -533,7 +533,7 @@ The property **description** is the `@var` docblock text *after* the type token 
 ### Generic boilerplate is emitted ONCE per surface, not per parameter
 
 To keep agent/MCP tool schemas small, the endpoint-independent grammar is factored into one `info.description` block instead of repeated on every parameter:
-- **QueryOptions grammar** (`filters`/`orderBy`/`expand`/`select` syntax) → `QueryOptionsSyntax::getSyntaxDocumentation()` once; each param keeps only its endpoint-specific allowed-property list. See `ddd-query-options-specialist`.
+- **QueryOptions grammar** (`filters`/`orderBy`/`expand`/`select` syntax) → `QueryOptionsSyntax::getSyntaxDocumentation()` once; each param keeps only its endpoint-specific allowed-property list. See `ddd-query-options-specialist`. A surface that shows only some families passes a `QueryOptionsSyntaxScope` (families shown, `showsFulltext`, `showsDottedPaths`; `forEverything()`, `mergedWith()`, `covers()`): the block then leaves out the hidden families, the `ft`/`fb` operators and score ordering, and dot-notation (the agent's system context does this per loaded tool set).
 - **Shared request params** (`outputFormat`/`noCache`/`skip`/`top`/`skiptoken`) → mark with `#[SharedRequestParameter]`; the full doc is emitted once via `SharedRequestParametersSyntax`, the per-param description shrinks to a pointer.
 - **Narrow which QueryOptions families a DTO advertises** with `#[DtoQueryOptions(expose: [DtoQueryOptions::FILTERS, …])]` — documentation-only (properties stay hydrated/validated/writable). ONLY narrow a family the repo genuinely does not apply: realistic for **Argus-backed** reads, **never** a DB-backed read (Doctrine always applies select/expand/orderBy).
 

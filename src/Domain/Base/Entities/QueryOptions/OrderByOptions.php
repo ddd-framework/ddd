@@ -57,9 +57,13 @@ class OrderByOptions extends ObjectSet
      * The generic, endpoint-INDEPENDENT `orderBy` grammar (OData-inspired). Single source of truth, emitted ONCE per
      * surface; the per-endpoint sortable-property list is appended separately by the documenter. See {@see QueryOptionsSyntax}.
      */
-    public static function getSyntaxDocumentation(): string
+    /**
+     * The `orderBy` grammar; without `$showsFulltext` the relevance-score ordering, without `$showsDottedPaths` the
+     * relation paths are left out (see {@see FiltersOptions::getSyntaxDocumentation()}).
+     */
+    public static function getSyntaxDocumentation(bool $showsFulltext = true, bool $showsDottedPaths = true): string
     {
-        return <<<'MD'
+        $documentation = <<<'MD'
 ### orderBy
 
 OrderBy Options (OData-inspired)
@@ -85,6 +89,40 @@ Examples:
 - `nameScore desc`
 - `business.nameScore desc`
 MD;
+        if ($showsFulltext && $showsDottedPaths) {
+            return $documentation;
+        }
+        $keptLines = [];
+        $isInScoreRule = false;
+        foreach (explode("\n", $documentation) as $line) {
+            if (!$showsFulltext) {
+                if (str_starts_with($line, '- Fulltext relevance score') || str_starts_with($line, '- Score ordering')) {
+                    $isInScoreRule = true;
+                    continue;
+                }
+                if ($isInScoreRule && str_starts_with($line, '  ')) {
+                    continue;
+                }
+                $isInScoreRule = false;
+                if (str_contains($line, 'Score desc`')) {
+                    continue;
+                }
+            }
+            if (!$showsDottedPaths) {
+                if (str_starts_with($line, '- Sorting by expanded relations')) {
+                    continue;
+                }
+                if (str_starts_with($line, '- `<propertyPath>` is **not quoted**')) {
+                    $keptLines[] = '- `<propertyPath>` is **not quoted**: one of the properties the tool lists.';
+                    continue;
+                }
+                if (preg_match('/^- `[A-Za-z_]+\.[A-Za-z_]+/', $line) === 1) {
+                    continue;
+                }
+            }
+            $keptLines[] = $line;
+        }
+        return implode("\n", $keptLines);
     }
 
     /**

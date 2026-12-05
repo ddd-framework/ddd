@@ -674,6 +674,24 @@ Declaring it by hand (an Argus-backed or otherwise non-reflected definition) use
 
 ---
 
+## The grammar text: `QueryOptionsSyntax`
+
+`QueryOptionsSyntax::getSyntaxDocumentation()` is the one grammar block a surface shows once (OpenApi
+`info.description`, an MCP server's instructions, the agent's system context); each parameter keeps only its allowed
+properties. With a `QueryOptionsSyntaxScope` the block shrinks to what the surface's tools show:
+
+| Scope field | Without it the block leaves out |
+|---|---|
+| `showsFilters` / `showsOrderBy` / `showsExpand` / `showsSelect` | that family's section (no family shown: an empty string) |
+| `showsFulltext` | `ft` / `fb`, the fulltext notes and examples, `…Score` ordering |
+| `showsDottedPaths` | dot-notation and relation-path examples (`<property>` becomes "one of the properties the tool lists") |
+
+`forEverything()` (= no scope) is the whole block; `mergedWith()` joins two tool sets, `covers()` tells whether a
+block already shown covers another scope. The class is plain (no container), built where a model's context is
+assembled. A model imitates the examples it reads: a block that shows `name ft …` and `x.y` paths to a tool without
+them invites exactly those filters. The value rules ask for every scalar in quotes, booleans included
+(`isDraft eq 'true'`).
+
 ## Key Classes Reference
 
 | Class | Location | Purpose |
@@ -689,6 +707,7 @@ Declaring it by hand (an Argus-backed or otherwise non-reflected definition) use
 | `SelectOptions` | `src/Domain/Base/Entities/QueryOptions/SelectOptions.php` | Partial select with property hiding |
 | `ExpandOptions` | `src/Domain/Base/Entities/QueryOptions/ExpandOptions.php` | Expand specs with LEFT JOIN generation |
 | `ExpandDefinitions` | `src/Domain/Base/Entities/QueryOptions/ExpandDefinitions.php` | Auto-detects expandable properties (from #[LazyLoad]) |
+| `QueryOptionsSyntax`, `QueryOptionsSyntaxScope` | `src/Domain/Base/Entities/QueryOptions/` | The grammar text, whole or scoped to the families and features a surface shows |
 | `DtoQueryOptions` | `src/Presentation/Base/QueryOptions/DtoQueryOptions.php` | Attribute linking DTO to base entity |
 | `DtoQueryOptionsTrait` | `src/Presentation/Base/QueryOptions/DtoQueryOptionsTrait.php` | Bridges HTTP query params to domain QueryOptions |
 | `QueryOptionsPropertyMapping` | `src/Domain/Base/Entities/QueryOptions/QueryOptionsPropertyMapping.php` | What a repo's mapping function returns: the mapped property name and value |

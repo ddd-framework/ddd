@@ -2,6 +2,17 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Added: `QueryOptionsSyntaxScope`** and `QueryOptionsSyntax::getSyntaxDocumentation(?QueryOptionsSyntaxScope)`: the
+  grammar block for the families a surface shows (`showsFilters`, `showsOrderBy`, `showsExpand`, `showsSelect`), with
+  the fulltext operators and score ordering only when `showsFulltext`, dot-notation only when `showsDottedPaths`
+  (`forEverything()`, `mergedWith()`, `covers()`, `showsAnyFamily()`). `FiltersOptions::getSyntaxDocumentation()` and
+  `OrderByOptions::getSyntaxDocumentation()` take the two flags. Without a scope the block is the whole grammar as
+  before (one line changed: the value rules name booleans among the quoted scalars, `isDraft eq 'true'`). For filters
+  and sorting only, the block is about 40 % of the whole one. Nothing to do in an application; the agent package uses
+  it for its system context.
+
 ## 3.56.0
 
 - **Changed: `FileSourcesService::removeImageMetadata()` keeps the AI mark.** A picture whose XMP names an AI digital

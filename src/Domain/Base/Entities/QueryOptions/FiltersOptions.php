@@ -268,10 +268,12 @@ class FiltersOptions extends ObjectSet
      * documenter and the MCP/agent documenter — emitted ONCE per surface (OpenApi `info.description`, MCP system
      * instructions) instead of inlined into every parameter description. The per-endpoint allowed-property list is
      * appended separately by each documenter from the endpoint's FiltersDefinitions. See {@see QueryOptionsSyntax}.
+     * Without `$showsFulltext` the `ft` / `fb` operators, their notes and examples are left out; without
+     * `$showsDottedPaths` the dot-notation and its examples (a surface whose properties are all plain names).
      */
-    public static function getSyntaxDocumentation(): string
+    public static function getSyntaxDocumentation(bool $showsFulltext = true, bool $showsDottedPaths = true): string
     {
-        return <<<'MD'
+        $documentation = <<<'MD'
 ### filters
 
 Filter Options (OData-inspired)
@@ -298,7 +300,7 @@ Fulltext notes:
   the API while the database query targets the virtual FULLTEXT column.
 
 Value rules (strict):
-- Every scalar MUST be wrapped in single quotes: `'...'` (numbers and dates included).
+- Every scalar MUST be wrapped in single quotes: `'...'` (numbers, dates and booleans included: `isDraft eq 'true'`).
 - NULL MUST be written as the scalar `'NULL'`.
 - Lists MUST use brackets and comma separation, with every item quoted: `['A','B']`.
 
@@ -315,6 +317,39 @@ Examples:
 - `someDate eq 'NULL' or someDate gt '2025-01-01'`
 - `(someStatus in ['UPCOMING','RUNNING'] and someInt ge '2') or otherInt eq '42'`
 MD;
+        if ($showsFulltext && $showsDottedPaths) {
+            return $documentation;
+        }
+        $keptLines = [];
+        $isInFulltextNotes = false;
+        foreach (explode("\n", $documentation) as $line) {
+            if (!$showsFulltext) {
+                if ($line === 'Fulltext notes:') {
+                    $isInFulltextNotes = true;
+                    continue;
+                }
+                if ($isInFulltextNotes) {
+                    if ($line === '') {
+                        $isInFulltextNotes = false;
+                    }
+                    continue;
+                }
+                if (str_starts_with($line, '- `ft`') || str_starts_with($line, '- `fb`') || preg_match('/ f[tb] \'/', $line) === 1) {
+                    continue;
+                }
+            }
+            if (!$showsDottedPaths) {
+                if (str_starts_with($line, '- `<property>` may use dot-notation')) {
+                    $keptLines[] = '- `<property>` is one of the properties the tool lists, as written there (no dot-notation)';
+                    continue;
+                }
+                if (preg_match('/^- `[A-Za-z_]+\.[A-Za-z_.]+ /', $line) === 1) {
+                    continue;
+                }
+            }
+            $keptLines[] = $line;
+        }
+        return implode("\n", $keptLines);
     }
 
     /**

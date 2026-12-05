@@ -20,20 +20,40 @@ class QueryOptionsSyntax
     public const string HEADING = 'QueryOptions syntax';
 
     /**
-     * The full grammar block (all four option families) under one "## QueryOptions syntax" heading, with a short
-     * preface. Pure / static — safe to call from container-less contexts (e.g. the agent's AgentContext VO).
+     * The grammar block under one "## QueryOptions syntax" heading, with a short preface. Without a scope (or with
+     * {@see QueryOptionsSyntaxScope::forEverything()}) all four families with fulltext and dot-notation, as before; with
+     * a scope only the families it shows, the fulltext operators only where a shown filter supports them, dot-notation
+     * only where a shown property is a relation path. An empty string when the scope shows no family. Pure / static —
+     * safe to call from container-less contexts (e.g. the agent's AgentContext VO).
      */
-    public static function getSyntaxDocumentation(): string
+    public static function getSyntaxDocumentation(?QueryOptionsSyntaxScope $queryOptionsSyntaxScope = null): string
     {
+        $queryOptionsSyntaxScope ??= QueryOptionsSyntaxScope::forEverything();
+        $parameterNames = [];
+        $sections = [];
+        if ($queryOptionsSyntaxScope->showsFilters) {
+            $parameterNames[] = '`filters`';
+            $sections[] = FiltersOptions::getSyntaxDocumentation($queryOptionsSyntaxScope->showsFulltext, $queryOptionsSyntaxScope->showsDottedPaths);
+        }
+        if ($queryOptionsSyntaxScope->showsOrderBy) {
+            $parameterNames[] = '`orderBy`';
+            $sections[] = OrderByOptions::getSyntaxDocumentation($queryOptionsSyntaxScope->showsFulltext, $queryOptionsSyntaxScope->showsDottedPaths);
+        }
+        if ($queryOptionsSyntaxScope->showsExpand) {
+            $parameterNames[] = '`expand`';
+            $sections[] = ExpandOptions::getSyntaxDocumentation();
+        }
+        if ($queryOptionsSyntaxScope->showsSelect) {
+            $parameterNames[] = '`select`';
+            $sections[] = SelectOptions::getSyntaxDocumentation();
+        }
+        if ($sections === []) {
+            return '';
+        }
         $intro = '## ' . self::HEADING . "\n\n"
-            . "These OData-inspired query parameters (`filters`, `orderBy`, `expand`, `select`) share the grammar below "
+            . 'These OData-inspired query parameters (' . implode(', ', $parameterNames) . ') share the grammar below '
             . "on every endpoint/tool. Each parameter's description lists only its endpoint-specific allowed properties; "
             . "the syntax for all of them is documented here once.\n\n";
-
-        return $intro
-            . FiltersOptions::getSyntaxDocumentation() . "\n\n"
-            . OrderByOptions::getSyntaxDocumentation() . "\n\n"
-            . ExpandOptions::getSyntaxDocumentation() . "\n\n"
-            . SelectOptions::getSyntaxDocumentation();
+        return $intro . implode("\n\n", $sections);
     }
 }
