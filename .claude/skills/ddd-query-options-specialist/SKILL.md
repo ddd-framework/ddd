@@ -688,7 +688,9 @@ properties. With a `QueryOptionsSyntaxScope` the block shrinks to what the surfa
 
 `forEverything()` (= no scope) is the whole block; `mergedWith()` joins two tool sets, `covers()` tells whether a
 block already shown covers another scope. The class is plain (no container), built where a model's context is
-assembled. A model imitates the examples it reads: a block that shows `name ft …` and `x.y` paths to a tool without
+assembled. The family blocks take the two flags directly:
+`FiltersOptions::getSyntaxDocumentation(bool $showsFulltext = true, bool $showsDottedPaths = true)` and the same on
+`OrderByOptions`; `ExpandOptions` / `SelectOptions` have none. A model imitates the examples it reads: a block that shows `name ft …` and `x.y` paths to a tool without
 them invites exactly those filters. The value rules ask for every scalar in quotes, booleans included
 (`isDraft eq 'true'`).
 

@@ -56,9 +56,7 @@ class OrderByOptions extends ObjectSet
     /**
      * The generic, endpoint-INDEPENDENT `orderBy` grammar (OData-inspired). Single source of truth, emitted ONCE per
      * surface; the per-endpoint sortable-property list is appended separately by the documenter. See {@see QueryOptionsSyntax}.
-     */
-    /**
-     * The `orderBy` grammar; without `$showsFulltext` the relevance-score ordering, without `$showsDottedPaths` the
+     * Without `$showsFulltext` the relevance-score ordering, without `$showsDottedPaths` the
      * relation paths are left out (see {@see FiltersOptions::getSyntaxDocumentation()}).
      */
     public static function getSyntaxDocumentation(bool $showsFulltext = true, bool $showsDottedPaths = true): string
