@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.57.0
 
 - **Added: `QueryOptionsSyntaxScope`** and `QueryOptionsSyntax::getSyntaxDocumentation(?QueryOptionsSyntaxScope)`: the
   grammar block for the families a surface shows (`showsFilters`, `showsOrderBy`, `showsExpand`, `showsSelect`), with
