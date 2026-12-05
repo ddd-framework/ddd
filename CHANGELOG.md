@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.55.0
 
 - **Changed: Core's default flow rule restricts nothing.** `FileFlowPolicyService::decideFileFlow()` now lets every
   file into every store (any audience of file and destination, unknown ones included); before, it refused a PERSONAL

@@ -1,60 +1,65 @@
-# Knowledge check 3.54.0
+# Knowledge check 3.55.0
 
-Version: 3.54.0
-Since: v3.53.5
+Version: 3.55.0
+Since: v3.54.0
 
 ## Changelog entries
 
-- **Fixed: a request body that is valid JSON but no object** (a number, a string, a boolean, a non-empty list) ended
-  in a `TypeError` (HTTP 500) in `RequestDto::setPropertiesFromRequest()`. Now only a JSON object sets properties;
-  `[]`, `null` and an empty body are an empty body; any other value answers 400 when the DTO declares a
-  `Parameter::BODY` property (`RequestDto::hasBodyParameters()`) and is ignored otherwise. Nothing to do in an
-  application.
-  — skill `ddd-endpoint-specialist` › "Streamed downloads and uploads" ("Body shapes of a JSON route"), added in the
-  same commit; › "Body Payload Request" (short rule, the protected hook `RequestDto::findBodyObject()`), added in the
-  knowledge pass; description trigger "a JSON body answers 400"; covered by
-  `tests/Presentation/Base/Dtos/RequestDtoBodyShapesTest.php`
-- **Added: `#[RawRequestBody]`** (`DDD\Presentation\Base\Dtos\Attributes\RawRequestBody`) on a request DTO (inherited,
-  `RequestDto::hasRawRequestBody()`): the body is raw bytes and never read as JSON, whatever `Content-Type` arrives.
-  An application with a route that takes file bytes, audio or images in the body puts the attribute on its DTO.
-  — skill `ddd-endpoint-specialist` › "Streamed downloads and uploads" (upload paragraph), added in the same commit;
-  › "Body Payload Request" and the description ("raw bodies via RawRequestBody", "taking raw upload bytes"), added in
-  the knowledge pass; skill `ddd-untrusted-input-specialist` › "What Core already does for you" (body never decoded,
-  a JSON file cannot set DTO properties), added in the knowledge pass; covered by
-  `tests/Presentation/Base/Dtos/RequestDtoBodyShapesTest.php`
+- **Changed: Core's default flow rule restricts nothing.** `FileFlowPolicyService::decideFileFlow()` now lets every
+  file into every store (any audience of file and destination, unknown ones included); before, it refused a PERSONAL
+  file, a destination wider than the file, and an unknown audience. Kept: a copy into a PUBLIC store loses its
+  metadata (`stripsMetadata`), and a PERSONAL file shown to the model or the operator is not kept durably
+  (`isDurableCopyAllowed = false`, now `decideFileFlowToViewer()`).
+  — skill `ddd-files-specialist` › "The flow rule: `FileFlowPolicyService`" (default table, `decideFileFlowToViewer()`),
+  › "Critical rules" (rule 6), › "Security model" ("No copy is refused by default", "Personal files are not kept for a
+  viewer"), › "Troubleshooting" ("a copy is refused"), all in the same commit; description ("the permissive default,
+  the opt-in audience rule"), added in the knowledge pass; README › "Files and file sources"; class docblocks of
+  `FileFlowPolicyService` and `FileAudience`; covered by `tests/Domain/Common/Files/FileFlowPolicyServiceTest.php`
+  (`testTheDefaultRuleRestrictsNoCopy`)
+- **Added: `FileFlowPolicyService::decideFileFlowWithinItsAudience()`**, the previous default as a rule an application
+  may adopt. An application that relied on Core's default to keep files in place (or called `parent::decideFileFlow()`
+  from its own rule) returns `$this->decideFileFlowWithinItsAudience($fileFacts, $fileFlowTarget)` instead.
+  — skill `ddd-files-specialist` › "The flow rule: `FileFlowPolicyService`" ("The audience rule", its matrix and the
+  one-line adoption; the host rule skeleton now falls through to it instead of `parent::decideFileFlow()`), same
+  commit; README › "Files and file sources"; method docblock; covered by
+  `tests/Domain/Common/Files/FileFlowPolicyServiceTest.php` (`testTheAudienceRuleLetsAFileGoOnlyWhereTheAudienceIsNotWider`)
 
 ## New symbols
 
+No new class since v3.54.0 (the report counts classes). New public methods on an existing class:
+
 | Symbol | Where the knowledge names it |
 |---|---|
-| `DDD\Presentation\Base\Dtos\Attributes\RawRequestBody` | `ddd-endpoint-specialist` › "Streamed downloads and uploads", "Body Payload Request", description; `ddd-untrusted-input-specialist` › "What Core already does for you" |
-| `RequestDto::hasRawRequestBody()` | `ddd-endpoint-specialist` › "Streamed downloads and uploads" |
-| `RequestDto::hasBodyParameters()` | `ddd-endpoint-specialist` › "Streamed downloads and uploads" ("Body shapes of a JSON route") |
-| `RequestDto::findBodyObject()` (protected static) | `ddd-endpoint-specialist` › "Body Payload Request" |
+| `FileFlowPolicyService::decideFileFlowWithinItsAudience()` | `ddd-files-specialist` › "Security model", "The flow rule", host rule skeleton; README › "Files and file sources"; `FileAudience` docblock |
+| `FileFlowPolicyService::decideFileFlowToViewer()` | `ddd-files-specialist` › "The flow rule" (default table note) |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change; read `git diff v3.53.5..HEAD` (attribute, `RequestDto`,
-  tests), the endpoint skill's request DTO and streamed upload sections, the untrusted-input skill, the serializer
-  skill's hydration list, README and `AGENTS.md`.
-- Skills new or updated, their `description` triggers: `ddd-endpoint-specialist` — description now names "raw bodies
-  via RawRequestBody" and the triggers "taking raw upload bytes" and "a JSON body answers 400" (shortened elsewhere to
-  stay under 1024 characters, no `#`); `ddd-untrusted-input-specialist` — one bullet, no description change ("Use when
-  handling an upload" already routes it).
-- References and READMEs updated: none; README and `AGENTS.md` do not describe request body decoding. The serializer
-  skill names `setPropertiesFromRequest()` only as a hydration entry point and needed no change.
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): the upload paragraph
-  said only `application/octet-stream` keeps a body unread; it now names `#[RawRequestBody]` beside it. No other skill
-  claims a non-object JSON body is accepted.
+- Checked by: a fresh session that did not build the change; read `git diff v3.54.0..HEAD` (service, `FileAudience`,
+  test, skill, README, changelog), the whole files skill, README › "Files and file sources", `AGENTS.md`, the
+  docblocks of `FileFlowDecision`, `FileFlowTarget`, `FileSourcesControllerTrait`, and grepped Core's skills, README,
+  `AGENTS.md` and `src/` for "copied nowhere", "wider", "more people", "PERSONAL", "flow rule", `decideFileFlow`.
+- Skills new or updated, their `description` triggers: `ddd-files-specialist` — description now names "the
+  permissive default, the opt-in audience rule" in place of "the audience x target matrix" (1007 characters, no
+  `#`); existing triggers "deciding who may copy a file where" and "replacing the flow rule" route both entries.
+- References and READMEs updated: README › "Files and file sources" (same commit). `AGENTS.md` only lists the skill
+  for "flow rule" and needed no change.
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): in Core none left —
+  the remaining "copied nowhere" / "more people" lines describe the audience rule as opt-in. Packages that link here:
+  ddd-clouddrive README (audience table) already states the 3.55.0 default; the ddd-agents tools skill
+  (`references/file-sources-in-the-drive-tools.md`, `copyFiles` variants table) still lists "a PERSONAL file into a
+  shared space" as a refused line, which now holds only under an application rule such as the audience rule — to be
+  corrected in that package.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "My upload route takes file bytes in the body; a client sent them as `application/json` and the DTO picked up
-     values from the file. How do I stop that?" → `ddd-endpoint-specialist` › "Streamed downloads and uploads" (also
-     reachable from `ddd-untrusted-input-specialist`); answer: put `#[RawRequestBody]` on the request DTO and stream
-     the body with `$request->getContent(true)`.
-  2. "A POST with the body `42` returned a 500 TypeError; what does the framework do now?" → `ddd-endpoint-specialist`
-     › "Body shapes of a JSON route"; answer: since 3.54.0 a non-object JSON body answers 400 on a DTO with a
-     `Parameter::BODY` property and is ignored otherwise; `[]`, `null` and an empty body stay empty.
+  1. "After the upgrade a customer's PERSONAL file was copied into a shared drive space; it used to be refused. How do
+     I get the old behaviour back?" → `ddd-files-specialist` › "The flow rule: `FileFlowPolicyService`"; answer: since
+     3.55.0 Core's default restricts no copy; add `App\Domain\Common\Services\Files\FileFlowPolicyService` extending
+     Core's and return `$this->decideFileFlowWithinItsAudience($fileFacts, $fileFlowTarget)` from `decideFileFlow()`.
+  2. "Does Core's flow rule still keep a picture of a PERSONAL file out of the object store when the model sees it?"
+     → `ddd-files-specialist` › "Security model" / "The flow rule"; answer: yes, `decideFileFlowToViewer()` answers
+     `isDurableCopyAllowed = false` for MODEL and OPERATOR targets; a PUBLIC store still gets `stripsMetadata`.
 
 ## Open points
 
-None.
+- The ddd-agents tools skill line named above (variants table of `copyFiles`) needs its own docs change in that
+  package; not a Core gate item.
