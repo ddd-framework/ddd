@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.58.1
 
 - **Fixed:** a class-route placeholder added in 3.58.0 is typed and placed like a declared one: the framework's default
   requirement `\d*` of an `{…Id}` placeholder documents as an integer, and where a placeholder is added the path
