@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.59.0
 
 - **BREAKING (removed):** the deprecated fallback to `AUTH_JWT_HASH_KEY` / `AUTH_JWT_HASH_METHOD` (and the constants `JWTPayload::ENV_LEGACY_HASH_KEY` / `ENV_LEGACY_HASH_METHOD`), announced since 2.70.11. `JWT_HASH_KEY` / `JWT_HASH_METHOD` are the only names. An application sets `JWT_HASH_KEY` / `JWT_HASH_METHOD` (the same values as the old pair) BEFORE it updates; one that set only the old names cannot sign or verify any token afterwards (every login fails). Then it deletes the `AUTH_JWT_HASH_KEY` / `AUTH_JWT_HASH_METHOD` lines and vault fields — not `AUTH_JWT_HASH_TOKEN_TYPE_JWT`, which `AuthService::checkLogin()` still reads.
 
