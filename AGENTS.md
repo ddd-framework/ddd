@@ -679,6 +679,7 @@ $linkJwt = JWTPayload::createJWTFromParameters(['n' => 5], 600, purpose: 'cloudd
 $params = JWTPayload::getParametersFromJWT($linkJwt, 'clouddrive.content');               // false: invalid, expired, other purpose
 $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkJwt, 'clouddrive.content'); // keeps expiresAt: expired vs forged
 // A read without a purpose refuses every token carrying jwtPurpose; a base key under 16 characters throws (purpose path only)
+// The base key must be secret (never a public key); the ignoring-expiry read leaves the expiresAt check to its caller
 ```
 
 ### Text Processing

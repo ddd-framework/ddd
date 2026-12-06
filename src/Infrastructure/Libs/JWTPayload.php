@@ -273,11 +273,12 @@ class JWTPayload
 
     /**
      * The signing key of a purpose: HMAC-SHA256 of `ddd-jwt-purpose:<purpose>` keyed with the base key
-     * ({@see getHashKey()}). Any base key string works as HMAC key, a PEM key of an asymmetric JWT_HASH_METHOD too.
+     * ({@see getHashKey()}). The base key must be SECRET: a private key or an HMAC secret works as HMAC key; a public
+     * key or a certificate is refused (anyone holding it could forge purpose tokens).
      *
      * @param string $purpose
      * @return string 32 raw bytes
-     * @throws InternalErrorException An invalid purpose name or a base key below 16 characters
+     * @throws InternalErrorException An invalid purpose name, a base key below 16 characters or a public key
      */
     protected static function getPurposeSigningKey(string $purpose): string
     {
@@ -287,6 +288,9 @@ class JWTPayload
         $baseKey = self::getHashKey();
         if (strlen($baseKey) < self::PURPOSE_MIN_BASE_KEY_LENGTH) {
             throw new InternalErrorException(sprintf('Purpose JWTs derive their keys from %s: set it (at least %d characters).', self::ENV_HASH_KEY, self::PURPOSE_MIN_BASE_KEY_LENGTH));
+        }
+        if (str_contains($baseKey, 'PUBLIC KEY-----') || str_contains($baseKey, 'BEGIN CERTIFICATE')) {
+            throw new InternalErrorException(sprintf('Purpose JWTs derive their keys from %s, which holds a public key: anyone could forge them. Set a secret (an HMAC secret or the private key).', self::ENV_HASH_KEY));
         }
         return hash_hmac('sha256', self::PURPOSE_KEY_CONTEXT . $purpose, $baseKey, true);
     }

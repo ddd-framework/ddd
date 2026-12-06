@@ -187,6 +187,15 @@ class JWTPayloadPurposeTest extends TestCase
         JWTPayload::createJWTFromParameters(['n' => 5], 60, purpose: 'clouddrive.content');
     }
 
+    public function testAPublicKeyAsBaseKeyIsRefusedOnThePurposePath(): void
+    {
+        $_ENV['JWT_HASH_KEY'] = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----";
+
+        $this->expectException(InternalErrorException::class);
+        $this->expectExceptionMessage('public key');
+        JWTPayload::createJWTFromParameters(['n' => 5], 60, purpose: 'clouddrive.content');
+    }
+
     public function testAnInvalidPurposeNameThrows(): void
     {
         foreach (['', 'Upper', 'with space', 'trailing.', '.leading', 'a..b', str_repeat('a', 65)] as $invalidPurpose) {

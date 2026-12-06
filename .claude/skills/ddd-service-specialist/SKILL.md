@@ -1,6 +1,6 @@
 ---
 name: ddd-service-specialist
-description: "DDD services, business logic, QueryBuilder and rights in mgamadeus/ddd — vector/semantic search, Translatable fulltext, concurrency-safe atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() caller-side vs in-service, createQueryBuilder(true), update/delete overrides, junctions, async, throwErrors, utilities (Config and its defaults, Cache locks, a Redis Sentinel test double, Encrypt, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, image EXIF/XMP kept on re-encode, OAuth refresh refused vs failed). Use when creating services, writing custom queries or raw SQL for both databases, changing a JSON column atomically, implementing rights, vector or fulltext search, storing files or adding a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
+description: "DDD services, business logic, QueryBuilder and rights in mgamadeus/ddd — vector/semantic search, Translatable fulltext, concurrency-safe atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() caller-side vs in-service, createQueryBuilder(true), update/delete overrides, junctions, async, throwErrors, utilities (Config and its defaults, Cache locks, Redis Sentinel test double, Encrypt, JWT signed links, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, EXIF/XMP kept on re-encode, OAuth refresh refused vs failed). Use when creating services, writing custom queries or raw SQL for both databases, changing a JSON column atomically, implementing rights, vector or fulltext search, storing files or adding a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
 metadata:
   author: mgamadeus
   version: "1.4.2"
@@ -849,8 +849,12 @@ $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkToken, 'clouddrive
 
 - The token carries the claim `jwtPurpose` (`JWTPayload::PURPOSE_CLAIM`; not `purpose`, which plain tokens use as a
   parameter) and is signed HS256 with `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWTPayload::getHashKey(), true)`,
-  whatever `JWT_HASH_METHOD` is. The base key is only HMAC input, so a PEM key of an asymmetric method works too. No
-  own secret, no config.
+  whatever `JWT_HASH_METHOD` is. No own secret, no config. The base key is only HMAC input, so it must be secret: with
+  an asymmetric method it is the private key; a deployment whose `JWT_HASH_KEY` holds a public key must not use
+  purpose tokens (anyone with that key could derive the purpose keys and forge links).
+- Only `expiresAt` decides the expiry of a purpose token; registered `exp`, `nbf`, `iat` among the parameters do not.
+  `getParametersFromJWT()` returns the parameters without `expiresAt` and `jwtPurpose`; the ignoring-expiry read keeps
+  `expiresAt` (int) and does NOT check it: its caller compares it with `time()` itself.
 - A token of one purpose never verifies for another; a read without a purpose refuses every token carrying
   `jwtPurpose`, so a link token never passes as a login or impersonation token. A plain token never reads for a purpose.
 - Reads return false, never throw, for a malformed, altered, oversized (`PURPOSE_MAX_JWT_LENGTH`, 4096) or foreign

@@ -4,13 +4,16 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
-- **Added:** purpose tokens for signed links in `JWTPayload`: `createJWTFromParameters(…, purpose: 'clouddrive.content')`,
-  `getParametersFromJWT($jwt, $purpose)` and `getParametersFromJWTIgnoringExpiry($jwt, $purpose)` (keeps `expiresAt`, so
-  a caller tells an expired link from a forged one). Such a token carries the claim `jwtPurpose` and is signed HS256
-  with a key derived per purpose from `JWT_HASH_KEY` (no new secret, whatever `JWT_HASH_METHOD` is); a token of one
-  purpose never verifies for another. A purpose path needs `JWT_HASH_KEY` of at least 16 characters
-  (`InternalErrorException` otherwise). Calls without a purpose behave as before, except: a read without a purpose
-  refuses a token that carries `jwtPurpose`, and `jwtPurpose` as a parameter throws.
+- **Added:** purpose tokens for signed links in `JWTPayload` (content URLs, download links, one-off actions):
+  `createJWTFromParameters(…, purpose: 'clouddrive.content')`, `getParametersFromJWT($jwt, $purpose)` and
+  `getParametersFromJWTIgnoringExpiry($jwt, $purpose)` (keeps `expiresAt` unchecked, so a caller tells an expired link
+  from a forged one). Such a token carries the claim `jwtPurpose` and is signed HS256 with a key derived per purpose
+  from `JWT_HASH_KEY` (no new secret, whatever `JWT_HASH_METHOD` is): a token of one purpose never verifies for another,
+  and never as a login, refresh or impersonation token. A purpose needs a secret `JWT_HASH_KEY` of at least 16
+  characters (`InternalErrorException` otherwise; never a public key).
+  Nothing changes for an application that passes no purpose: no action needed. The only differences on that path:
+  a read without a purpose refuses a token that carries `jwtPurpose` (no framework or module token did), and a
+  `jwtPurpose` key among the parameters throws (the name is reserved).
 
 ## 3.58.1
 

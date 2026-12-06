@@ -1,71 +1,70 @@
-# Knowledge check 3.58.1
+# Knowledge check 3.59.0
 
-Version: 3.58.1
-Since: v3.58.0
+Version: 3.59.0
+Since: v3.58.1
 
 ## Changelog entries
 
-- **Fixed:** a class-route placeholder added in 3.58.0 is typed and placed like a declared one: the framework's default
-  requirement `\d*` of an `{…Id}` placeholder documents as an integer, and where a placeholder is added the path
-  parameters follow the route template (`[locationId, source, id]`), so a generated client keeps its argument order.
-  Routes whose DTOs declare every path variable are unchanged.
-  — skill `ddd-endpoint-specialist` › "Path Parameter Request" (the `\d*` default of the `Route` attribute, the order
-  rule and when it applies) and "Autodocumentation" › "Path parameters" (`Path::orderPathParametersByRouteTemplate()`);
-  docblocks of `PathParameterSchema::forRouteRequirement()` and `Path::orderPathParametersByRouteTemplate()`; covered by
-  `tests/Presentation/Base/OpenApi/Pathes/PathUndeclaredRoutePathVariableTest.php` (fixture
-  `Fixtures/ParameterOrderProbePath.php`)
-- **Added:** `FileSourcesControllerTrait::getFileContentMaxSourcePixels()` (default null: the original is served as
-  bytes, never decoded): a host that serves originals to a decoding client sets a pixel cap, refused before the read.
-  — skill `ddd-files-specialist` › "Serving files by reference" (`variant=ORIGINAL` next to
-  `getFileContentMaxBytes()`) and "Where each check sits" step 7 (`readFileContent($ref, $maxBytes, $maxSourcePixels)`); docblock of the method
+- **Added:** purpose tokens for signed links in `JWTPayload`: `createJWTFromParameters(…, purpose: …)`,
+  `getParametersFromJWT($jwt, $purpose)` and `getParametersFromJWTIgnoringExpiry($jwt, $purpose)`; claim `jwtPurpose`,
+  HS256 with a key derived per purpose from `JWT_HASH_KEY`; a read without a purpose refuses a token that carries
+  `jwtPurpose`; a `jwtPurpose` parameter throws. Nothing changes for an application that passes no purpose.
+  — skill `ddd-service-specialist` › "JWT for Secure Tokens" › "Signed links (purpose tokens)" (derivation, isolation
+  of purposes and from login tokens, `expiresAt` as the only expiry, the ignoring-expiry read leaves the check to its
+  caller, the base key must be secret, failure modes); `AGENTS.md` › "JWT Tokens"; class and method docblocks of
+  `JWTPayload`; covered by `tests/Infrastructure/Libs/JWTPayloadPurposeTest.php`, the plain path by
+  `JWTPayloadKeyTest` and `AuthServiceTokenTypeTest`
+- Docs only (no changelog entry): `ObjectSet::add()`, `remove()`, `replace()` and their siblings take elements by
+  reference — skill `ddd-entity-specialist` › "Other Critical Rules"; the schema-diff troubleshooting row points there.
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `Path::orderPathParametersByRouteTemplate()` | src/Presentation/Base/OpenApi/Pathes/Path.php | `ddd-endpoint-specialist` › "Path Parameter Request", "Path parameters"; CHANGELOG Unreleased |
-| `FileSourcesControllerTrait::getFileContentMaxSourcePixels()` | src/Presentation/Api/Admin/Common/Files/FileSourcesControllerTrait.php | `ddd-files-specialist` › "Serving files by reference"; CHANGELOG Unreleased |
+| `JWTPayload::getParametersFromJWTIgnoringExpiry()` | src/Infrastructure/Libs/JWTPayload.php | `ddd-service-specialist` › "Signed links (purpose tokens)"; `AGENTS.md` › "JWT Tokens"; CHANGELOG Unreleased |
+| `JWTPayload::getPurposeSigningKey()` | src/Infrastructure/Libs/JWTPayload.php | `ddd-service-specialist` › "Signed links (purpose tokens)" (the derivation formula); class docblock |
+| `JWTPayload::PURPOSE_CLAIM` | src/Infrastructure/Libs/JWTPayload.php | `ddd-service-specialist` › "Signed links (purpose tokens)" |
+| `JWTPayload::PURPOSE_HASH_METHOD`, `PURPOSE_KEY_CONTEXT`, `PURPOSE_PATTERN`, `PURPOSE_MAX_LENGTH`, `PURPOSE_MIN_BASE_KEY_LENGTH` | src/Infrastructure/Libs/JWTPayload.php | `ddd-service-specialist` › "Signed links (purpose tokens)" (HS256, `ddd-jwt-purpose:`, name rule, 64, 16) |
+| `JWTPayload::PURPOSE_MAX_JWT_LENGTH` | src/Infrastructure/Libs/JWTPayload.php | `ddd-service-specialist` › "Signed links (purpose tokens)" |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change; read `git diff v3.58.0..HEAD` (`Path`,
-  `PathParameterSchema`, `FileSourcesControllerTrait`, the test and its fixture, the endpoint skill, the changelog),
-  `Route::addRouteParamRequirements()` (the `\d*` default), the DTO loop of `Path` (precedence, `in` of a DTO
-  parameter), and grepped the skills, README and `AGENTS.md` for `getFileContentMaxBytes`, `maxSourcePixels` and
-  path-parameter handling.
-- Skills new or updated, their `description` triggers: `ddd-endpoint-specialist` (already names "debugging generated
-  API/MCP/TS schemas"), `ddd-files-specialist` (already names "serving a file by reference", "cap before the read",
-  "25 MB / 50 MP"). No description change needed.
-- References and READMEs updated: in the knowledge pass the endpoint skill names the `\d*` default as the one the
-  framework's `Route` attribute gives an `{…Id}` placeholder, and its "Path parameters" paragraph names the template
-  order and `Path::orderPathParametersByRouteTemplate()`; the files skill's file route names
-  `getFileContentMaxSourcePixels()` beside `getFileContentMaxBytes()`. README's `FileSourcesControllerTrait` bullet
-  names no caps (it never named `getFileContentMaxBytes()` either) and `AGENTS.md` describes neither path parameters
-  nor file caps at this depth; no change.
+- Checked by: a fresh session that did not build the change; read `git diff v3.58.1..HEAD` (`JWTPayload`, its new
+  test, `AGENTS.md`, the service, entity and schema-diff skills, the changelog), every reader of tokens in Core
+  (`TokenAuthenticator::authenticate()`, `AuthService::validateJwt()` with the raw key, the refresh exchange,
+  `isAccessTokenPayload()` / `isRefreshTokenPayload()`), `firebase/php-jwt` 6.11 `JWT::decode()` (alg bound to the
+  key, exp / nbf / iat exceptions carrying the payload since 6.9), and grepped the sibling module repositories for
+  callers of `JWTPayload` (positional arguments, `jwtPurpose`, a second argument to `getParametersFromJWT()`).
+- Skills new or updated, their `description` triggers: `ddd-service-specialist` — "JWT signed links" added to the
+  utilities of the description (1023 characters); `ddd-entity-specialist` (by-reference `add()`, already names
+  entity sets). Every SKILL.md description is at most 1024 characters.
+- References and READMEs updated: in the knowledge pass the service skill states that the base key must be secret
+  (never a public key with an asymmetric method), that only `expiresAt` decides the expiry, and that the ignoring-expiry
+  read leaves the check to its caller; `AGENTS.md` › "JWT Tokens" says the same in one comment; the changelog says
+  what an application gains and that nothing changes without a purpose. README names JWT only as a utility; no change.
 - Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no symbol renamed or
-  removed. The 3.58.0 wording "an integer when its requirement is digits only (`\d+`, `[0-9]+`)" was extended in the
-  same change; the 3.58.0 changelog entry keeps its historical wording.
+  removed. "a PEM key of an asymmetric method works too" in the service skill was replaced (it held only for a private
+  key). The schema-diff skill's pointer to an AGENTS.md "by-ref `add()` pattern" section that does not exist now points
+  to the entity skill.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "The generated TypeScript client takes `(source, id, locationId)` for our file route under
-     `#[Route('/locations/{locationId}')]`, and `locationId` is a string" → `ddd-endpoint-specialist` › "Path Parameter
-     Request"; answer: since 3.58.1 an added placeholder puts the path parameters in template order
-     (`locationId, source, id`) and the `\d*` default of an `{…Id}` placeholder is an integer; regenerate the client.
-  2. "Our admin screen hands originals from the file route to an image decoder — how do we refuse a 200-megapixel
-     picture before it is read?" → `ddd-files-specialist` › "Serving files by reference"; answer: override
-     `getFileContentMaxSourcePixels()` in the controller that uses `FileSourcesControllerTrait`; the source must fill
-     `width` / `height` in its facts.
+  1. "We put a download URL with a JWT into an e-mail — how do we make sure that token can never be used as a bearer
+     login, and that a preview link cannot open the archive download?" → `ddd-service-specialist` › "Signed links
+     (purpose tokens)"; answer: mint it with `purpose: '<feature>.download'` and read it with the same purpose; a
+     plain read (every authenticator) refuses tokens carrying `jwtPurpose`, and each purpose has its own derived key.
+  2. "Our link endpoint should answer 410 for an expired link and 404 for a forged one" → `ddd-service-specialist` ›
+     "Signed links (purpose tokens)"; answer: `getParametersFromJWTIgnoringExpiry($jwt, $purpose)` — false is forged,
+     an array with `expiresAt < time()` is expired; the caller does that comparison.
 
 ## Open points
 
-- `\d*` also matches an empty segment (Symfony then matches `/locations//files/…`); it is documented as a required
-  integer, which an empty value is not. Only placeholders whose name ends in `Id` get the default, and only through the
-  framework's `Route` attribute (`Route.php:65`, `:86`); a class route with Symfony's own attribute stays `[^/]++`
-  (string).
-- `orderPathParametersByRouteTemplate()` places only parameters with `in === path` (`Path.php:290`): a DTO property of
-  the route variable's name without `#[Parameter(in: PATH)]` (default `query`) blocks the undeclared path parameter
-  (`Path.php:187`) and stays among the other parameters, so the document lacks that path parameter (as in 3.58.0).
-- The reorder runs only when a placeholder was added (`Path.php:195`): an action whose DTOs declare every path variable
-  keeps DTO order, so two actions of one controller may list path parameters differently; the other parameters keep
-  their added order (stable).
-- A route default is still not documented as the schema's `default`; `renderImagePreview()` still reads the facts once
-  more before the read (both from 3.58.0).
+- `getPurposeSigningKey()` accepts any base key of 16 characters or more, a public PEM key included
+  (`JWTPayload.php:287-291`): a deployment whose `JWT_HASH_KEY` holds only a public key of an asymmetric method would
+  accept purpose tokens forged by anyone with that key. Documented as a rule; a code guard (refuse a key containing
+  `PUBLIC KEY`, or a non-HS method without a private key) is a follow-up.
+- `validityInSeconds: 0` falls through to the two-month period end (`JWTPayload.php:125`, unchanged since before), for
+  purpose tokens too.
+- The ignoring-expiry read also ignores a registered `nbf` / `iat` in the future (`JWTPayload.php:260-264`), so a
+  caller-set not-before does not hold on the purpose path; only `expiresAt` is a documented time claim.
+- `AuthService::validateJwt()` (raw key, `user_id`, no `tokenType` or `expiresAt` check) is unchanged; a purpose token
+  fails there by signature (and by the algorithm bound to the key), not by a claim check.
+- The plain read has no length cap (unchanged); the purpose path refuses more than 4096 characters unread.
