@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.58.0
 
 - **Added:** `FileSourcesService::readFileContent()` takes an optional `$maxSourcePixels`: a picture whose facts name
   more pixels is refused (400) before a byte is read (`requireSourcePixelsWithinCap()`); `renderImagePreview()` passes
