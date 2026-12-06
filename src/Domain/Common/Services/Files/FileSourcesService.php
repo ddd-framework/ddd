@@ -168,14 +168,19 @@ class FileSourcesService extends Service
     }
 
     /**
-     * The bytes of one file with its facts.
+     * The bytes of one file with its facts. With `$maxSourcePixels`, a picture whose facts name more pixels
+     * (width x height) is refused before a byte is read; facts without a size pass, the decoder checks the measured
+     * size after the read ({@see renderImagePreviewOfContent()}).
      *
-     * @throws BadRequestException When the source is not registered, or the file must not be read (over the cap, not released)
+     * @throws BadRequestException When the source is not registered, or the file must not be read (over a cap, not released)
      * @throws NotFoundException When there is no such file for the caller
      */
-    public function readFileContent(FileReference $fileReference, int $maxBytes): FileContent
+    public function readFileContent(FileReference $fileReference, int $maxBytes, ?int $maxSourcePixels = null): FileContent
     {
         $fileSource = $this->requireFileSource($fileReference);
+        if ($maxSourcePixels !== null) {
+            $this->requireSourcePixelsWithinCap($fileReference, $maxSourcePixels);
+        }
         $fileContent = $fileSource->readFileContent($fileReference->id, $maxBytes);
         if ($fileContent->getSizeBytes() > $maxBytes) {
             throw new BadRequestException(sprintf(
@@ -201,8 +206,33 @@ class FileSourcesService extends Service
         ?int $maxSourceBytes = null,
         ?int $maxSourcePixels = null
     ): FileImagePreview {
-        $fileContent = $this->readFileContent($fileReference, $maxSourceBytes ?? static::PREVIEW_SOURCE_MAX_BYTES);
+        $maxSourcePixels ??= static::PREVIEW_SOURCE_MAX_PIXELS;
+        $fileContent = $this->readFileContent($fileReference, $maxSourceBytes ?? static::PREVIEW_SOURCE_MAX_BYTES, $maxSourcePixels);
         return $this->renderImagePreviewOfContent($fileContent, $maxEdgePixels, $maxSourcePixels);
+    }
+
+    /**
+     * Refuses a picture whose facts name more pixels than `$maxSourcePixels`, before its bytes are read; a file whose
+     * facts carry no size passes (the decoder measures it after the read).
+     *
+     * @throws BadRequestException When the facts name more pixels than the cap
+     * @throws NotFoundException When there is no such file for the caller
+     */
+    public function requireSourcePixelsWithinCap(FileReference $fileReference, int $maxSourcePixels): void
+    {
+        $fileFacts = $this->requireFileFacts($fileReference);
+        if ($fileFacts->width === null || $fileFacts->height === null) {
+            return;
+        }
+        if ($fileFacts->width * $fileFacts->height > $maxSourcePixels) {
+            throw new BadRequestException(sprintf(
+                '%s has too many pixels to be read here (%d x %d, at most %d megapixels).',
+                $fileReference->toString(),
+                $fileFacts->width,
+                $fileFacts->height,
+                intdiv($maxSourcePixels, 1000000)
+            ));
+        }
     }
 
     /**

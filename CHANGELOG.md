@@ -2,6 +2,13 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Added:** `FileSourcesService::readFileContent()` takes an optional `$maxSourcePixels`: a picture whose facts name
+  more pixels is refused (400) before a byte is read (`requireSourcePixelsWithinCap()`); `renderImagePreview()` passes
+  its cap. A sink that reads pictures (an import, a file route, an attachment) passes the cap instead of checking after
+  the read. No change needed.
+
 ## 3.57.1
 
 - **Fixed:** an action with a union return type (`FooResponseDto|BarResponseDto`) no longer breaks the OpenAPI document

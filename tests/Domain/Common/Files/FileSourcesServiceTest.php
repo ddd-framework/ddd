@@ -123,6 +123,24 @@ class FileSourcesServiceTest extends TestCase
         $this->fileSourcesService->renderImagePreview(new FileReference('media', '1'), 100, null, 400 * 200 - 1);
     }
 
+    public function testAPictureWhoseFactsNameTooManyPixelsIsRefusedBeforeItsBytesAreRead(): void
+    {
+        $this->mediaSource->declaredSizeById['1'] = '20000x10000';
+        try {
+            $this->fileSourcesService->readFileContent(new FileReference('media', '1'), 25000000, 50000000);
+            $this->fail('a picture over the pixel cap must be refused');
+        } catch (BadRequestException $badRequestException) {
+            $this->assertStringContainsString('too many pixels', $badRequestException->getMessage());
+        }
+        $this->assertSame(0, $this->mediaSource->readFileContentCallCount, 'no byte is read');
+
+        // facts without a size pass; the decoder measures after the read
+        $this->assertSame('hello', $this->fileSourcesService->readFileContent(new FileReference('support', '7'), 1000, 1)->getContent());
+        // the preview passes its cap to the read
+        $this->expectException(BadRequestException::class);
+        $this->fileSourcesService->renderImagePreview(new FileReference('media', '1'), 100);
+    }
+
     public function testMetadataIsRemovedOnlyWhereThereIsSome(): void
     {
         $plainJpeg = FixtureImages::buildJpeg(40, 20);

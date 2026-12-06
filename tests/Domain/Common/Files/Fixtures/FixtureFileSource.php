@@ -21,6 +21,12 @@ class FixtureFileSource implements FileSource
     /** @var int How often facts were asked, to prove one call per source */
     public int $findFilesFactsCallCount = 0;
 
+    /** @var int How often bytes were read, to prove a refusal before the read */
+    public int $readFileContentCallCount = 0;
+
+    /** @var array<string, string> The size the facts of an id name, as `<width>x<height>` (none = no size in the facts) */
+    public array $declaredSizeById = [];
+
     /**
      * @param array<string, string> $contentById
      * @param array<string, string> $contentTypeById
@@ -53,6 +59,7 @@ class FixtureFileSource implements FileSource
 
     public function readFileContent(string $id, int $maxBytes): FileContent
     {
+        $this->readFileContentCallCount++;
         if (!isset($this->contentById[$id])) {
             throw new NotFoundException('not found');
         }
@@ -68,6 +75,11 @@ class FixtureFileSource implements FileSource
         $fileFacts->family = FileFamily::fromContentType($fileFacts->contentType, $fileFacts->name);
         $fileFacts->sizeBytes = strlen($this->contentById[$id]);
         $fileFacts->audience = $this->audience;
+        if (isset($this->declaredSizeById[$id])) {
+            [$width, $height] = array_map('intval', explode('x', $this->declaredSizeById[$id]));
+            $fileFacts->width = $width;
+            $fileFacts->height = $height;
+        }
         return $fileFacts;
     }
 }
