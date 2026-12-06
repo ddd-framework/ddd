@@ -54,7 +54,22 @@ class AIImageDigitalSourceTypeTest extends TestCase
         $this->assertSame(AIImageKind::GENERATED, AIImageDigitalSourceType::findAIImageKindOfImageBytes($jpegBytes));
         $this->assertSame(AIImageKind::GENERATED, AIImageDigitalSourceType::findAIImageKindOfImageBytes($pngBytes));
         $this->assertNull(AIImageDigitalSourceType::findAIImageKindOfImageBytes(static::drawPicture('jpeg')));
-        $this->assertNull(AIImageDigitalSourceType::findAIImageKindOfImageBytes(static::drawPicture('webp')));
+        $this->assertNull(AIImageDigitalSourceType::findAIImageKindOfImageBytes(static::drawPicture('webp')), 'a WebP without XMP');
+    }
+
+    public function testTheMarkIsReadFromWebpAndHeicBytes(): void
+    {
+        $xmpPacket = ImageMarkFixtureBuilder::buildXmpPacket();
+        $webpBytes = static::drawPicture('webp');
+        $paddedPacket = $xmpPacket . (strlen($xmpPacket) % 2 === 1 ? "\0" : '');
+        $webpWithXmp = substr($webpBytes, 0, 4) . pack('V', strlen($webpBytes) - 8 + 8 + strlen($paddedPacket)) . substr($webpBytes, 8)
+            . 'XMP ' . pack('V', strlen($xmpPacket)) . $paddedPacket;
+        $heicBytes = pack('N', 24) . 'ftypheic' . pack('N', 0) . 'mif1heic' . pack('N', 16 + strlen($xmpPacket)) . 'mdat' . str_repeat("\0", 8) . $xmpPacket;
+
+        $this->assertSame(AIImageKind::GENERATED, AIImageDigitalSourceType::findAIImageKindOfImageBytes($webpWithXmp));
+        $this->assertSame(AIImageKind::GENERATED, AIImageDigitalSourceType::findAIImageKindOfImageBytes($heicBytes));
+        $this->assertNull(AIImageDigitalSourceType::findAIImageKindOfImageBytes(pack('N', 24) . 'ftypheic' . pack('N', 0) . 'mif1heic'));
+        $this->assertNull(AIImageDigitalSourceType::findAIImageKindOfImageBytes(substr($webpWithXmp, 0, -10)), 'a cut chunk is no mark');
     }
 
     public function testAnUnreadableXmpChunkFailsTheRead(): void

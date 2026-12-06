@@ -8,6 +8,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   more pixels is refused (400) before a byte is read (`requireSourcePixelsWithinCap()`); `renderImagePreview()` passes
   its cap. A sink that reads pictures (an import, a file route, an attachment) passes the cap instead of checking after
   the read. No change needed.
+- **Added:** the AI mark is read from WebP (its `XMP ` chunk) and HEIC/AVIF (the uncompressed XMP item) too:
+  `AIImageDigitalSourceType::findAIImageKindOfImageBytes()`, `findXmpPacketOfImageBytes()`. A store's own field as a
+  fallback for those formats is no longer needed.
 
 ## 3.57.1
 
