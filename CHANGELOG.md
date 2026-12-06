@@ -13,7 +13,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   fallback for those formats is no longer needed.
 - **Fixed:** a placeholder of a controller's class route that no request DTO declares (`/locations/{locationId}/…`
   above a package's controller trait) is documented as a required path parameter in the OpenAPI document
-  (`PathParameter::forUndeclaredRoutePathVariable()`); a doc-only `#[Before]` method for it can go.
+  (`PathParameter::forUndeclaredRoutePathVariable()`, typed by `PathParameterSchema::forRouteRequirement()`); a doc-only
+  `#[Before]` method for it can go. A generated SDK takes the parameter as a new required argument at its next
+  generation.
 - **Added:** `FileFacts::$aiImageKind`: the AI mark a source's own record holds (null = unknown). A source that stores
   the mark sets it; a sink reads it before the bytes.
 

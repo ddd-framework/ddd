@@ -152,6 +152,7 @@ class MediaFileSourceService extends Service implements FileSource
         $fileFacts->sizeBytes = $mediaItem->fileSize;
         $fileFacts->width = $mediaItem->width;
         $fileFacts->height = $mediaItem->height;
+        // $fileFacts->aiImageKind = …;  only when the record stores the AI mark (AIImageKind::*), else it stays null
         $fileFacts->audience = FileAudience::PUBLIC;               // product pictures are shown in the shop
         $fileFacts->containerLabel = 'Media library';
         $fileFacts->setOpenLinkIfSafe('/admin/media/' . $mediaItem->id);
@@ -173,6 +174,8 @@ without any `services.yaml` entry, and `FileSourcesService::setFileSources()` re
 - [ ] `findFilesFacts()` answers in one pass for many ids (no N+1 for a list of 50), caps the count it accepts.
 - [ ] Audience decided per file; PERSONAL for a person's own data (attachments, uploads of a customer).
 - [ ] Content type, size, sha256 measured; `isContentUntrusted` stays true for anything uploaded or received.
+- [ ] `width` / `height` set for pictures (the pixel cap is checked from them before the read); `aiImageKind` set when
+      the record stores the AI mark (null = unknown, a sink then reads the bytes).
 - [ ] Cap checked before the read and after it; a trashed, unreleased or blocked file is refused.
 - [ ] `openLink` only through `setOpenLinkIfSafe()`; no content URL, no presigned URL, no object key.
 - [ ] Tests (a fixture source and a registry built with `setFileSources()`; Core's own suite uses `FixtureFileSource` in `tests/Domain/Common/Files/Fixtures/`):
@@ -324,7 +327,7 @@ The order the sinks run, for every file of a call (the drive's import and the ag
 | 4 | the caller may read the file (facts) | the source's `findFilesFacts()`, through its repository's read rights | left out / 404, same as an unknown id |
 | 5 | the file may go to this target | `FileFlowPolicyService::decideFileFlow()` — BEFORE any byte is read | `refusalReason` (a refused line, or 403) |
 | 6 | owner consent | the mount `WRITE_WITH_CONSENT` asks the owner (agent path, after step 3, for the remaining files); a decision's `requiresOwnerConsent` is met only by such a consent | the sink stops and asks; nothing written |
-| 7 | size and pixel limits | `readFileContent($ref, $maxBytes)` before the read; previews: source ≤ 25 MB (`PREVIEW_SOURCE_MAX_BYTES`), ≤ 50 megapixels (`PREVIEW_SOURCE_MAX_PIXELS`), edge 16–2048 px (`PREVIEW_MIN_EDGE_PIXELS` / `PREVIEW_MAX_EDGE_PIXELS`); sinks may lower them | 400, nothing cut |
+| 7 | size and pixel limits | `readFileContent($ref, $maxBytes, $maxSourcePixels)` before the read (the pixel cap from the facts' `width` x `height`, `requireSourcePixelsWithinCap()`; the decoder measures again after the read); previews: source ≤ 25 MB (`PREVIEW_SOURCE_MAX_BYTES`), ≤ 50 megapixels (`PREVIEW_SOURCE_MAX_PIXELS`), edge 16–2048 px (`PREVIEW_MIN_EDGE_PIXELS` / `PREVIEW_MAX_EDGE_PIXELS`); sinks may lower them | 400, nothing cut |
 | 8 | the bytes are what they claim | type, size, sha256 measured from the bytes; decode only through `RasterImageDecoder` | refused content (400) |
 | 9 | metadata | `decision->stripsMetadata` → `removeImageMetadata()` (may change the format: HEIC → JPEG; the sink takes type and extension from the result; the AI mark stays); previews always without | — |
 | 10 | durable copy, expiry | `decision->isDurableCopyAllowed` (caches only), `decision->expiresAfterDays` (the sink sets the copy's expiry) | — |

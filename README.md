@@ -755,7 +755,9 @@ under the caller's rights.
   `readFileContent(string $id, int $maxBytes): FileContent`. It reads through its entity's repository, decides the
   audience per file (`PUBLIC` < `SHARED` < `INTERNAL` < `PERSONAL`), checks the cap before the read, measures type,
   size and sha256 from the bytes and hands out no store URL (at most an application path via `setOpenLinkIfSafe()`).
-- **`FileSourcesService`**: resolves references, reads facts (`findFilesFacts(FileReferences)`) and bytes with a cap,
+  `FileFacts` carry a picture's `width` / `height` and, when the record stores it, its AI mark (`aiImageKind`).
+- **`FileSourcesService`**: resolves references, reads facts (`findFilesFacts(FileReferences)`) and bytes with a cap
+  (and optionally a pixel cap, refused from the facts before a byte is read: `readFileContent(…, $maxSourcePixels)`),
   renders previews through `RasterImageDecoder` (upright, metadata removed) and removes image metadata
   (`removeImageMetadata()`; the AI mark — the IPTC digital source type of an image generated or edited with an AI
   model, read by `AIImageDigitalSourceType` — stays as the fixed packet of `AIImageIptcTag`).

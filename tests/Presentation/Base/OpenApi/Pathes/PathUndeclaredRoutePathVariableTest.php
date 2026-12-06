@@ -24,7 +24,9 @@ class PathUndeclaredRoutePathVariableTest extends TestCase
 
         $slugParameter = PathParameter::forUndeclaredRoutePathVariable('slug', $route);
         self::assertSame('string', $slugParameter->schema->type);
-        self::assertSame('^[a-z-]+$', $slugParameter->schema->pattern);
+        self::assertSame('^(?:[a-z-]+)$', $slugParameter->schema->pattern);
+        self::assertSame('^(?:en|de)$', PathParameter::forUndeclaredRoutePathVariable('_locale', new Route('/{_locale}', [], ['_locale' => 'en|de']))->schema->pattern, 'alternatives stay inside the anchors');
+        self::assertSame('integer', PathParameter::forUndeclaredRoutePathVariable('page', new Route('/{page}', [], ['page' => '[1-9][0-9]*']))->schema->type);
 
         $serialized = json_decode(json_encode($slugParameter->toObject(forPersistence: false)), true);
         self::assertSame('slug', $serialized['name']);

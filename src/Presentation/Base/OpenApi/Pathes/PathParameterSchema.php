@@ -49,7 +49,7 @@ class PathParameterSchema
 
     /**
      * The schema of a path parameter known only from its route: an integer for a digits-only requirement (`\d+`,
-     * `[0-9]+`), else a string with the requirement as pattern (none for the default `[^/]++`).
+     * `[0-9]+`, Symfony's positive int `[1-9][0-9]*`), else a string with the requirement as pattern (none for the default `[^/]++`).
      */
     public static function forRouteRequirement(?string $requirement): static
     {
@@ -57,13 +57,13 @@ class PathParameterSchema
         $pathParameterSchema = (new \ReflectionClass(static::class))->newInstanceWithoutConstructor();
         $pathParameterSchema->minLength = null;
         $pathParameterSchema->maxLength = null;
-        if ($requirement !== null && in_array($requirement, ['\d+', '[0-9]+', '\d++', '[0-9]++'], true)) {
+        if ($requirement !== null && in_array($requirement, ['\d+', '[0-9]+', '\d++', '[0-9]++', '[1-9][0-9]*', '[1-9]\d*'], true)) {
             $pathParameterSchema->type = 'integer';
             return $pathParameterSchema;
         }
         $pathParameterSchema->type = 'string';
         if ($requirement !== null && $requirement !== '' && !in_array($requirement, ['[^/]++', '[^/]+'], true)) {
-            $pathParameterSchema->pattern = '^' . $requirement . '$';
+            $pathParameterSchema->pattern = '^(?:' . $requirement . ')$';
         }
         return $pathParameterSchema;
     }

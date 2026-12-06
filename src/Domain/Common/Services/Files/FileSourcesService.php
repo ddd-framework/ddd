@@ -226,11 +226,11 @@ class FileSourcesService extends Service
         }
         if ($fileFacts->width * $fileFacts->height > $maxSourcePixels) {
             throw new BadRequestException(sprintf(
-                '%s has too many pixels to be read here (%d x %d, at most %d megapixels).',
+                '%s has too many pixels to be read here (%d x %d, at most %d pixels).',
                 $fileReference->toString(),
                 $fileFacts->width,
                 $fileFacts->height,
-                intdiv($maxSourcePixels, 1000000)
+                $maxSourcePixels
             ));
         }
     }

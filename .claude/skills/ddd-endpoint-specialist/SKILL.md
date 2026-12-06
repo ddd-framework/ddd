@@ -302,7 +302,9 @@ class ResourceGetRequestDto extends RequestDto
 A placeholder of the route that no request DTO of the action declares (the controller's class route
 `#[Route('/locations/{locationId}')]` above a package's controller trait whose DTOs do not know `locationId`) is still
 documented as a required path parameter (`PathParameter::forUndeclaredRoutePathVariable()`): an integer when its
-requirement is digits only, else a string with the requirement as pattern. No doc-only `#[Before]` method is needed.
+requirement is digits only (`\d+`, `[0-9]+`), else a string with the requirement as `pattern` (none for the default
+`[^/]++`). No doc-only `#[Before]` method is needed. A documented DTO parameter of the same name (path or query) wins; a
+route default (`{page}` with `page: 1`) is not documented, the parameter stays required (OpenAPI path parameters always are).
 
 ### QueryOptions Request (for list endpoints)
 
@@ -545,6 +547,12 @@ The property **description** is the `@var` docblock text *after* the type token 
 > schema, so do not expect per-scope shapes from it.
 
 > **Known `SchemaProperty` defect:** the `#[Length]`, `#[ClassName]` and `object`-rejection blocks are gated on `$this->type` (`SchemaProperty.php:219-264`), which is still `null` at that point — it is only assigned at `:279`, AFTER the guards. So those three do nothing today. The proper fix is to move the `:279` type assignment above the guards (a code change, flagged for the framework owner); until then, do not rely on `#[Length]`/`#[ClassName]` to shape the schema.
+
+### Path parameters
+
+A request DTO property with `#[Parameter(in: PATH)]` is a path parameter only on routes whose path holds it (skipped
+elsewhere); a route placeholder no DTO declares is added from the route (`PathParameter::forUndeclaredRoutePathVariable()`,
+`PathParameterSchema::forRouteRequirement()`), see "Path Parameter Request" above.
 
 ### Generic boilerplate is emitted ONCE per surface, not per parameter
 
