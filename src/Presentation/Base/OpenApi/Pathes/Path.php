@@ -180,16 +180,18 @@ class Path
             }
         }
         // generate Responses
-        if ($controllerReflectionMethod->getReturnType()) {
-            $responseDtoReflectionClass = new ReflectionClass($controllerReflectionMethod->getReturnType()->getName());
-            if (is_a($responseDtoReflectionClass->getName(), RedirectResponseDto::class, true)) {
-                $this->responses = [
-                    RedirectResponseDto::DEFAULT_HTTP_CODE => new PathResponse(
-                        $responseDtoReflectionClass
-                    )
-                ];
-            } else {
-                $this->responses = [200 => new PathResponse($responseDtoReflectionClass)];
+        $responseDtoClassNames = static::getResponseDtoClassNamesOfMethod($controllerReflectionMethod);
+        if ($responseDtoClassNames !== []) {
+            // one response per status code; several response DTOs of one status (a union return type) are one response
+            // whose content per media type is oneOf the DTOs' schemas
+            $this->responses = [];
+            foreach ($responseDtoClassNames as $responseDtoClassName) {
+                $responseDtoReflectionClass = new ReflectionClass($responseDtoClassName);
+                $statusCode = is_a($responseDtoClassName, RedirectResponseDto::class, true) ? RedirectResponseDto::DEFAULT_HTTP_CODE : 200;
+                $pathResponse = new PathResponse($responseDtoReflectionClass);
+                $this->responses[$statusCode] = isset($this->responses[$statusCode])
+                    ? $this->responses[$statusCode]->withAlternative($pathResponse)
+                    : $pathResponse;
             }
             // if we have throw clauses on the controller method, that extend Exception, we preovide the corresponding error responses
             if ($throwDeclarations) {
@@ -212,7 +214,7 @@ class Path
             // if we have throw clauses on the controller method, that extend Exception, we preovide the corresponding error responses
         } else {
             throw new TypeDefinitionMissingOrWrong(
-                'No ResponeDto defined for Route ' . $route->getPath(
+                'No ResponseDto defined for Route ' . $route->getPath(
                 ) . ':' . $httpMethod . ' (Controller: ' . $controllerClass . '->' . $controllerReflectionMethod->getName() . ')'
             );
         }
@@ -267,4 +269,28 @@ class Path
         $this->parametersByName[$paramter->name] = $paramter;
     }
 
+
+    /**
+     * The response DTO classes an action returns: the class of its return type, or each class of a union return type
+     * (`FooResponseDto|BarResponseDto`), in declared order. Built-in types (`null`, `void`, …) are left out; an action
+     * without a class return type answers an empty list.
+     *
+     * @return string[]
+     */
+    public static function getResponseDtoClassNamesOfMethod(ReflectionMethod $controllerReflectionMethod): array
+    {
+        $returnType = $controllerReflectionMethod->getReturnType();
+        $namedTypes = match (true) {
+            $returnType instanceof \ReflectionNamedType => [$returnType],
+            $returnType instanceof \ReflectionUnionType => $returnType->getTypes(),
+            default => [],
+        };
+        $responseDtoClassNames = [];
+        foreach ($namedTypes as $namedType) {
+            if ($namedType instanceof \ReflectionNamedType && !$namedType->isBuiltin()) {
+                $responseDtoClassNames[] = $namedType->getName();
+            }
+        }
+        return array_values(array_unique($responseDtoClassNames));
+    }
 }

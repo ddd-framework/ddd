@@ -359,6 +359,11 @@ current one does one of:
 
 ### Response DTOs
 
+An action may return one of several response DTOs (`FooGetResponseDto|RedirectResponseDto`): the document lists each
+class under its status (200, a redirect's 302), and several classes of one status as `oneOf` of their schemas per
+media type (`Path::getResponseDtoClassNamesOfMethod()`, `PathResponse::withAlternative()`); `null` in the union is
+left out. Before 3.57.1 a union return type broke the whole audience's document (500).
+
 > **CRITICAL:** Response DTOs MUST extend `RestResponseDto`. (There is no `ResponseDto` class — `RestResponseDto` is the base.)
 
 ```php

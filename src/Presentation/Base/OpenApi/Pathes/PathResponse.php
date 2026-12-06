@@ -51,4 +51,30 @@ class PathResponse
             $this->content['text/html'] = new ResponseBodySchema($responseDtoReflectionClass);
         }
     }
+
+    /**
+     * This response with the content of another response of the same status as an alternative: per media type both
+     * schemas become `oneOf`; a media type only the other response has is added; the descriptions are joined.
+     */
+    public function withAlternative(PathResponse $alternativePathResponse): static
+    {
+        foreach ($alternativePathResponse->content ?? [] as $mediaType => $alternativeBodySchema) {
+            if (!isset($this->content[$mediaType])) {
+                $this->content[$mediaType] = $alternativeBodySchema;
+                continue;
+            }
+            $existingSchema = $this->content[$mediaType]->schema;
+            $alternativeSchema = $alternativeBodySchema->schema;
+            $alternatives = is_array($existingSchema) && isset($existingSchema['oneOf']) ? $existingSchema['oneOf'] : [$existingSchema];
+            if (in_array($alternativeSchema, $alternatives)) {
+                continue;
+            }
+            $alternatives[] = $alternativeSchema;
+            $this->content[$mediaType]->schema = ['oneOf' => $alternatives];
+        }
+        if ($alternativePathResponse->description !== '' && $alternativePathResponse->description !== $this->description) {
+            $this->description = $this->description === '' ? $alternativePathResponse->description : $this->description . "\n\n" . $alternativePathResponse->description;
+        }
+        return $this;
+    }
 }

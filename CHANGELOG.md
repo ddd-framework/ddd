@@ -2,6 +2,13 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed:** an action with a union return type (`FooResponseDto|BarResponseDto`) no longer breaks the OpenAPI document
+  of its audience ("Call to undefined method ReflectionUnionType::getName()", answered 500). Each class is documented
+  under its status; several of one status become one response whose content is `oneOf` their schemas. Nothing to do
+  for applications; a generated SDK sees the `oneOf` at its next generation.
+
 ## 3.57.0
 
 - **Added: `QueryOptionsSyntaxScope`** and `QueryOptionsSyntax::getSyntaxDocumentation(?QueryOptionsSyntaxScope)`: the
