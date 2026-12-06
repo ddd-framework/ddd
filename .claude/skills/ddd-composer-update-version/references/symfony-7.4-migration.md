@@ -149,8 +149,9 @@ time.
   gives it by default; 2.70.9 answered 400 to `ft` / `fb` there although the index existed.
 - 2.70.11 — every JWT is signed and verified with `JWT_HASH_KEY` / `JWT_HASH_METHOD`. `AUTH_JWT_HASH_KEY` /
   `AUTH_JWT_HASH_METHOD` are read only while `JWT_HASH_*` is empty (one deprecation per process) and go in the next
-  minor: make sure `JWT_HASH_*` is set (same values), then delete the `AUTH_JWT_HASH_*` lines and vault fields.
-  3.59.0 removed the fallback: an app that still sets only `AUTH_JWT_HASH_*` signs nothing until `JWT_HASH_*` is set.
+  minor: make sure `JWT_HASH_*` is set (same values), then delete the `AUTH_JWT_HASH_KEY` / `AUTH_JWT_HASH_METHOD` lines and vault fields
+  (keep `AUTH_JWT_HASH_TOKEN_TYPE_JWT`). 3.59.0 removed the fallback: an app that still sets only the old pair signs
+  and verifies nothing until `JWT_HASH_*` is set.
 - 2.71.0 — PostgreSQL as a second dialect next to MariaDB. A MariaDB / `pdo_mysql` app needs no change: the
   generated SQL is byte-identical and no public signature changed. What applies when you touch the new surface:
   - **PostgreSQL scope** (`pdo_pgsql`): set `DB_<SCOPE>_DIRECT_HOST` (and `DB_<SCOPE>_DIRECT_PORT` when it differs

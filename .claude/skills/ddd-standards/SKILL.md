@@ -30,4 +30,8 @@ code of a concern listed here.
 | Errors of production code | `IssuesLogService` | skill `ddd-issues-log-specialist` |
 | Secrets and env files | `op://` references, no plaintext secrets | skill `ddd-secrets-and-env-hardening-specialist` |
 
+Not a standard here: verifying a third party's signature (Stripe, Twilio, Slack or GitHub webhooks) follows that
+party's scheme, its body is foreign input (`ddd-untrusted-input-specialist`); presigned storage URLs are
+`ObjectStorage::createTemporaryUrl()` (`ddd-service-specialist`).
+
 A new standard gets a row here and, when it needs more than the row, its own file under `references/`.

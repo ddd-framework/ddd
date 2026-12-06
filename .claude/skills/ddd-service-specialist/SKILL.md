@@ -850,8 +850,8 @@ $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkToken, 'clouddrive
 - The token carries the claim `jwtPurpose` (`JWTPayload::PURPOSE_CLAIM`; not `purpose`, which plain tokens use as a
   parameter) and is signed HS256 with `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWTPayload::getHashKey(), true)`,
   whatever `JWT_HASH_METHOD` is. No own secret, no config. The base key is only HMAC input, so it must be secret: with
-  an asymmetric method it is the private key; a deployment whose `JWT_HASH_KEY` holds a public key must not use
-  purpose tokens (anyone with that key could derive the purpose keys and forge links).
+  an asymmetric method it is the private key; a `JWT_HASH_KEY` holding a public key or a certificate is refused
+  (anyone with it could derive the purpose keys and forge links).
 - Only `expiresAt` decides the expiry of a purpose token; registered `exp`, `nbf`, `iat` among the parameters do not.
   `getParametersFromJWT()` returns the parameters without `expiresAt` and `jwtPurpose`; the ignoring-expiry read keeps
   `expiresAt` (int) and does NOT check it: its caller compares it with `time()` itself.
@@ -859,9 +859,10 @@ $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkToken, 'clouddrive
   `jwtPurpose`, so a link token never passes as a login or impersonation token. A plain token never reads for a purpose.
 - Reads return false, never throw, for a malformed, altered, oversized (`PURPOSE_MAX_JWT_LENGTH`, 4096) or foreign
   token, another algorithm (`none` included), and a token without an integer `expiresAt`. They throw
-  `InternalErrorException` only for configuration: an invalid purpose name, or a base key (`JWT_HASH_KEY`) shorter than
-  16 characters. Plain tokens are unchanged.
+  `InternalErrorException` only for configuration: an invalid purpose name, a base key (`JWT_HASH_KEY`) shorter than
+  16 characters, or a public key as base key. Plain tokens are unchanged.
 - Changing `JWT_HASH_KEY` invalidates every purpose token with it.
+- Signed links are a mandatory standard (skill `ddd-standards` › signed tokens): no own HMAC format, no secret per feature.
 
 ### Structured Error Logging (IssuesLogService)
 

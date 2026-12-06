@@ -13,12 +13,14 @@
 ## Minting and reading
 
 ```php
+use DDD\Infrastructure\Exceptions\ForbiddenException;
 use DDD\Infrastructure\Libs\JWTPayload;
 
 // mint: claims of your own, a lifetime, a purpose
 $token = JWTPayload::createJWTFromParameters(['fileId' => 42], 600, purpose: 'clouddrive.content');
 
-// read: false for anything forged, expired, of another purpose or malformed
+// read: your claims (without expiresAt and jwtPurpose), or false for anything forged, expired, of another
+// purpose or malformed
 $claims = JWTPayload::getParametersFromJWT($token, 'clouddrive.content');
 if ($claims === false) {
     throw new ForbiddenException('The link is not valid.');
@@ -26,9 +28,11 @@ if ($claims === false) {
 ```
 
 - `createJWTFromParameters(array $parameters, ?int $validityInSeconds = null, ?DateTime $expiresAt = null, ?string $purpose = null)`.
-- `getParametersFromJWT(string $jwt, ?string $purpose = null)`.
-- The token carries the claim `jwtPurpose` and is signed HS256 with `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWT_HASH_KEY)`,
-  whatever `JWT_HASH_METHOD` is. The base key must be secret and at least 16 characters; a public key is refused.
+- `getParametersFromJWT(string $jwt, ?string $purpose = null): array|bool`.
+- The token carries the claim `jwtPurpose` and is signed HS256 with the raw
+  `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWT_HASH_KEY, true)`, whatever `JWT_HASH_METHOD` is.
+- A bad token never throws (false). Configuration throws `InternalErrorException` on mint and read: an invalid purpose
+  name, a `JWT_HASH_KEY` shorter than 16 characters, or a public key or certificate as `JWT_HASH_KEY`.
 - Never pass `jwtPurpose` as a parameter yourself (it throws); a plain parameter named `purpose` is yours to use.
 
 ## Reading without a purpose
@@ -42,6 +46,8 @@ if ($claims === false) {
 purpose even after its expiry, with `expiresAt`. Use it only to tell the user "the link expired" apart from "the link
 is invalid"; compare `expiresAt` with the current time yourself and never act on an expired token.
 
+Rotating `JWT_HASH_KEY` invalidates every open link with the logins.
+
 ## Purpose names
 
 - Pattern `^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$`, at most 64 characters, lower case only.
@@ -52,7 +58,8 @@ is invalid"; compare `expiresAt` with the current time yourself and never act on
 ## What this standard does not cover
 
 - **Verifying a third party's signature** (webhooks of Twilio, Stripe, Slack, GitHub; S3 presigned URLs): follow the
-  third party's scheme.
+  third party's scheme (its SDK's verifier, its secret); the body stays foreign input (skill
+  `ddd-untrusted-input-specialist`). Presigned storage URLs come from `ObjectStorage::createTemporaryUrl()`.
 - **Protocols between deployments** with their own key management (asymmetric call contexts, broker tokens with key
   ids and rotation): documented as a protocol of the package that owns both sides.
 - **Opaque random tokens stored in the database** (login tokens, approval tokens): no signature involved.

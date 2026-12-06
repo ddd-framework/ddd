@@ -14,6 +14,18 @@ Since: v3.58.1
   caller, the base key must be secret, failure modes); `AGENTS.md` › "JWT Tokens"; class and method docblocks of
   `JWTPayload`; covered by `tests/Infrastructure/Libs/JWTPayloadPurposeTest.php`, the plain path by
   `JWTPayloadKeyTest` and `AuthServiceTokenTypeTest`
+- **BREAKING (removed):** the fallback to `AUTH_JWT_HASH_KEY` / `AUTH_JWT_HASH_METHOD` and the constants
+  `JWTPayload::ENV_LEGACY_HASH_KEY` / `ENV_LEGACY_HASH_METHOD`; `JWT_HASH_KEY` / `JWT_HASH_METHOD` are the only names.
+  — CHANGELOG Unreleased (set `JWT_HASH_*` before the update, then delete the old pair; `AUTH_JWT_HASH_TOKEN_TYPE_JWT`
+  stays); skill `ddd-secrets-and-env-hardening-specialist` rule 12, `references/rotation-and-cleanup.md`,
+  `scripts/rotate_env_secrets.py` (no default mirror); `ddd-composer-update-version` ›
+  `references/symfony-7.4-migration.md` (2.70.11 note); class docblock of `JWTPayload`; covered by
+  `tests/Infrastructure/Libs/JWTPayloadKeyTest.php` (`testTheFormerAuthJwtPairIsNeverRead`)
+- **Added:** the skill `ddd-standards`, the mandatory index of cross-cutting standards; first reference
+  `references/signed-tokens.md` (signed tokens and links are `JWTPayload` with a purpose). — `AGENTS.md` › "Standards
+  (mandatory)"; the topic line in `.claude/hooks/skill-gate/skill_gate.py`; `ddd-composer-update-version` › Step 5a
+  (the knowledge pass checks a diff against `ddd-standards`); `ddd-service-specialist` › "Signed links" points to it;
+  CHANGELOG Unreleased (the one line an application adds to its rules)
 - Docs only (no changelog entry): `ObjectSet::add()`, `remove()`, `replace()` and their siblings take elements by
   reference — skill `ddd-entity-specialist` › "Other Critical Rules"; the schema-diff troubleshooting row points there.
 
@@ -26,6 +38,9 @@ Since: v3.58.1
 | `JWTPayload::PURPOSE_CLAIM` | src/Infrastructure/Libs/JWTPayload.php | `ddd-service-specialist` › "Signed links (purpose tokens)" |
 | `JWTPayload::PURPOSE_HASH_METHOD`, `PURPOSE_KEY_CONTEXT`, `PURPOSE_PATTERN`, `PURPOSE_MAX_LENGTH`, `PURPOSE_MIN_BASE_KEY_LENGTH` | src/Infrastructure/Libs/JWTPayload.php | `ddd-service-specialist` › "Signed links (purpose tokens)" (HS256, `ddd-jwt-purpose:`, name rule, 64, 16) |
 | `JWTPayload::PURPOSE_MAX_JWT_LENGTH` | src/Infrastructure/Libs/JWTPayload.php | `ddd-service-specialist` › "Signed links (purpose tokens)" |
+
+Removed symbols: `JWTPayload::ENV_LEGACY_HASH_KEY`, `ENV_LEGACY_HASH_METHOD`, `getEnvWithLegacyFallback()`,
+`$legacyFallbackReported` — no knowledge names them except the changelog entry that announces the removal.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
@@ -46,6 +61,16 @@ Since: v3.58.1
   removed. "a PEM key of an asymmetric method works too" in the service skill was replaced (it held only for a private
   key). The schema-diff skill's pointer to an AGENTS.md "by-ref `add()` pattern" section that does not exist now points
   to the entity skill.
+- Second pass (after `c147933`: the `ddd-standards` skill and the removed fallback): read `git diff c147933..HEAD`, the
+  new skill against `JWTPayload.php` (signatures, the HS256 derivation with raw HMAC output, the claim, the 16-character
+  minimum, the public-key and certificate refusal, exceptions only for configuration), and grepped `src`, `.claude`,
+  `tests`, `AGENTS.md`, `README.md`, `CHANGELOG.md` for the removed names. Fixed: the derivation formula in
+  `signed-tokens.md` (raw output), the exceptions and the claims a read returns, the missing `ForbiddenException`
+  import of its example; the service skill still said a public base key "must not be used" — it is refused since
+  `c147933`; `AUTH_JWT_HASH_*` as a wildcard in the changelog and the 7.4 migration note would also delete
+  `AUTH_JWT_HASH_TOKEN_TYPE_JWT` (still read by `AuthService::checkLogin()`): both name the pair exactly now; the
+  standards index names what it does not cover (third-party webhook signatures, presigned storage URLs) and where to go.
+  `ddd-standards` description: 957 characters, double-quoted, no space-hash.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
   1. "We put a download URL with a JWT into an e-mail — how do we make sure that token can never be used as a bearer
      login, and that a preview link cannot open the archive download?" → `ddd-service-specialist` › "Signed links
@@ -54,13 +79,23 @@ Since: v3.58.1
   2. "Our link endpoint should answer 410 for an expired link and 404 for a forged one" → `ddd-service-specialist` ›
      "Signed links (purpose tokens)"; answer: `getParametersFromJWTIgnoringExpiry($jwt, $purpose)` — false is forged,
      an array with `expiresAt < time()` is expired; the caller does that comparison.
+  3. "I need a signed download link for an e-mail, valid one hour" → `ddd-standards` › signed tokens (then
+     `ddd-service-specialist` › "Signed links"); answer: `JWTPayload::createJWTFromParameters([...], 3600, purpose:
+     '<package-or-app>.<area>.download')`, no own HMAC, no new secret.
+  4. "How do I verify a Stripe webhook signature?" → `ddd-standards` sends the reader away: not covered; use Stripe's
+     scheme and secret, treat the body as foreign input (`ddd-untrusted-input-specialist`).
+  5. "We upgrade to 3.59.0 and still have `AUTH_JWT_HASH_KEY` in the vault — what now?" →
+     `ddd-secrets-and-env-hardening-specialist` rule 12 / CHANGELOG; answer: set `JWT_HASH_KEY` / `JWT_HASH_METHOD`
+     to the same values before the update, then delete the old pair (keep `AUTH_JWT_HASH_TOKEN_TYPE_JWT`).
 
 ## Open points
 
-- `getPurposeSigningKey()` accepts any base key of 16 characters or more, a public PEM key included
-  (`JWTPayload.php:287-291`): a deployment whose `JWT_HASH_KEY` holds only a public key of an asymmetric method would
-  accept purpose tokens forged by anyone with that key. Documented as a rule; a code guard (refuse a key containing
-  `PUBLIC KEY`, or a non-HS method without a private key) is a follow-up.
+- Resolved in `c147933`: `getPurposeSigningKey()` refuses a base key holding a public key or a certificate.
+- The release carries a breaking change (the removed fallback) as a minor (3.59.0); `AGENTS.md` › Release Rules 5
+  asks for a major for a package at 1.0 or above. The maintainer decides (the removal was announced since 2.70.11).
+- `AUTH_JWT_HASH_TOKEN_TYPE_JWT` (`AuthService::checkLogin()`): not a key, the token-type string that routes a login
+  to `validateJwt()` instead of the Redis login; unchanged. Its `AUTH_JWT_HASH_` prefix invites deleting it with the
+  removed pair; the docs now name the pair exactly.
 - `validityInSeconds: 0` falls through to the two-month period end (`JWTPayload.php:125`, unchanged since before), for
   purpose tokens too.
 - The ignoring-expiry read also ignores a registered `nbf` / `iat` in the future (`JWTPayload.php:260-264`), so a
