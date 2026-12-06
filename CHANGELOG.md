@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.57.1
 
 - **Fixed:** an action with a union return type (`FooResponseDto|BarResponseDto`) no longer breaks the OpenAPI document
   of its audience ("Call to undefined method ReflectionUnionType::getName()", answered 500). Each class is documented
