@@ -114,15 +114,15 @@ class Path
         foreach ($beforeMethods as $beforeMethod) {
             $beforeMethodParameters = $beforeMethod->getParameters();
             foreach ($beforeMethodParameters as $beforeMethodParameter) {
-                $type = $beforeMethodParameter->getType()->getName();
-                if (is_a($type, RequestDto::class, true)) {
+                $type = static::getClassNameOfParameter($beforeMethodParameter);
+                if ($type !== null && is_a($type, RequestDto::class, true)) {
                     $dtoClassNames[] = $type;
                 }
             }
         }
         foreach ($controllerReflectionMethod->getParameters() as $methodParameter) {
-            $type = $methodParameter->getType()->getName();
-            if (is_a($type, RequestDto::class, true)) {
+            $type = static::getClassNameOfParameter($methodParameter);
+            if ($type !== null && is_a($type, RequestDto::class, true)) {
                 $dtoClassNames[] = $type;
             }
         }
@@ -292,5 +292,15 @@ class Path
             }
         }
         return array_values(array_unique($responseDtoClassNames));
+    }
+
+    /**
+     * The class an action parameter is declared with (a request DTO, a service); null for an untyped, built-in, union
+     * or intersection parameter, which is no request DTO (the router injects only a single class)
+     */
+    public static function getClassNameOfParameter(\ReflectionParameter $reflectionParameter): ?string
+    {
+        $parameterType = $reflectionParameter->getType();
+        return $parameterType instanceof \ReflectionNamedType && !$parameterType->isBuiltin() ? $parameterType->getName() : null;
     }
 }

@@ -42,6 +42,15 @@ class PathUnionReturnTypeTest extends TestCase
         self::assertCount(2, $pathResponse->content['application/json']->schema['oneOf'], 'an alternative already listed is not repeated');
     }
 
+    public function testOnlyAParameterOfOneClassNamesAClassAndNoOtherParameterBreaksTheDocument(): void
+    {
+        $parameters = (new ReflectionMethod(UnionReturnProbeController::class, 'takesParametersOfEveryKind'))->getParameters();
+        self::assertSame(
+            [UnionReturnFirstResponseDto::class, null, null, null],
+            array_map(static fn (\ReflectionParameter $reflectionParameter): ?string => Path::getClassNameOfParameter($reflectionParameter), $parameters)
+        );
+    }
+
     /** @return string[] */
     protected function responseDtoClassNamesOf(string $methodName): array
     {

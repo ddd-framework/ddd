@@ -27,4 +27,8 @@ class UnionReturnProbeController
     public function answersNothing(): void
     {
     }
+
+    public function takesParametersOfEveryKind(UnionReturnFirstResponseDto $namedParameter, int|string $unionParameter, $untypedParameter, ?int $builtinParameter): void
+    {
+    }
 }
