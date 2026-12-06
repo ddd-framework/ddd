@@ -358,7 +358,8 @@ class AdminFilesController extends AdminController
   container).
 - `GET /{source}/{id}/content?variant=ORIGINAL|PREVIEW|THUMBNAIL` → `UntrustedContentResponseDto`: ORIGINAL the stored
   bytes (inline only for raster pictures, else attachment, `nosniff`, sandbox CSP, at most 50 MB:
-  `getFileContentMaxBytes()`); PREVIEW (2048 px) and THUMBNAIL (320 px) rendered by the server, pictures only.
+  `getFileContentMaxBytes()`; no pixel cap, the original is never decoded here — a host that serves originals to a
+  decoding client returns one from `getFileContentMaxSourcePixels()`, refused from the facts before the read); PREVIEW (2048 px) and THUMBNAIL (320 px) rendered by the server, pictures only.
   `Cache-Control: private, max-age=300`, `private, no-store` for PERSONAL.
 - Both ask the flow rule with `forOperator()`; a file the caller may not read is 404.
 - Bytes reach the browser only through this route and the session: no presigned URL, no object key. Mount it only
