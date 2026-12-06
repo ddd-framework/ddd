@@ -86,7 +86,7 @@ trait FileSourcesControllerTrait
         $this->throwForbiddenUnlessFileMayBeShown($fileFacts);
         $headers = ['Cache-Control' => $this->getFileContentCacheControl($fileFacts)];
         if ($requestDto->variant === FileSourceFileContentGetRequestDto::VARIANT_ORIGINAL) {
-            $fileContent = $fileSourcesService->readFileContent($fileReference, $this->getFileContentMaxBytes());
+            $fileContent = $fileSourcesService->readFileContent($fileReference, $this->getFileContentMaxBytes(), $this->getFileContentMaxSourcePixels());
             return new UntrustedContentResponseDto(
                 $fileContent->getContent(),
                 $fileContent->fileFacts->contentType,
@@ -148,6 +148,15 @@ trait FileSourcesControllerTrait
     protected function getFileContentMaxBytes(): int
     {
         return 52428800;
+    }
+
+    /**
+     * The pixel cap of `variant=ORIGINAL` (refused from the facts before the read); null = none, since the original is
+     * served as bytes and never decoded here. A host that serves originals to a decoding client sets one.
+     */
+    protected function getFileContentMaxSourcePixels(): ?int
+    {
+        return null;
     }
 
     /** The longest edge of `variant=THUMBNAIL` */

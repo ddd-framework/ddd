@@ -6,6 +6,7 @@ namespace DDD\Tests\Presentation\Base\OpenApi\Pathes;
 
 use DDD\Presentation\Base\OpenApi\Attributes\Parameter;
 use DDD\Presentation\Base\OpenApi\Pathes\PathParameter;
+use DDD\Tests\Presentation\Base\OpenApi\Pathes\Fixtures\ParameterOrderProbePath;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Routing\Route;
 
@@ -32,6 +33,22 @@ class PathUndeclaredRoutePathVariableTest extends TestCase
         self::assertSame('slug', $serialized['name']);
         self::assertSame('path', $serialized['in']);
         self::assertSame('string', $serialized['schema']['type']);
+    }
+
+    public function testTheFrameworksIdDefaultIsAnIntegerAndPathParametersFollowTheTemplate(): void
+    {
+        $route = new Route('/locations/{locationId}/files/{source}/{id}', [], ['locationId' => '\d*', 'source' => '[a-z]+', 'id' => '[A-Za-z0-9_-]+']);
+        self::assertSame('integer', PathParameter::forUndeclaredRoutePathVariable('locationId', $route)->schema->type);
+
+        $path = new ParameterOrderProbePath();
+        $queryParameter = PathParameter::forUndeclaredRoutePathVariable('variant', $route);
+        $queryParameter->in = 'query';
+        foreach ([PathParameter::forUndeclaredRoutePathVariable('source', $route), $queryParameter, PathParameter::forUndeclaredRoutePathVariable('id', $route), PathParameter::forUndeclaredRoutePathVariable('locationId', $route)] as $pathParameter) {
+            $path->addParamter($pathParameter);
+        }
+        $path->orderPathParametersByRouteTemplateForTest($route->compile()->getPathVariables());
+
+        self::assertSame(['locationId', 'source', 'id', 'variant'], array_map(static fn (PathParameter $parameter): ?string => $parameter->name, $path->parameters));
     }
 
     public function testAPlaceholderWithoutRequirementIsAPlainString(): void

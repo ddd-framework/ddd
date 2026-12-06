@@ -181,12 +181,19 @@ class Path
         }
         // a path variable no request DTO declares (a placeholder of the controller's class route the application reads
         // before the action) is still documented, so a client can fill the path
-        foreach ($route->compile()->getPathVariables() as $routePathVariable) {
+        $routePathVariables = $route->compile()->getPathVariables();
+        $hasUndeclaredPathParameter = false;
+        foreach ($routePathVariables as $routePathVariable) {
             if (!isset($this->parametersByName[$routePathVariable])) {
                 $undeclaredPathParameter = PathParameter::forUndeclaredRoutePathVariable($routePathVariable, $route);
                 $this->addParamter($undeclaredPathParameter);
                 $acceptsParameterOrBody = true;
+                $hasUndeclaredPathParameter = true;
             }
+        }
+        // only where a placeholder was added: an action whose DTOs declare every path variable keeps its order
+        if ($hasUndeclaredPathParameter) {
+            $this->orderPathParametersByRouteTemplate($routePathVariables);
         }
         // generate Responses
         $responseDtoClassNames = static::getResponseDtoClassNamesOfMethod($controllerReflectionMethod);
@@ -267,6 +274,28 @@ class Path
         $this->tags[] = $tag->name;
         $documentInstance = Document::getInstance();
         $documentInstance->addGlobalTag($tag);
+    }
+
+    /**
+     * Puts the path parameters first, in the order of the route template (`/locations/{locationId}/files/{id}`), then
+     * every other parameter in the order it was added: a generated client takes the path arguments as the path reads.
+     *
+     * @param string[] $routePathVariables the variables of the compiled route, in template order
+     */
+    protected function orderPathParametersByRouteTemplate(array $routePathVariables): void
+    {
+        $pathParameters = [];
+        foreach ($routePathVariables as $routePathVariable) {
+            $pathParameter = $this->parametersByName[$routePathVariable] ?? null;
+            if ($pathParameter !== null && $pathParameter->in === Parameter::PATH) {
+                $pathParameters[] = $pathParameter;
+            }
+        }
+        $otherParameters = array_values(array_filter(
+            $this->parameters,
+            static fn (PathParameter $parameter): bool => !in_array($parameter, $pathParameters, true)
+        ));
+        $this->parameters = [...$pathParameters, ...$otherParameters];
     }
 
     public function addParamter(PathParameter &$paramter): void

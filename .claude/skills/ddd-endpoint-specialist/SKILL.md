@@ -302,8 +302,10 @@ class ResourceGetRequestDto extends RequestDto
 A placeholder of the route that no request DTO of the action declares (the controller's class route
 `#[Route('/locations/{locationId}')]` above a package's controller trait whose DTOs do not know `locationId`) is still
 documented as a required path parameter (`PathParameter::forUndeclaredRoutePathVariable()`): an integer when its
-requirement is digits only (`\d+`, `[0-9]+`), else a string with the requirement as `pattern` (none for the default
-`[^/]++`). No doc-only `#[Before]` method is needed. A documented DTO parameter of the same name (path or query) wins; a
+requirement is digits only (`\d+`, `[0-9]+`, the framework's default `\d*` of an `{…Id}` placeholder, `[1-9][0-9]*`),
+else a string with the requirement as `pattern` `^(?:…)$` (none for the default `[^/]++`). Where such a placeholder is
+added, the path parameters follow the order of the route template (a generated client takes them as the path reads);
+an action whose DTOs declare every path variable keeps its order. No doc-only `#[Before]` method is needed. A documented DTO parameter of the same name (path or query) wins; a
 route default (`{page}` with `page: 1`) is not documented, the parameter stays required (OpenAPI path parameters always are).
 
 ### QueryOptions Request (for list endpoints)
