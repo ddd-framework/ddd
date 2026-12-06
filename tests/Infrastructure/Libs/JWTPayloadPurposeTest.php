@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  */
 class JWTPayloadPurposeTest extends TestCase
 {
-    protected const array ENV_NAMES = ['JWT_HASH_KEY', 'JWT_HASH_METHOD', 'AUTH_JWT_HASH_KEY', 'AUTH_JWT_HASH_METHOD'];
+    protected const array ENV_NAMES = ['JWT_HASH_KEY', 'JWT_HASH_METHOD'];
 
     protected const string BASE_KEY = 'base-key-of-the-purpose-tests-0123456789';
 

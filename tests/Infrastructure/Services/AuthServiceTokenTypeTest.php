@@ -22,12 +22,8 @@ class AuthServiceTokenTypeTest extends TestCase
 
     protected function setUp(): void
     {
-        foreach (['JWT_HASH_KEY', 'AUTH_JWT_HASH_KEY'] as $keyName) {
-            $_ENV[$keyName] = self::TEST_KEY;
-        }
-        foreach (['JWT_HASH_METHOD', 'AUTH_JWT_HASH_METHOD'] as $methodName) {
-            $_ENV[$methodName] = 'HS256';
-        }
+        $_ENV['JWT_HASH_KEY'] = self::TEST_KEY;
+        $_ENV['JWT_HASH_METHOD'] = 'HS256';
         foreach (['AUTH_LOGIN_TOKEN_TTL', 'AUTH_LOGIN_TOKEN_SHORT_TTL', 'AUTH_REFRESH_TOKEN_TTL', 'AUTH_REFRESH_TOKEN_SHORT_TTL'] as $ttlName) {
             $_ENV[$ttlName] = '3600';
         }

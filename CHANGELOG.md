@@ -4,6 +4,10 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+- **BREAKING (removed):** the deprecated fallback to `AUTH_JWT_HASH_KEY` / `AUTH_JWT_HASH_METHOD` (and the constants `JWTPayload::ENV_LEGACY_HASH_KEY` / `ENV_LEGACY_HASH_METHOD`), announced since 2.70.11. `JWT_HASH_KEY` / `JWT_HASH_METHOD` are the only names. An application sets `JWT_HASH_KEY` / `JWT_HASH_METHOD` (the same values as the old pair) BEFORE it updates; one that set only the old names cannot sign or verify any token afterwards (every login fails). Then it deletes the `AUTH_JWT_HASH_*` lines and vault fields.
+
+- **Added:** the skill `ddd-standards`, the mandatory index of the ecosystem's cross-cutting standards (one standard per concern, never roll your own). First reference: short-lived signed tokens and links are `JWTPayload` with a purpose. Linked into every application by `ddd-link-skills`; `AGENTS.md` › "Standards (mandatory)" points to it. An application adds one line to its repository rules: cross-cutting standards are the skill `ddd-standards`, mandatory reading.
+
 - **Added:** purpose tokens for signed links in `JWTPayload` (content URLs, download links, one-off actions):
   `createJWTFromParameters(…, purpose: 'clouddrive.content')`, `getParametersFromJWT($jwt, $purpose)` and
   `getParametersFromJWTIgnoringExpiry($jwt, $purpose)` (keeps `expiresAt` unchecked, so a caller tells an expired link
