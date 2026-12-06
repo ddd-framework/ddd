@@ -838,6 +838,27 @@ $token = JWTPayload::createJWTFromParameters(['userId' => $id], validityInSecond
 $params = JWTPayload::getParametersFromJWT($token);  // false if expired
 ```
 
+**Signed links (purpose tokens).** A link token (content URL, download link, one-off action) passes a `$purpose`
+(lower case words separated by `.`, `_` or `-`, at most 64 characters, e.g. `clouddrive.content`):
+
+```php
+$linkToken = JWTPayload::createJWTFromParameters(['n' => $node->id], 600, purpose: 'clouddrive.content');
+$params = JWTPayload::getParametersFromJWT($linkToken, 'clouddrive.content');                // false: forged, expired, other purpose
+$params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkToken, 'clouddrive.content');  // keeps expiresAt: tells expired from forged
+```
+
+- The token carries the claim `jwtPurpose` (`JWTPayload::PURPOSE_CLAIM`; not `purpose`, which plain tokens use as a
+  parameter) and is signed HS256 with `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWTPayload::getHashKey(), true)`,
+  whatever `JWT_HASH_METHOD` is. The base key is only HMAC input, so a PEM key of an asymmetric method works too. No
+  own secret, no config.
+- A token of one purpose never verifies for another; a read without a purpose refuses every token carrying
+  `jwtPurpose`, so a link token never passes as a login or impersonation token. A plain token never reads for a purpose.
+- Reads return false, never throw, for a malformed, altered, oversized (`PURPOSE_MAX_JWT_LENGTH`, 4096) or foreign
+  token, another algorithm (`none` included), and a token without an integer `expiresAt`. They throw
+  `InternalErrorException` only for configuration: an invalid purpose name, or a base key (`JWT_HASH_KEY`) shorter than
+  16 characters. Plain tokens are unchanged.
+- Changing `JWT_HASH_KEY` invalidates every purpose token with it.
+
 ### Structured Error Logging (IssuesLogService)
 
 `IssuesLogService::logThrowable($exception, LogLevel::ERROR, ['orderId' => $order->id])` — log or rethrow, sinks,

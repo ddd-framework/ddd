@@ -673,6 +673,12 @@ use DDD\Infrastructure\Libs\JWTPayload;
 
 $jwt = JWTPayload::createJWTFromParameters(['userId' => 42], validityInSeconds: 3600);
 $params = JWTPayload::getParametersFromJWT($jwt);   // Returns params or false if expired
+
+// Signed links: a purpose token (claim jwtPurpose, HS256, key derived per purpose from JWT_HASH_KEY)
+$linkJwt = JWTPayload::createJWTFromParameters(['n' => 5], 600, purpose: 'clouddrive.content');
+$params = JWTPayload::getParametersFromJWT($linkJwt, 'clouddrive.content');               // false: invalid, expired, other purpose
+$params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkJwt, 'clouddrive.content'); // keeps expiresAt: expired vs forged
+// A read without a purpose refuses every token carrying jwtPurpose; a base key under 16 characters throws (purpose path only)
 ```
 
 ### Text Processing

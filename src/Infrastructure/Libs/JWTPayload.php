@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace DDD\Infrastructure\Libs;
 
 use DDD\Infrastructure\Base\DateTime\DateTime;
+use DDD\Infrastructure\Exceptions\InternalErrorException;
+use Firebase\JWT\BeforeValidException;
+use Firebase\JWT\ExpiredException;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
 use Throwable;
@@ -21,6 +24,14 @@ use Throwable;
  * Every JWT minted here is signed with the same key, so a token's PURPOSE has to be stated in a claim: a login token
  * carries `tokenType: access` ({@see \DDD\Infrastructure\Services\AuthService::TOKEN_TYPE_ACCESS}) and the bearer
  * authenticators accept nothing else. Never add that claim to a purpose token (image URL, deep link).
+ *
+ * PURPOSE TOKENS (signed links: content URLs, download links, one-off actions): pass a `$purpose` (e.g.
+ * `clouddrive.content`, {@see self::PURPOSE_PATTERN}). Such a token carries the claim `jwtPurpose`
+ * ({@see self::PURPOSE_CLAIM}) and is always signed HS256 with a key derived from the base key —
+ * `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, getHashKey(), true)` — whatever `JWT_HASH_METHOD` is. The base
+ * key is only HMAC input there, so a PEM key of an asymmetric `JWT_HASH_METHOD` works as well. A token of one purpose
+ * never verifies for another purpose, nor as a plain token: a read without a purpose refuses every token that carries
+ * `jwtPurpose` (a link token never passes as a login or impersonation token).
  */
 class JWTPayload
 {
@@ -35,6 +46,26 @@ class JWTPayload
 
     /** @deprecated The former verification algorithm; read only while JWT_HASH_METHOD is empty, removed in the next minor */
     public const string ENV_LEGACY_HASH_METHOD = 'AUTH_JWT_HASH_METHOD';
+
+    /** @var string The claim naming the purpose of a purpose token (not `purpose`: plain tokens use that as a parameter) */
+    public const string PURPOSE_CLAIM = 'jwtPurpose';
+
+    /** @var string The algorithm of every purpose token, independent of JWT_HASH_METHOD */
+    public const string PURPOSE_HASH_METHOD = 'HS256';
+
+    /** @var string Prefix of the HMAC input that derives a purpose's signing key from the base key */
+    public const string PURPOSE_KEY_CONTEXT = 'ddd-jwt-purpose:';
+
+    /** @var string A purpose name: lower case words separated by `.`, `_` or `-`, at most {@see self::PURPOSE_MAX_LENGTH} characters */
+    public const string PURPOSE_PATTERN = '/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/';
+
+    public const int PURPOSE_MAX_LENGTH = 64;
+
+    /** @var int A base key shorter than this refuses purpose tokens (plain tokens are unchanged) */
+    public const int PURPOSE_MIN_BASE_KEY_LENGTH = 16;
+
+    /** @var int A longer string is refused unread on the purpose path */
+    public const int PURPOSE_MAX_JWT_LENGTH = 4096;
 
     /** @var bool Whether this process already reported the legacy fallback */
     protected static bool $legacyFallbackReported = false;
@@ -69,16 +100,26 @@ class JWTPayload
      * the token byte-stable for every call inside that window, so a URL carrying it stays cacheable) wins; else
      * `$validityInSeconds` from now; else the default period end ({@see getPeriodEndTimestamp()}).
      *
+     * With a `$purpose` the token is a purpose token (see the class comment): it carries `jwtPurpose`, is signed HS256
+     * with the purpose's derived key and is read only by {@see getParametersFromJWT()} with the same purpose.
+     *
      * @param array $parameters
      * @param int|null $validityInSeconds
      * @param DateTime|null $expiresAt An explicit expiry timestamp; takes precedence over `$validityInSeconds`.
+     * @param string|null $purpose The purpose of a purpose token; null = a plain token signed with JWT_HASH_KEY / JWT_HASH_METHOD
      * @return string
+     * @throws InternalErrorException With a purpose: an invalid purpose name or a base key below 16 characters.
+     *     Always: a `jwtPurpose` parameter (the claim is set only through `$purpose`).
      */
     public static function createJWTFromParameters(
         array $parameters,
         ?int $validityInSeconds = null,
-        ?DateTime $expiresAt = null
+        ?DateTime $expiresAt = null,
+        ?string $purpose = null
     ): string {
+        if (array_key_exists(self::PURPOSE_CLAIM, $parameters)) {
+            throw new InternalErrorException(sprintf('The JWT parameter %s is reserved: pass the purpose as $purpose.', self::PURPOSE_CLAIM));
+        }
         if ($expiresAt !== null) {
             $expirationDate = $expiresAt;
         } elseif ($validityInSeconds) {
@@ -89,6 +130,11 @@ class JWTPayload
             $expirationDate = self::getPeriodEndTimestamp(new DateTime());
         }
         $parameters['expiresAt'] = $expirationDate->getTimestamp();
+        if ($purpose !== null) {
+            $signingKey = static::getPurposeSigningKey($purpose);
+            $parameters[self::PURPOSE_CLAIM] = $purpose;
+            return JWT::encode($parameters, $signingKey, self::PURPOSE_HASH_METHOD);
+        }
         return JWT::encode($parameters, self::getHashKey(), self::getHashMethod());
     }
 
@@ -151,12 +197,27 @@ class JWTPayload
     }
 
     /**
-     * Decodes JWT into associative parameters, if JWT is valid and if JWT expiration parameter is in the future
+     * Decodes JWT into associative parameters, if JWT is valid and if JWT expiration parameter is in the future.
+     *
+     * Without a purpose: a plain token (JWT_HASH_KEY / JWT_HASH_METHOD); a token that carries `jwtPurpose` is refused.
+     * With a purpose: a purpose token of exactly that purpose ({@see getParametersFromJWTIgnoringExpiry()}), unexpired;
+     * the parameters come without `expiresAt` and `jwtPurpose`.
+     *
      * @param string $jwt
-     * @return array|bool
+     * @param string|null $purpose The purpose the token must carry; null = a plain token
+     * @return array|bool The parameters, false for an invalid or expired token
+     * @throws InternalErrorException With a purpose: an invalid purpose name or a base key below 16 characters
      */
-    public static function getParametersFromJWT(string $jwt): array|bool
+    public static function getParametersFromJWT(string $jwt, ?string $purpose = null): array|bool
     {
+        if ($purpose !== null) {
+            $parameters = static::getParametersFromJWTIgnoringExpiry($jwt, $purpose);
+            if ($parameters === false || $parameters['expiresAt'] < time()) {
+                return false;
+            }
+            unset($parameters['expiresAt']);
+            return $parameters;
+        }
         try {
             $decoded = JWT::decode(
                 $jwt,
@@ -165,11 +226,68 @@ class JWTPayload
         } catch (Throwable) {
             return false;
         }
-        $expiresAt = $decoded->expiresAt;
+        if (property_exists($decoded, self::PURPOSE_CLAIM)) {
+            return false;
+        }
+        $expiresAt = $decoded->expiresAt ?? null;
         if (!$expiresAt || $expiresAt < time()) {
             return false;
         }
         unset($decoded->expiresAt);
         return (array)$decoded;
+    }
+
+    /**
+     * The parameters of a purpose token with a valid signature, expired or not, so a caller can tell an expired link
+     * (`expiresAt` in the past) from a forged one (false). The parameters keep `expiresAt` (int, unix seconds) and come
+     * without `jwtPurpose`. False — never an exception — for a malformed, oversized
+     * ({@see self::PURPOSE_MAX_JWT_LENGTH}), altered or foreign token, another algorithm than HS256 (`none`
+     * included), another purpose, and a token without an integer `expiresAt`.
+     *
+     * @param string $jwt
+     * @param string $purpose The purpose the token must carry
+     * @return array|false
+     * @throws InternalErrorException An invalid purpose name or a base key below 16 characters (configuration, not the token)
+     */
+    public static function getParametersFromJWTIgnoringExpiry(string $jwt, string $purpose): array|false
+    {
+        $signingKey = static::getPurposeSigningKey($purpose);
+        if ($jwt === '' || strlen($jwt) > self::PURPOSE_MAX_JWT_LENGTH) {
+            return false;
+        }
+        try {
+            $decoded = JWT::decode($jwt, new Key($signingKey, self::PURPOSE_HASH_METHOD));
+        } catch (ExpiredException|BeforeValidException $timeClaimException) {
+            // thrown only after the signature was verified: a registered time claim the caller put into the
+            // parameters (exp, nbf, iat) does not decide here; expiresAt does
+            $decoded = $timeClaimException->getPayload();
+        } catch (Throwable) {
+            return false;
+        }
+        if (($decoded->{self::PURPOSE_CLAIM} ?? null) !== $purpose || !is_int($decoded->expiresAt ?? null)) {
+            return false;
+        }
+        unset($decoded->{self::PURPOSE_CLAIM});
+        return (array)$decoded;
+    }
+
+    /**
+     * The signing key of a purpose: HMAC-SHA256 of `ddd-jwt-purpose:<purpose>` keyed with the base key
+     * ({@see getHashKey()}). Any base key string works as HMAC key, a PEM key of an asymmetric JWT_HASH_METHOD too.
+     *
+     * @param string $purpose
+     * @return string 32 raw bytes
+     * @throws InternalErrorException An invalid purpose name or a base key below 16 characters
+     */
+    protected static function getPurposeSigningKey(string $purpose): string
+    {
+        if (strlen($purpose) > self::PURPOSE_MAX_LENGTH || preg_match(self::PURPOSE_PATTERN, $purpose) !== 1) {
+            throw new InternalErrorException(sprintf('Invalid JWT purpose "%s": lower case words separated by ".", "_" or "-", at most %d characters.', $purpose, self::PURPOSE_MAX_LENGTH));
+        }
+        $baseKey = self::getHashKey();
+        if (strlen($baseKey) < self::PURPOSE_MIN_BASE_KEY_LENGTH) {
+            throw new InternalErrorException(sprintf('Purpose JWTs derive their keys from %s: set it (at least %d characters).', self::ENV_HASH_KEY, self::PURPOSE_MIN_BASE_KEY_LENGTH));
+        }
+        return hash_hmac('sha256', self::PURPOSE_KEY_CONTEXT . $purpose, $baseKey, true);
     }
 }
