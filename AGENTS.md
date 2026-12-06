@@ -163,6 +163,16 @@ DDD modules are Composer packages that self-register via `extra.ddd-module` in `
 
 ---
 
+## Standards (mandatory)
+
+Cross-cutting concerns have ONE standard in the ecosystem, used by Core, every package and every application; never
+build your own beside it. Before writing code of such a concern — a signed link or short-lived token, foreign input,
+error logging, secrets — read the skill **`ddd-standards`** (an index; one reference per standard). A missing piece is
+added to the standard in Core, not worked around locally. First standard: short-lived signed tokens and links are
+`JWTPayload` with a purpose — no own HMAC formats, no secret per feature.
+
+---
+
 ## Untrusted Input (mandatory)
 
 No byte or string from outside (uploads, mail, URLs and their responses, third-party API bodies, model output, drive

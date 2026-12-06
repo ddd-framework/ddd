@@ -148,6 +148,8 @@ No version is tagged before its knowledge is complete. In order:
    each changelog entry → the skill or reference that teaches it; new skill or update of an existing one (its
    `description` triggers, the limits of `ddd-skill-creator`); stale knowledge removed — renamed or deleted symbols,
    contradictions, sections that no longer hold, also in packages that link here.
+   The pass also checks the diff against `ddd-standards`: no own variant of a concern that has a standard (an own
+   HMAC token or link format, a secret per feature); such a diff goes back before the tag.
 3. **Trigger questions:** 1–2 typical questions per feature; a fresh session must pick the right skill. The questions
    and the skill picked go into `knowledge-check.md`.
 4. **Gate:** `vendor/bin/ddd-knowledge-check release` passes — every public symbol new since the last tag is named by

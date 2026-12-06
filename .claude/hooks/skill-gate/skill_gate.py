@@ -48,6 +48,7 @@ Topic → skills:
 - Schema diff / PostgreSQL setup: ddd-database-schema-diff-specialist · Geometry / vectors: ddd-geometry-and-vector-specialist
 - Release, version bump, composer update: ddd-composer-update-version (+ ddd-module-orchestrator across modules)
 - Skill authoring: ddd-skill-creator
+- Signed links / short-lived tokens / HMAC / OAuth state / any cross-cutting concern: ddd-standards (mandatory)
 A feature brief's class names and namespaces are proposals — vet them against these skills like an ingest.
 Writes to these paths (Write/Edit and shell) are blocked until the skills are loaded in this session.
 </system-reminder>"""
