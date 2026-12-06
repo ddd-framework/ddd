@@ -37,6 +37,13 @@ class FileFacts extends ValueObject
     /** @var int|null Height in pixels (pictures) */
     public ?int $height = null;
 
+    /**
+     * @var string|null The AI mark the source's own record holds for the picture (`AIImageKind::GENERATED`, `EDITED`
+     *     or `NOT_AI`); null when the source does not know. A sink that must keep or show the mark reads it here first
+     *     and falls back to the bytes ({@see \DDD\Domain\Common\Entities\MediaItems\AIImageDigitalSourceType::findAIImageKindOfImageBytes()})
+     */
+    public ?string $aiImageKind = null;
+
     /** @var string One of FileAudience::AUDIENCES: who sees the file where it lies */
     public string $audience = FileAudience::INTERNAL;
 

@@ -61,7 +61,7 @@ a new prefix without any change of their own.
 |---|---|
 | `FileReference` | `sourceName`, `id`; `tryFromString()` (null for anything else), `fromString()` (400), `toString()`, `isSameAs()` |
 | `FileReferences` | the set; `fromFileReferences(FileReference[])`, `add()`, `getElements()` |
-| `FileFacts` | `fileReference`, `name`, `family` (`FileFamily`), `contentType`, `sizeBytes`, `sha256`, `width`, `height`, `audience` (`FileAudience`), `isContentUntrusted` (default true), `containerLabel` (where it lies, for people), `openLink`; `isImage()` |
+| `FileFacts` | `fileReference`, `name`, `family` (`FileFamily`), `contentType`, `sizeBytes`, `sha256`, `width`, `height`, `aiImageKind` (the AI mark the source's record holds: `AIImageKind::GENERATED` / `EDITED` / `NOT_AI`, null = unknown; a sink falls back to the bytes), `audience` (`FileAudience`), `isContentUntrusted` (default true), `containerLabel` (where it lies, for people), `openLink`; `isImage()` |
 | `FileFactsSet` | the facts a caller may read; `findByFileReference()` |
 | `FileContent` | `fileFacts` plus bytes (`fromFactsAndContent()`, `getContent()`, `getSizeBytes()`, `getContentStream()`); the bytes are never serialized |
 | `FileImagePreview` | a rendered picture: `fileFacts`, `contentType` (`image/jpeg` or `image/png`), `width`, `height`, `getContent()` |

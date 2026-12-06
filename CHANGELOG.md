@@ -11,6 +11,8 @@ Notes on what applications must do after an upgrade. Every release is described 
 - **Added:** the AI mark is read from WebP (its `XMP ` chunk) and HEIC/AVIF (the uncompressed XMP item) too:
   `AIImageDigitalSourceType::findAIImageKindOfImageBytes()`, `findXmpPacketOfImageBytes()`. A store's own field as a
   fallback for those formats is no longer needed.
+- **Added:** `FileFacts::$aiImageKind`: the AI mark a source's own record holds (null = unknown). A source that stores
+  the mark sets it; a sink reads it before the bytes.
 
 ## 3.57.1
 
