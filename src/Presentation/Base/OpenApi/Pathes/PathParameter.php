@@ -130,6 +130,23 @@ class PathParameter
     }
 
     /**
+     * A path parameter of the route that no request DTO of the action declares (a placeholder of the controller's
+     * class route, `/locations/{locationId}/…`, read by the application before the action): documented as a
+     * required path string, an integer when its requirement is digits only, with the requirement as pattern.
+     */
+    public static function forUndeclaredRoutePathVariable(string $name, Route $route): static
+    {
+        /** @var static $pathParameter */
+        $pathParameter = (new ReflectionClass(static::class))->newInstanceWithoutConstructor();
+        $pathParameter->route = $route;
+        $pathParameter->name = $name;
+        $pathParameter->in = Parameter::PATH;
+        $pathParameter->required = true;
+        $pathParameter->schema = PathParameterSchema::forRouteRequirement($route->getRequirement($name));
+        return $pathParameter;
+    }
+
+    /**
      * @return bool
      */
     public function isToBeSkipped(): bool

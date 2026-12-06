@@ -299,6 +299,11 @@ class ResourceGetRequestDto extends RequestDto
 > Use `&$requestDto` (pass-by-reference) in the controller signature.
 > The referenced entity class MUST have `use QueryOptionsTrait;` (see `ddd-query-options-specialist`).
 
+A placeholder of the route that no request DTO of the action declares (the controller's class route
+`#[Route('/locations/{locationId}')]` above a package's controller trait whose DTOs do not know `locationId`) is still
+documented as a required path parameter (`PathParameter::forUndeclaredRoutePathVariable()`): an integer when its
+requirement is digits only, else a string with the requirement as pattern. No doc-only `#[Before]` method is needed.
+
 ### QueryOptions Request (for list endpoints)
 
 ```php

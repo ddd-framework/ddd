@@ -47,6 +47,27 @@ class PathParameterSchema
 
     public ?array $enum = null;
 
+    /**
+     * The schema of a path parameter known only from its route: an integer for a digits-only requirement (`\d+`,
+     * `[0-9]+`), else a string with the requirement as pattern (none for the default `[^/]++`).
+     */
+    public static function forRouteRequirement(?string $requirement): static
+    {
+        /** @var static $pathParameterSchema */
+        $pathParameterSchema = (new \ReflectionClass(static::class))->newInstanceWithoutConstructor();
+        $pathParameterSchema->minLength = null;
+        $pathParameterSchema->maxLength = null;
+        if ($requirement !== null && in_array($requirement, ['\d+', '[0-9]+', '\d++', '[0-9]++'], true)) {
+            $pathParameterSchema->type = 'integer';
+            return $pathParameterSchema;
+        }
+        $pathParameterSchema->type = 'string';
+        if ($requirement !== null && $requirement !== '' && !in_array($requirement, ['[^/]++', '[^/]+'], true)) {
+            $pathParameterSchema->pattern = '^' . $requirement . '$';
+        }
+        return $pathParameterSchema;
+    }
+
     /** @var array|string[] */
     protected array $typeNameAllocation = [
         'int' => 'integer',

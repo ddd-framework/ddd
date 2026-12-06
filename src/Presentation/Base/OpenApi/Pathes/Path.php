@@ -179,6 +179,15 @@ class Path
                 }
             }
         }
+        // a path variable no request DTO declares (a placeholder of the controller's class route the application reads
+        // before the action) is still documented, so a client can fill the path
+        foreach ($route->compile()->getPathVariables() as $routePathVariable) {
+            if (!isset($this->parametersByName[$routePathVariable])) {
+                $undeclaredPathParameter = PathParameter::forUndeclaredRoutePathVariable($routePathVariable, $route);
+                $this->addParamter($undeclaredPathParameter);
+                $acceptsParameterOrBody = true;
+            }
+        }
         // generate Responses
         $responseDtoClassNames = static::getResponseDtoClassNamesOfMethod($controllerReflectionMethod);
         if ($responseDtoClassNames !== []) {
