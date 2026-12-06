@@ -361,8 +361,14 @@ current one does one of:
 
 An action may return one of several response DTOs (`FooGetResponseDto|RedirectResponseDto`): the document lists each
 class under its status (200, a redirect's 302), and several classes of one status as `oneOf` of their schemas per
-media type (`Path::getResponseDtoClassNamesOfMethod()`, `PathResponse::withAlternative()`); `null` in the union is
-left out. Before 3.57.1 a union return type broke the whole audience's document (500).
+media type (`Path::getResponseDtoClassNamesOfMethod()`, `PathResponse::withAlternative()`); classes of one status but
+different media types (a JSON DTO and a `FileResponseDto`) sit side by side in that status's content, and their class
+descriptions are joined. `null` and other built-in types in the union are left out; an intersection type yields no
+class and fails as "No ResponseDto defined". Before 3.57.1 a union return type broke the whole audience's document
+(500). The MCP tool documenter of the agents package still refuses a union return type ("MCP Tool does not support
+Union Types as output"): an action that is also an MCP tool keeps one return class. A request DTO is read only from a
+parameter of one class (`Path::getClassNameOfParameter()`); an untyped, built-in or union-typed parameter is skipped,
+not fatal.
 
 > **CRITICAL:** Response DTOs MUST extend `RestResponseDto`. (There is no `ResponseDto` class — `RestResponseDto` is the base.)
 

@@ -6,8 +6,12 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 - **Fixed:** an action with a union return type (`FooResponseDto|BarResponseDto`) no longer breaks the OpenAPI document
   of its audience ("Call to undefined method ReflectionUnionType::getName()", answered 500). Each class is documented
-  under its status; several of one status become one response whose content is `oneOf` their schemas. Nothing to do
-  for applications; a generated SDK sees the `oneOf` at its next generation.
+  under its status (200, a `RedirectResponseDto` 302); several of one status become one response whose content is, per
+  media type, `oneOf` their schemas (`Path::getResponseDtoClassNamesOfMethod()`, `PathResponse::withAlternative()`);
+  `null` in the union is left out. Nothing to do for applications; a generated SDK sees the `oneOf` at its next
+  generation. An untyped, built-in or union-typed action parameter no longer breaks the document either
+  (`Path::getClassNameOfParameter()`; only a parameter of one class can be a request DTO). The MCP tool schema still
+  refuses a union return type.
 
 ## 3.57.0
 

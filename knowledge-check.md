@@ -1,57 +1,58 @@
-# Knowledge check 3.57.0
+# Knowledge check 3.57.1
 
-Version: 3.57.0
-Since: v3.56.0
+Version: 3.57.1
+Since: v3.57.0
 
 ## Changelog entries
 
-- **Added: `QueryOptionsSyntaxScope`** and `QueryOptionsSyntax::getSyntaxDocumentation(?QueryOptionsSyntaxScope)`: the
-  grammar block for the families a surface shows (`showsFilters`, `showsOrderBy`, `showsExpand`, `showsSelect`), with
-  the fulltext operators and score ordering only when `showsFulltext`, dot-notation only when `showsDottedPaths`
-  (`forEverything()`, `mergedWith()`, `covers()`, `showsAnyFamily()`). `FiltersOptions::getSyntaxDocumentation()` and
-  `OrderByOptions::getSyntaxDocumentation()` take the two flags. Without a scope the block is the whole grammar as
-  before (one line changed: the value rules name booleans among the quoted scalars, `isDraft eq 'true'`).
-  — skill `ddd-query-options-specialist` › "The grammar text: `QueryOptionsSyntax`" (scope fields table,
-  `forEverything()` / `mergedWith()` / `covers()`, the booleans value rule; same commit; the two flags of
-  `FiltersOptions` / `OrderByOptions` added in the knowledge pass) and › "Key Classes Reference" row;
-  `ddd-endpoint-specialist` › "Generic boilerplate is emitted ONCE per surface, not per parameter" (scoped block for a
-  surface that shows only some families, same commit); docblocks of `QueryOptionsSyntax`, `QueryOptionsSyntaxScope`,
-  `FiltersOptions` and `OrderByOptions`; covered by
-  `tests/Domain/Base/Entities/QueryOptions/QueryOptionsSyntaxScopeTest.php`
+- **Fixed:** an action with a union return type (`FooResponseDto|BarResponseDto`) no longer breaks the OpenAPI document
+  of its audience ("Call to undefined method ReflectionUnionType::getName()", answered 500). Each class is documented
+  under its status (200, a `RedirectResponseDto` 302); several of one status become one response whose content is, per
+  media type, `oneOf` their schemas; `null` in the union is left out. The MCP tool schema still refuses a union return
+  type.
+  — skill `ddd-endpoint-specialist` › "Response DTOs" (opening paragraph: statuses, `oneOf` per media type, side-by-side
+  media types, joined descriptions, built-in and intersection types, the MCP limit; the last three added in the
+  knowledge pass); docblocks of `Path::getResponseDtoClassNamesOfMethod()` and `PathResponse::withAlternative()`;
+  covered by `tests/Presentation/Base/OpenApi/Pathes/PathUnionReturnTypeTest.php`
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `QueryOptionsSyntaxScope` | src/Domain/Base/Entities/QueryOptions/QueryOptionsSyntaxScope.php | `ddd-query-options-specialist` › "The grammar text: `QueryOptionsSyntax`", "Key Classes Reference"; `ddd-endpoint-specialist` › "Generic boilerplate is emitted ONCE per surface" |
+| `Path::getResponseDtoClassNamesOfMethod()` | src/Presentation/Base/OpenApi/Pathes/Path.php | `ddd-endpoint-specialist` › "Response DTOs"; CHANGELOG 3.57.1 |
+| `PathResponse::withAlternative()` | src/Presentation/Base/OpenApi/Pathes/PathResponse.php | `ddd-endpoint-specialist` › "Response DTOs"; CHANGELOG 3.57.1 |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change; read `git diff v3.56.0..HEAD` (scope class, the three
-  grammar methods, test, both skills, changelog) and grepped Core's skills, README, `AGENTS.md` and `src/` for
-  `getSyntaxDocumentation`, `QueryOptionsSyntax`, "all four", "full grammar", "single quotes", "boolean".
-- Skills new or updated, their `description` triggers: `ddd-query-options-specialist` (description already names
-  "the filter grammar" and QueryOptions; at the 1,024-character limit, unchanged), `ddd-endpoint-specialist`
-  (description already names generated OpenAPI / MCP schemas; unchanged). No description change needed.
-- References and READMEs updated: in the knowledge pass the `ddd-query-options-specialist` grammar section now names
-  the two flags of `FiltersOptions::getSyntaxDocumentation()` / `OrderByOptions::getSyntaxDocumentation()`. README ›
-  "QueryOptions (OData-Style Filtering)" documents the wire syntax for API callers, not the documentation generator,
-  and never named `QueryOptionsSyntax`; it needs no change. `AGENTS.md` needs none.
+- Checked by: a fresh session that did not build the change; read `git diff v3.57.0..HEAD` (`Path`, `PathResponse`,
+  test and fixtures, skill, changelog), `PathResponse` / `ResponseBodySchema` / `RedirectResponseDto` /
+  `Document::buildDocumentation()`, and grepped `src/` for `getReturnType` and `ReflectionUnionType`, the endpoint skill,
+  README and `AGENTS.md` for "union", "oneOf" and "return type".
+- Skills new or updated, their `description` triggers: `ddd-endpoint-specialist` (description already names response
+  DTOs, OpenAPI documentation and "debugging generated API/MCP/TS schemas"; unchanged). No description change needed.
+- References and READMEs updated: in the knowledge pass the "Response DTOs" paragraph now also states that classes of
+  one status but different media types sit side by side, that descriptions are joined, that built-in types other than
+  `null` are dropped too, that an intersection type fails as "No ResponseDto defined", and that the MCP tool documenter
+  still refuses a union return; the changelog entry names the two methods, the 302 status and the MCP limit. README
+  and `AGENTS.md` never described how an action's return type is documented; no change.
 - Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no symbol renamed or
-  removed. The only text that stated "the full grammar block (all four option families)" as the only form was the
-  `QueryOptionsSyntax` docblock, rewritten in the same commit. The skill's value rules ("Single-quote scalars …
-  `'true'`", the `bool` row of "Value validation by column kind", "All values in single quotes") agree with the
-  booleans note. Code nit fixed in the knowledge pass: `OrderByOptions::getSyntaxDocumentation()` carried two stacked
-  docblocks; merged into one.
+  removed. The schema table row `T1|T2` (union) → `oneOf` (section "How a class becomes the schema") is about DTO
+  properties and agrees with the new response behaviour. The error text "No ResponeDto defined" was corrected to "No
+  ResponseDto defined" in the same commit; no skill quoted the old spelling.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "Our agent only loads tools with filters and orderBy and no fulltext columns; how do I keep the QueryOptions
-     grammar in its system context short?" → `ddd-query-options-specialist` › "The grammar text: `QueryOptionsSyntax`";
-     answer: build a `QueryOptionsSyntaxScope` (`showsFilters`, `showsOrderBy` true, the rest false) and pass it to
-     `QueryOptionsSyntax::getSyntaxDocumentation()`; `mergedWith()` when another tool set is loaded, `covers()` to skip
-     a block already shown.
-  2. "How must a boolean be written in a filter, `isDraft eq true` or quoted?" → `ddd-query-options-specialist` ›
-     filter value rules; answer: quoted like every scalar, `isDraft eq 'true'`.
+  1. "Our action returns `FooGetResponseDto|RedirectResponseDto`; will the OpenAPI document and the TypeScript SDK
+     cope?" → `ddd-endpoint-specialist` › "Response DTOs"; answer: yes since 3.57.1, the DTO under 200 and the redirect
+     under 302; two DTOs of one status become `oneOf` per media type. Not as an MCP tool: that documenter still refuses
+     union returns.
+  2. "The openApi endpoint answers 500 with `ReflectionUnionType::getName()`" → `ddd-endpoint-specialist` › "Response
+     DTOs"; answer: a union return type on an action before 3.57.1; upgrade, or return one class.
 
 ## Open points
 
-- None.
+- Fixed before the tag (maintainer follow-up, with a test): `Path` read each action parameter with
+  `getType()->getName()`; an untyped or union-typed parameter now names no class (`Path::getClassNameOfParameter()`)
+  instead of breaking the document.
+- The MCP tool documenter of the agents package (`MCPSchema`) refuses a union return type with
+  `TypeDefinitionMissingOrWrong`; its message ends after "in function " without the function name.
+- Not verified here: how the TypeScript SDK generator names a response whose JSON schema is a two-member `oneOf`
+  (its request-body helper resolves only single-member `oneOf` to a named schema).
