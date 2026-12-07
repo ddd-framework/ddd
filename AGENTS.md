@@ -183,7 +183,8 @@ or workspace files, a client's claims about type, name, size) is ever executed o
 with `RasterImageDecoder`, fetch foreign URLs with `GuardedHttpFetchService`, parse XML with `SafeXml`, contain paths
 with `ContainedPath`, run tools as `IsolatedProcess`, inspect archives with `ArchiveInspector`, serve foreign bytes with
 `UntrustedContentResponseDto`, write spreadsheets through `ExcelDocument::writeCellValue()`, print HTML through
-`Datafilter::sanitizeHtml()` (`DDD\Infrastructure\Untrusted\…`). Any other raw sink call needs an entry with its
+`Datafilter::sanitizeHtml()`, refuse and show names people read (file, folder, drive, connection names) through
+`UnsafeNameCharacters` (`DDD\Infrastructure\Untrusted\…`). Any other raw sink call needs an entry with its
 reason in `config/untrusted-sinks-allowlist.php`; `tests/UntrustedSinkScanTest.php` (`UntrustedSinkScanTestCase`)
 enforces it. Rule, helpers, traps, ImageMagick policy: skill **`ddd-untrusted-input-specialist`** — load it before
 touching any of these call sites.

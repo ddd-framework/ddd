@@ -1,0 +1,417 @@
+[
+    {
+        "inputHex": "496e766f696365006664702e657865",
+        "reason": "\"Invoice<U+0000>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+0000)",
+        "escaped": "Invoice<U+0000>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365096664702e657865",
+        "reason": "\"Invoice<U+0009>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+0009)",
+        "escaped": "Invoice<U+0009>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f6963651f6664702e657865",
+        "reason": "\"Invoice<U+001F>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+001F)",
+        "escaped": "Invoice<U+001F>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f6963657f6664702e657865",
+        "reason": "\"Invoice<U+007F>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+007F)",
+        "escaped": "Invoice<U+007F>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365c2806664702e657865",
+        "reason": "\"Invoice<U+0080>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+0080)",
+        "escaped": "Invoice<U+0080>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365c2856664702e657865",
+        "reason": "\"Invoice<U+0085>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+0085)",
+        "escaped": "Invoice<U+0085>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365c29f6664702e657865",
+        "reason": "\"Invoice<U+009F>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+009F)",
+        "escaped": "Invoice<U+009F>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365d89c6664702e657865",
+        "reason": "\"Invoice<U+061C>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+061C)",
+        "escaped": "Invoice<U+061C>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e1a08e6664702e657865",
+        "reason": "\"Invoice<U+180E>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+180E)",
+        "escaped": "Invoice<U+180E>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e2808b6664702e657865",
+        "reason": "\"Invoice<U+200B>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+200B)",
+        "escaped": "Invoice<U+200B>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e2808e6664702e657865",
+        "reason": "\"Invoice<U+200E>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+200E)",
+        "escaped": "Invoice<U+200E>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e2808f6664702e657865",
+        "reason": "\"Invoice<U+200F>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+200F)",
+        "escaped": "Invoice<U+200F>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e280a86664702e657865",
+        "reason": "\"Invoice<U+2028>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+2028)",
+        "escaped": "Invoice<U+2028>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e280a96664702e657865",
+        "reason": "\"Invoice<U+2029>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+2029)",
+        "escaped": "Invoice<U+2029>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e280aa6664702e657865",
+        "reason": "\"Invoice<U+202A>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+202A)",
+        "escaped": "Invoice<U+202A>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e280ab6664702e657865",
+        "reason": "\"Invoice<U+202B>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+202B)",
+        "escaped": "Invoice<U+202B>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e280ac6664702e657865",
+        "reason": "\"Invoice<U+202C>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+202C)",
+        "escaped": "Invoice<U+202C>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e280ad6664702e657865",
+        "reason": "\"Invoice<U+202D>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+202D)",
+        "escaped": "Invoice<U+202D>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e280ae6664702e657865",
+        "reason": "\"Invoice<U+202E>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+202E)",
+        "escaped": "Invoice<U+202E>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e281a06664702e657865",
+        "reason": "\"Invoice<U+2060>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+2060)",
+        "escaped": "Invoice<U+2060>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e281a66664702e657865",
+        "reason": "\"Invoice<U+2066>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+2066)",
+        "escaped": "Invoice<U+2066>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e281a76664702e657865",
+        "reason": "\"Invoice<U+2067>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+2067)",
+        "escaped": "Invoice<U+2067>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e281a86664702e657865",
+        "reason": "\"Invoice<U+2068>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+2068)",
+        "escaped": "Invoice<U+2068>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365e281a96664702e657865",
+        "reason": "\"Invoice<U+2069>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+2069)",
+        "escaped": "Invoice<U+2069>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365efbbbf6664702e657865",
+        "reason": "\"Invoice<U+FEFF>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+FEFF)",
+        "escaped": "Invoice<U+FEFF>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365f3a080806664702e657865",
+        "reason": "\"Invoice<U+E0000>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+E0000)",
+        "escaped": "Invoice<U+E0000>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365f3a080816664702e657865",
+        "reason": "\"Invoice<U+E0001>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+E0001)",
+        "escaped": "Invoice<U+E0001>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365f3a081816664702e657865",
+        "reason": "\"Invoice<U+E0041>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+E0041)",
+        "escaped": "Invoice<U+E0041>fdp.exe"
+    },
+    {
+        "inputHex": "496e766f696365f3a081bf6664702e657865",
+        "reason": "\"Invoice<U+E007F>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+E007F)",
+        "escaped": "Invoice<U+E007F>fdp.exe"
+    },
+    {
+        "inputHex": "61e2808c62",
+        "reason": null,
+        "escaped": "a<U+200C>b"
+    },
+    {
+        "inputHex": "61e2808d62",
+        "reason": null,
+        "escaped": "a<U+200D>b"
+    },
+    {
+        "inputHex": "61e281a162",
+        "reason": null,
+        "escaped": "a⁡b"
+    },
+    {
+        "inputHex": "61e281a262",
+        "reason": null,
+        "escaped": "a⁢b"
+    },
+    {
+        "inputHex": "61e281a362",
+        "reason": null,
+        "escaped": "a⁣b"
+    },
+    {
+        "inputHex": "61e281a462",
+        "reason": null,
+        "escaped": "a⁤b"
+    },
+    {
+        "inputHex": "61efb88e62",
+        "reason": null,
+        "escaped": "a︎b"
+    },
+    {
+        "inputHex": "61efb88f62",
+        "reason": null,
+        "escaped": "a️b"
+    },
+    {
+        "inputHex": "61c2a062",
+        "reason": null,
+        "escaped": "a b"
+    },
+    {
+        "inputHex": "61e3808062",
+        "reason": null,
+        "escaped": "a　b"
+    },
+    {
+        "inputHex": "61c2ad62",
+        "reason": null,
+        "escaped": "a­b"
+    },
+    {
+        "inputHex": "61e280af62",
+        "reason": null,
+        "escaped": "a b"
+    },
+    {
+        "inputHex": "61f3a0828062",
+        "reason": null,
+        "escaped": "a󠂀b"
+    },
+    {
+        "inputHex": "496e766f6963652e706466",
+        "reason": null,
+        "escaped": "Invoice.pdf"
+    },
+    {
+        "inputHex": "526563686e756e67204dc3a4727a202832292e706466",
+        "reason": null,
+        "escaped": "Rechnung März (2).pdf"
+    },
+    {
+        "inputHex": "d8b9d8b1d8a8d98a2e747874",
+        "reason": null,
+        "escaped": "عربي.txt"
+    },
+    {
+        "inputHex": "d7a9d79cd795d79d2e646f6378",
+        "reason": null,
+        "escaped": "שלום.docx"
+    },
+    {
+        "inputHex": "e697a5e69cace8aa9e20e38395e382a1e382a4e383ab2e786c7378",
+        "reason": null,
+        "escaped": "日本語 ファイル.xlsx"
+    },
+    {
+        "inputHex": "656d6f6a6920f09f8e892e706e67",
+        "reason": null,
+        "escaped": "emoji 🎉.png"
+    },
+    {
+        "inputHex": "69742773206120e2809320646173682e6d64",
+        "reason": null,
+        "escaped": "it's a – dash.md"
+    },
+    {
+        "inputHex": "616262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262",
+        "reason": null,
+        "escaped": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+        "inputHex": "d985db8ce2808cd8aed988d8a7d987d9852e747874",
+        "reason": null,
+        "escaped": "می<U+200C>خواهم.txt"
+    },
+    {
+        "inputHex": "66616d696c7920f09f91a8e2808df09f91a9e2808df09f91a7e2808df09f91a62e706e67",
+        "reason": null,
+        "escaped": "family 👨<U+200D>👩<U+200D>👧<U+200D>👦.png"
+    },
+    {
+        "inputHex": "686561727420e29da4efb88f207465787420e29da4efb88e2e706e67",
+        "reason": null,
+        "escaped": "heart ❤️ text ❤︎.png"
+    },
+    {
+        "inputHex": "686561727420e29da4efb88fe29da4efb88e2e706e67",
+        "reason": null,
+        "escaped": "heart ❤️❤︎.png"
+    },
+    {
+        "inputHex": "e2808d",
+        "reason": "\"<U+200D>\": a name cannot consist of joiners (U+200C, U+200D) and blanks only",
+        "escaped": "<U+200D>"
+    },
+    {
+        "inputHex": "e2808ce2808d",
+        "reason": "\"<U+200C><U+200D>\": a name cannot consist of joiners (U+200C, U+200D) and blanks only",
+        "escaped": "<U+200C><U+200D>"
+    },
+    {
+        "inputHex": "20e2808d20",
+        "reason": "\" <U+200D> \": a name cannot consist of joiners (U+200C, U+200D) and blanks only",
+        "escaped": " <U+200D> "
+    },
+    {
+        "inputHex": "e2808ce38080",
+        "reason": "\"<U+200C>　\": a name cannot consist of joiners (U+200C, U+200D) and blanks only",
+        "escaped": "<U+200C>　"
+    },
+    {
+        "inputHex": "e2808c20e2808d",
+        "reason": "\"<U+200C> <U+200D>\": a name cannot consist of joiners (U+200C, U+200D) and blanks only",
+        "escaped": "<U+200C> <U+200D>"
+    },
+    {
+        "inputHex": "e2808d09e2808c",
+        "reason": "\"<U+200D><U+0009><U+200C>\": a name cannot contain control, text-direction or invisible characters (U+0009)",
+        "escaped": "<U+200D><U+0009><U+200C>"
+    },
+    {
+        "inputHex": "c2a0e2808d",
+        "reason": "\" <U+200D>\": a name cannot consist of joiners (U+200C, U+200D) and blanks only",
+        "escaped": " <U+200D>"
+    },
+    {
+        "inputHex": "7265706f7274f3a081a9f3a081a72e706466",
+        "reason": "\"report<U+E0069><U+E0067>.pdf\": a name cannot contain control, text-direction or invisible characters (U+E0069, U+E0067)",
+        "escaped": "report<U+E0069><U+E0067>.pdf"
+    },
+    {
+        "inputHex": "61e280a8622e747874",
+        "reason": "\"a<U+2028>b.txt\": a name cannot contain control, text-direction or invisible characters (U+2028)",
+        "escaped": "a<U+2028>b.txt"
+    },
+    {
+        "inputHex": "626164c3282e747874",
+        "reason": "a name must be valid UTF-8",
+        "escaped": "bad?(.txt"
+    },
+    {
+        "inputHex": "626164c328",
+        "reason": "a name must be valid UTF-8",
+        "escaped": "bad?("
+    },
+    {
+        "inputHex": "ff",
+        "reason": "a name must be valid UTF-8",
+        "escaped": "?"
+    },
+    {
+        "inputHex": "61e280ae62e280ae63e2808b2e747874",
+        "reason": "\"a<U+202E>b<U+202E>c<U+200B>.txt\": a name cannot contain control, text-direction or invisible characters (U+202E, U+200B)",
+        "escaped": "a<U+202E>b<U+202E>c<U+200B>.txt"
+    },
+    {
+        "inputHex": "4172e2808d636869766520e2808c78",
+        "reason": null,
+        "escaped": "Ar<U+200D>chive <U+200C>x"
+    },
+    {
+        "inputHex": "686561727420e29da4efb88f",
+        "reason": null,
+        "escaped": "heart ❤️"
+    },
+    {
+        "inputHex": "526563686e756e6720e280ae6664702e65786520e28093204dc3a4727a",
+        "reason": "\"Rechnung <U+202E>fdp.exe – März\": a name cannot contain control, text-direction or invisible characters (U+202E)",
+        "escaped": "Rechnung <U+202E>fdp.exe – März"
+    },
+    {
+        "inputHex": "706c61696e",
+        "reason": null,
+        "escaped": "plain"
+    },
+    {
+        "inputHex": "",
+        "reason": null,
+        "escaped": ""
+    },
+    {
+        "inputHex": "20",
+        "reason": null,
+        "escaped": " "
+    },
+    {
+        "inputHex": "4172e2808d6368697665",
+        "reason": null,
+        "escaped": "Ar<U+200D>chive"
+    },
+    {
+        "inputHex": "746167f3a08181206c696e65e280a8",
+        "reason": "\"tag<U+E0041> line<U+2028>\": a name cannot contain control, text-direction or invisible characters (U+E0041, U+2028)",
+        "escaped": "tag<U+E0041> line<U+2028>"
+    },
+    {
+        "inputHex": "4c6f676fe281a66776732e657865",
+        "reason": "\"Logo<U+2066>gvs.exe\": a name cannot contain control, text-direction or invisible characters (U+2066)",
+        "escaped": "Logo<U+2066>gvs.exe"
+    },
+    {
+        "inputHex": "526563686e756e67656ee2808f",
+        "reason": "\"Rechnungen<U+200F>\": a name cannot contain control, text-direction or invisible characters (U+200F)",
+        "escaped": "Rechnungen<U+200F>"
+    },
+    {
+        "inputHex": "64726976657370616365732f7265636f72642d37372f4272616e642f496e766f696365e280ae6664702e657865",
+        "reason": "\"drivespaces/record-77/Brand/Invoice<U+202E>fdp.exe\": a name cannot contain control, text-direction or invisible characters (U+202E)",
+        "escaped": "drivespaces/record-77/Brand/Invoice<U+202E>fdp.exe"
+    },
+    {
+        "inputHex": "64726976657370616365732f7265636f72642d37372f4272616e642f4172e2808b6368697665",
+        "reason": "\"drivespaces/record-77/Brand/Ar<U+200B>chive\": a name cannot contain control, text-direction or invisible characters (U+200B)",
+        "escaped": "drivespaces/record-77/Brand/Ar<U+200B>chive"
+    },
+    {
+        "inputHex": "4272616e642f4172e2808b6368697665",
+        "reason": "\"Brand/Ar<U+200B>chive\": a name cannot contain control, text-direction or invisible characters (U+200B)",
+        "escaped": "Brand/Ar<U+200B>chive"
+    },
+    {
+        "inputHex": "78e2808de280ae79",
+        "reason": "\"x<U+200D><U+202E>y\": a name cannot contain control, text-direction or invisible characters (U+202E)",
+        "escaped": "x<U+200D><U+202E>y"
+    },
+    {
+        "inputHex": "6c696e650d0a627265616b",
+        "reason": "\"line<U+000D><U+000A>break\": a name cannot contain control, text-direction or invisible characters (U+000D, U+000A)",
+        "escaped": "line<U+000D><U+000A>break"
+    },
+    {
+        "inputHex": "e2808de2808b",
+        "reason": "\"<U+200D><U+200B>\": a name cannot contain control, text-direction or invisible characters (U+200B)",
+        "escaped": "<U+200D><U+200B>"
+    }
+]

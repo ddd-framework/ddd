@@ -664,7 +664,9 @@ Bytes and strings the server did not produce are never executed or interpreted a
 (`DDD\Infrastructure\Untrusted`): `RasterImageDecoder` (fixed-format Imagick decode of JPEG/PNG/GIF/WebP/HEIC only),
 `GuardedHttpFetchService` (public-address guard per hop, pinned connect, byte and time caps), `SafeXml`,
 `ContainedPath`, `IsolatedProcess`, `ArchiveInspector`, `UntrustedContentResponseDto` (attachment, `nosniff`,
-`CSP: sandbox`), `ExcelDocument::writeCellValue()` and `Datafilter::sanitizeHtml()` (its HTMLPurifier definition
+`CSP: sandbox`), `UnsafeNameCharacters` (refuses a new name with a control, text-direction or invisible character,
+reason code `NAME_UNSAFE_CHARACTERS`, and writes such characters as `<U+202E>` on lines people read),
+`ExcelDocument::writeCellValue()` and `Datafilter::sanitizeHtml()` (its HTMLPurifier definition
 cache lives in `htmlpurifier` below the kernel cache directory, else the temp directory —
 `Datafilter::findWritablePurifierSerializerPath()` — so a read-only `vendor/` in an image is fine).
 

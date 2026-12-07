@@ -2,6 +2,17 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Added (`DDD\Infrastructure\Untrusted\UnsafeNameCharacters`):** the character rule of names people read (file,
+  folder, drive, connection names, paths), byte-identical to the drive packages' `DriveNode`:
+  `findUnsafeNameCharactersReason($name)` refuses a new name with a C0/C1 control, a text-direction control (U+200E,
+  U+200F, U+061C, U+202A–U+202E, U+2066–U+2069), U+2028/U+2029, an invisible character (U+200B, U+2060, U+FEFF,
+  U+180E) or a tag character (U+E0000–U+E007F), and a name of joiners and blanks only (reason code
+  `UnsafeNameCharacters::REASON_CODE`, `NAME_UNSAFE_CHARACTERS`); `escapeUnsafeNameCharacters($text)` writes those
+  characters and the joiners as `<U+202E>` for consent cards, refusals and lists, and returns a clean line unchanged.
+  Nothing to do; a package that shows or creates names uses it instead of its own copy.
+
 ## 3.62.1
 
 - `app:crons:execute` also handles SIGQUIT like SIGTERM: the official PHP images set `STOPSIGNAL SIGQUIT`, so a runner started as the container command without a shell in front is stopped with SIGQUIT and now closes its running execution as FAILED instead of leaving it to the abandoned-row pass. Nothing to do.

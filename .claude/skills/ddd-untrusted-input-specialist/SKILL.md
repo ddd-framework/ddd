@@ -1,6 +1,6 @@
 ---
 name: ddd-untrusted-input-specialist
-description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from ever being executed or interpreted as code. Covers the 8-point rule and the DDD Infrastructure Untrusted helpers: RasterImageDecoder (pinned Imagick decode, magic-byte allow-list), GuardedHttpFetchService (SSRF-safe fetch, pinned connect, re-checked redirects), SafeXml, ContainedPath (path traversal), IsolatedProcess (argument array, stripped env, timeout), ArchiveInspector (zip bombs), UntrustedContentResponseDto with nosniff and CSP sandbox, ExcelDocument text cells (formula injection), Datafilter sanitizeHtml; the sink scan UntrustedSinkScanTestCase with config/untrusted-sinks-allowlist.php, behaviour tests, the ImageMagick allow-list policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, running a converter, writing an Excel export, the sink scan fails, or Ghostscript is found."
+description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from ever being executed or interpreted as code. Covers the 8-point rule and the DDD Infrastructure Untrusted helpers: RasterImageDecoder (pinned Imagick decode), GuardedHttpFetchService (SSRF-safe fetch, re-checked redirects), SafeXml, ContainedPath (path traversal), IsolatedProcess (stripped env, timeout), ArchiveInspector (zip bombs), UntrustedContentResponseDto with nosniff and CSP sandbox, ExcelDocument text cells (formula injection), Datafilter sanitizeHtml, UnsafeNameCharacters (bidi-spoofed names); the sink scan UntrustedSinkScanTestCase with its allowlist, behaviour tests, the ImageMagick allow-list policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -46,6 +46,31 @@ dimensions).
 | serve foreign bytes | `new UntrustedContentResponseDto($bytes, $serverType, $fileName, $inlineWanted)` or `UntrustedContentHeaders::applyToResponse()` | the stored client type as Content-Type, a raw file name in `Content-Disposition` |
 | a spreadsheet export | `ExcelDocument::fromArray()` / `addSheetFromData()`; own sheets: `ExcelDocument::writeCellValue()`, `createXlsxWriter()` | `$sheet->setCellValue()` / `fromArray()` with user strings |
 | HTML printed raw | `Datafilter::sanitizeHtml($html)` | `sanitizeInput()` for output (it decodes entities back into tags) |
+| a name people read (file, folder, drive, connection, path) | refuse a new name: `UnsafeNameCharacters::findUnsafeNameCharactersReason($name)` (null = fine; reason code `UnsafeNameCharacters::REASON_CODE`); show a name or a line of names: `UnsafeNameCharacters::escapeUnsafeNameCharacters($line)` | a raw name on a consent card, a refusal or a list (`Invoice\u{202E}fdp.exe` reads `Invoiceexe.pdf`) |
+
+### Names people read (`UnsafeNameCharacters`)
+
+A name from outside (a drive item, a connection label, a model's argument) can hold characters that reverse or hide
+text: `Invoice<U+202E>fdp.exe` shows as `Invoiceexe.pdf`, a tag character (U+E0000–U+E007F) is invisible ASCII for a
+model, a name of joiners only shows blank. `UnsafeNameCharacters` (pure, static) carries the one rule:
+
+- `UNSAFE_NAME_CHARACTERS_PATTERN`: refused in a new or changed name — C0/C1 controls and DEL, the text-direction
+  controls U+200E, U+200F, U+061C, U+202A–U+202E, U+2066–U+2069, U+2028/U+2029, the invisible U+200B, U+2060, U+FEFF,
+  U+180E, the tags U+E0000–U+E007F. Allowed: the joiners U+200C/U+200D and the variation selectors U+FE0E/U+FE0F
+  (U+2061–U+2064 are not in the list).
+- `JOINERS_ONLY_NAME_PATTERN`: a name of joiners and blanks only is refused too.
+- `ESCAPED_NAME_CHARACTERS_PATTERN`: what the escape writes visibly — the refused set plus the two joiners.
+- `findUnsafeNameCharactersReason($name): ?string` — the reason (`"Invoice<U+202E>fdp.exe": a name cannot contain
+  control, text-direction or invisible characters (U+202E)`), null for a clean name; invalid UTF-8 is refused. Refuse
+  with the reason code `REASON_CODE` (`NAME_UNSAFE_CHARACTERS`) before any card or provider call. A stored name that
+  breaks the rule stays usable; only a name the caller gives meets it.
+- `escapeUnsafeNameCharacters($text): string` — every escaped character as `<U+XXXX>`; a clean line comes back
+  byte-identical (its hash stays), invalid UTF-8 comes back with the invalid bytes replaced. Escape at display: consent
+  card lines, refusals, lists of names; never the stored name.
+
+The drive packages' `DriveNode` keeps the same rule byte-identically (a parity fixture in Core's tests,
+`tests/Infrastructure/Untrusted/Fixtures/unsafe-name-characters-parity.json`, holds its inputs and results); a package
+that shows or creates names without the drive packages uses `UnsafeNameCharacters`.
 
 Errors: refused content throws `UntrustedContentException` (a 400); a refused image format throws
 `UnsupportedImageFormatException` (an `ImagickException`, so existing "could not decode" handling keeps working).
