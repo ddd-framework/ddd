@@ -16,10 +16,10 @@ use Throwable;
  * This class encodes in JWT parameters and decodes them. It attaches an expiration timestamp that keeps the jwt valid for a slice of time,
  * e.g. during a 2 month period, e.g. january and february
  *
- * KEYS: every JWT is signed and verified with ONE pair, `JWT_HASH_KEY` / `JWT_HASH_METHOD`
+ * KEYS: every JWT is signed and verified with ONE pair, the secret `JWT_HASH_KEY` (env) and the algorithm
+ * `Common.Auth.jwtHashMethod` (config; the env variable `JWT_HASH_METHOD` is its deprecated fallback)
  * ({@see self::getHashKey()}, {@see self::getHashMethod()}) — here and in
- * {@see \DDD\Infrastructure\Services\AuthService::validateJwt()}. These are the only names (the former
- * `AUTH_JWT_HASH_*` pair is no longer read).
+ * {@see \DDD\Infrastructure\Services\AuthService::validateJwt()}. The former `AUTH_JWT_HASH_*` pair is no longer read.
  *
  * Every JWT minted here is signed with the same key, so a token's PURPOSE has to be stated in a claim: a login token
  * carries `tokenType: access` ({@see \DDD\Infrastructure\Services\AuthService::TOKEN_TYPE_ACCESS}) and the bearer
@@ -38,7 +38,10 @@ class JWTPayload
     /** @var string The signing / verification key */
     public const string ENV_HASH_KEY = 'JWT_HASH_KEY';
 
-    /** @var string The signing / verification algorithm, e.g. HS256 */
+    /** @var string The signing / verification algorithm, e.g. HS256: a setting ({@see self::CONFIG_PATH_HASH_METHOD}) */
+    public const string CONFIG_PATH_HASH_METHOD = 'Common.Auth.jwtHashMethod';
+
+    /** @deprecated The legacy env variable of the algorithm: read only while no config sets {@see self::CONFIG_PATH_HASH_METHOD}; removed in the next major */
     public const string ENV_HASH_METHOD = 'JWT_HASH_METHOD';
 
     /** @var string The claim naming the purpose of a purpose token (not `purpose`: plain tokens use that as a parameter) */
@@ -141,13 +144,16 @@ class JWTPayload
     }
 
     /**
-     * The algorithm every JWT is signed and verified with: `JWT_HASH_METHOD`.
+     * The algorithm every JWT is signed and verified with: the setting {@see self::CONFIG_PATH_HASH_METHOD}
+     * (`config/app/Common/Auth.php` → `jwtHashMethod`), else the deprecated env variable `JWT_HASH_METHOD`
+     * ({@see Config::getSetting()}). The key itself ({@see self::getHashKey()}) is a secret and stays an env variable.
      *
      * @return string
      */
     public static function getHashMethod(): string
     {
-        return self::getEnvAsString(self::ENV_HASH_METHOD);
+        $hashMethod = Config::getSetting(self::CONFIG_PATH_HASH_METHOD, self::ENV_HASH_METHOD);
+        return $hashMethod === null || is_bool($hashMethod) ? '' : (string)$hashMethod;
     }
 
     /**

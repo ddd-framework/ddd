@@ -56,6 +56,22 @@ abstract class Cache
         self::CACHE_GROUP_REDIS_SENTINEL => 'REDIS_SENTINEL',
     ];
 
+    /** @var string Dot path of the per-group settings ({@see Config::getSetting()}, `config/app/Common/Cache.php`) */
+    public const string CONFIG_PATH_GROUPS = 'Common.Cache.groups';
+
+    /**
+     * Env index of a setting => its key under `Common.Cache.groups.<group>`. The other indexes (HOST, PORT, DATABASE,
+     * SENTINELS: platform; PASSWORD: secret) stay env variables.
+     * @var string[]
+     */
+    public const array CACHE_SETTING_NAMES_BY_ENV_INDEX = [
+        'CACHE_GROUP' => 'cacheType',
+        'NAMESPACE' => 'namespace',
+        'TTL' => 'defaultTTL',
+        'DIRECTORY' => 'directory',
+        'TIERS' => 'tiers',
+    ];
+
     // Types
 
     /** @var Apc[] */
@@ -113,7 +129,17 @@ abstract class Cache
             'TIERS' => 'tiers',
         ];
         foreach ($allocation as $envIndex => $variableIndex) {
-            if ($envVariable = Config::getEnv("CACHE_{$cacheGroupIndex}_{$envIndex}")) {
+            $legacyEnvName = "CACHE_{$cacheGroupIndex}_{$envIndex}";
+            // settings come from Common.Cache.groups.<group> (the env variable is their deprecated fallback); where
+            // Redis runs and its password stay env variables (platform, secret)
+            $settingName = self::CACHE_SETTING_NAMES_BY_ENV_INDEX[$envIndex] ?? null;
+            $envVariable = $settingName !== null
+                ? Config::getSetting(self::CONFIG_PATH_GROUPS . '.' . $cacheGroup . '.' . $settingName, $legacyEnvName)
+                : Config::getEnv($legacyEnvName);
+            if (is_array($envVariable)) {
+                $envVariable = $envVariable !== [] ? implode(',', array_map('strval', $envVariable)) : null;
+            }
+            if ($envVariable) {
                 if (is_string($envVariable)) {
                     $envVariable = str_replace('%APP_PREFIX%', APP_PREFIX, $envVariable);
                     $envVariable = str_replace('%APP_ROOT_DIR%', APP_ROOT_DIR, $envVariable);

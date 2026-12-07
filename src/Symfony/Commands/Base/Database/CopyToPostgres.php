@@ -97,7 +97,8 @@ class CopyToPostgres extends Command
 
         $targetDbName = (string)$targetConnection->getDatabase();
         $allowPattern = (string)($input->getOption('target-db-allow-pattern')
-            ?: (Config::getEnv('DB_COPY_TARGET_ALLOW_PATTERN') ?: self::DEFAULT_TARGET_DB_ALLOW_PATTERN));
+            ?: (Config::getSetting('Base.Database.copyToPostgresTargetAllowPattern', 'DB_COPY_TARGET_ALLOW_PATTERN')
+                ?: self::DEFAULT_TARGET_DB_ALLOW_PATTERN));
         if (!fnmatch($allowPattern, $targetDbName)) {
             $symfonyStyle->error(
                 "app:db:copy-to-postgres: target database \"$targetDbName\" does not match the allow pattern "

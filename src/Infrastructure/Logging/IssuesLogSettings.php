@@ -148,8 +148,9 @@ class IssuesLogSettings extends ValueObject
     }
 
     /**
-     * The settings from the committed configuration ({@see self::CONFIG_PATH}), each value overridden by its
-     * environment variable when that is set. Release and workspace come from the environment only.
+     * The settings from the committed configuration ({@see self::CONFIG_PATH}); a key it does not set falls back to its
+     * deprecated environment variable, then to the default. Release and workspace come from the environment only
+     * (platform values).
      */
     public static function fromEnvironment(string $defaultPath = ''): static
     {
@@ -245,10 +246,21 @@ class IssuesLogSettings extends ValueObject
         return is_array($committedSettings) ? $committedSettings : [];
     }
 
-    /** The environment variable when set, else the committed value, else null */
+    /**
+     * The committed value (the application's config, its stage file included), else the deprecated legacy env variable
+     * (reported once per process, {@see Config::reportSettingReadFromLegacyEnv()}), else null (the default applies).
+     */
     protected static function readSetting(string $configKey, string $envName): mixed
     {
-        return self::readEnv($envName) ?? static::readCommittedSettings()[$configKey] ?? null;
+        $committedValue = static::readCommittedSettings()[$configKey] ?? null;
+        if ($committedValue !== null && $committedValue !== '') {
+            return $committedValue;
+        }
+        $envValue = self::readEnv($envName);
+        if ($envValue !== null) {
+            Config::reportSettingReadFromLegacyEnv($envName, self::CONFIG_PATH . '.' . $configKey);
+        }
+        return $envValue;
     }
 
     protected static function stringSetting(string $configKey, string $envName): ?string

@@ -136,8 +136,9 @@ class IssuesRegistrySettings extends ValueObject
     }
 
     /**
-     * Each value: its ISSUES_* variable, for Elasticsearch / OpenSearch then the ES_LOGS_* variable (URL as
-     * scheme://host:port, user, password, index, development index), then the committed value, then the default.
+     * Settings: the committed value, then the deprecated ISSUES_* variable (for Elasticsearch / OpenSearch then the
+     * ES_LOGS_* index variables), then the default. Platform values and secrets (URL as scheme://host:port, user,
+     * token, webhook, DSN): the environment first, the committed URL / user as fallback.
      */
     protected static function fromEnvironmentForBackend(string $queryBackend): static
     {
@@ -147,18 +148,32 @@ class IssuesRegistrySettings extends ValueObject
             $queryUrl = (self::readEnv(self::ENV_ES_LOGS_SCHEME) ?? 'https') . '://' . $esLogsHost
                 . ':' . (self::readEnv(self::ENV_ES_LOGS_PORT) ?? '9200');
         }
-        $queryUrl ??= static::stringSetting('queryUrl', self::ENV_QUERY_URL);
+        // the URL is a platform value: its env variable wins, the committed value is the fallback
+        $queryUrl ??= static::readCommittedString('queryUrl');
+        // the user is a secret: environment first
         $fallback = static fn(string $configKey, string $name, string $esLogsName): ?string => self::readEnv($name)
             ?? ($isElasticsearch ? self::readEnv($esLogsName) : null)
-            ?? static::stringSetting($configKey, $name);
+            ?? static::readCommittedString($configKey);
+        // a setting with an ES_LOGS_* alias: committed, then the deprecated ISSUES_* and ES_LOGS_* variables
+        $settingWithEsLogsFallback = static fn(string $configKey, string $name, string $esLogsName): ?string
+            => static::readCommittedString($configKey)
+            ?? self::readLegacyEnv($name, $configKey)
+            ?? ($isElasticsearch ? self::readLegacyEnv($esLogsName, $configKey) : null);
         $committedKeywordSuffix = static::readCommittedSettings()['elasticsearchKeywordSuffix'] ?? null;
+        $legacyKeywordSuffix = is_string($committedKeywordSuffix) ? null : self::readRawEnv(self::ENV_ES_KEYWORD_SUFFIX);
+        if ($legacyKeywordSuffix !== null) {
+            Config::reportSettingReadFromLegacyEnv(
+                self::ENV_ES_KEYWORD_SUFFIX,
+                IssuesLogSettings::CONFIG_PATH . '.elasticsearchKeywordSuffix'
+            );
+        }
         return new static(
             queryBackend: $queryBackend,
             queryUrl: rtrim($queryUrl ?? '', '/'),
             queryUser: $fallback('queryUser', self::ENV_QUERY_USER, self::ENV_ES_LOGS_USER),
             // a secret: environment only
             queryToken: self::readEnv(self::ENV_QUERY_TOKEN) ?? ($isElasticsearch ? self::readEnv(self::ENV_ES_LOGS_PASSWORD) : null),
-            querySelector: $fallback('querySelector', self::ENV_QUERY_SELECTOR, self::ENV_ES_LOGS_INDEX) ?? '',
+            querySelector: $settingWithEsLogsFallback('querySelector', self::ENV_QUERY_SELECTOR, self::ENV_ES_LOGS_INDEX) ?? '',
             queryTenant: static::stringSetting('queryTenant', self::ENV_QUERY_TENANT),
             queryTimeoutSeconds: (int)(static::stringSetting('queryTimeoutSeconds', self::ENV_QUERY_TIMEOUT_SECONDS) ?? 10),
             alertWebhook: self::readEnv(self::ENV_ALERT_WEBHOOK),
@@ -168,11 +183,12 @@ class IssuesRegistrySettings extends ValueObject
             groupExplosionLimit: (int)(static::stringSetting('groupExplosionLimit', self::ENV_GROUP_EXPLOSION_LIMIT) ?? 50),
             jobStaleMinutes: (int)(static::stringSetting('jobStaleMinutes', self::ENV_JOB_STALE_MINUTES) ?? 10),
             collectorSilentMinutes: (int)(static::stringSetting('collectorSilentMinutes', self::ENV_COLLECTOR_SILENT_MINUTES) ?? 60),
-            querySelectorDevelopment: $fallback('querySelectorDevelopment', self::ENV_QUERY_SELECTOR_DEVELOPMENT, self::ENV_ES_LOGS_INDEX_DEV) ?? '',
+            querySelectorDevelopment: $settingWithEsLogsFallback('querySelectorDevelopment', self::ENV_QUERY_SELECTOR_DEVELOPMENT, self::ENV_ES_LOGS_INDEX_DEV) ?? '',
             queryTlsVerify: !in_array(strtolower(static::stringSetting('queryTlsVerify', self::ENV_QUERY_TLS_VERIFY) ?? 'true'), ['0', 'false', 'no', 'off'], true),
             // an explicitly empty suffix is a value: the fields are mapped as keyword
-            elasticsearchKeywordSuffix: self::readRawEnv(self::ENV_ES_KEYWORD_SUFFIX)
-                ?? (is_string($committedKeywordSuffix) ? $committedKeywordSuffix : self::DEFAULT_ES_KEYWORD_SUFFIX),
+            elasticsearchKeywordSuffix: is_string($committedKeywordSuffix)
+                ? $committedKeywordSuffix
+                : ($legacyKeywordSuffix ?? self::DEFAULT_ES_KEYWORD_SUFFIX),
             elasticsearchLocationField: static::stringSetting('elasticsearchLocationField', self::ENV_ES_LOCATION_FIELD) ?? self::DEFAULT_ES_LOCATION_FIELD,
             elasticsearchWorkspaceField: static::stringSetting('elasticsearchWorkspaceField', self::ENV_ES_WORKSPACE_FIELD) ?? self::DEFAULT_ES_WORKSPACE_FIELD,
             // a secret: environment only
@@ -182,16 +198,17 @@ class IssuesRegistrySettings extends ValueObject
         );
     }
 
-    /** ISSUES_QUERY_ENVIRONMENTS (JSON), else the committed map `queryEnvironments` (environment => selector), else null */
+    /** The committed map `queryEnvironments` (environment => selector), else the deprecated ISSUES_QUERY_ENVIRONMENTS (JSON), else null */
     protected static function readQueryEnvironments(): ?IssuesQueryEnvironments
     {
-        if (($queryEnvironmentsJson = self::readEnv(self::ENV_QUERY_ENVIRONMENTS)) !== null) {
+        $committedQueryEnvironments = static::readCommittedSettings()['queryEnvironments'] ?? null;
+        if (is_array($committedQueryEnvironments) && $committedQueryEnvironments !== []) {
+            return IssuesQueryEnvironments::fromSelectorsByEnvironmentName($committedQueryEnvironments);
+        }
+        if (($queryEnvironmentsJson = self::readLegacyEnv(self::ENV_QUERY_ENVIRONMENTS, 'queryEnvironments')) !== null) {
             return IssuesQueryEnvironments::fromJson($queryEnvironmentsJson);
         }
-        $committedQueryEnvironments = static::readCommittedSettings()['queryEnvironments'] ?? null;
-        return is_array($committedQueryEnvironments) && $committedQueryEnvironments !== []
-            ? IssuesQueryEnvironments::fromSelectorsByEnvironmentName($committedQueryEnvironments)
-            : null;
+        return null;
     }
 
     /**
@@ -213,11 +230,34 @@ class IssuesRegistrySettings extends ValueObject
     /** The environment variable when set, else the committed value (a string, number or bool), else null */
     protected static function stringSetting(string $configKey, string $envName): ?string
     {
-        $value = self::readEnv($envName) ?? static::readCommittedSettings()[$configKey] ?? null;
+        $value = static::readCommittedString($configKey);
+        if ($value !== null) {
+            return $value;
+        }
+        return self::readLegacyEnv($envName, $configKey);
+    }
+
+    /** The committed value of a key as a string (a string, number or bool); null when not set, empty or a list */
+    protected static function readCommittedString(string $configKey): ?string
+    {
+        $value = static::readCommittedSettings()[$configKey] ?? null;
         if ($value === null || $value === '' || is_array($value)) {
             return null;
         }
         return is_bool($value) ? ($value ? 'true' : 'false') : (string)$value;
+    }
+
+    /**
+     * A setting's deprecated legacy env variable: its value (reported once per process,
+     * {@see Config::reportSettingReadFromLegacyEnv()}), null when not set.
+     */
+    protected static function readLegacyEnv(string $envName, string $configKey): ?string
+    {
+        $value = self::readEnv($envName);
+        if ($value !== null) {
+            Config::reportSettingReadFromLegacyEnv($envName, IssuesLogSettings::CONFIG_PATH . '.' . $configKey);
+        }
+        return $value;
     }
 
     public function isElasticsearch(): bool

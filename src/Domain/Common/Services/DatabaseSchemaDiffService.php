@@ -901,11 +901,17 @@ class DatabaseSchemaDiffService
             self::DEFAULT_IGNORED_LIVE_TABLES,
             EntityModelGeneratorService::getExcludedSqlTableNames()
         );
-        $envValue = Config::getEnv('DB_DIFF_IGNORED_TABLES');
-        if ($envValue) {
+        // the setting Base.Database.schemaDiffIgnoredTables: a list (a comma list from the legacy env variable)
+        $configuredIgnoredTables = Config::getSetting('Base.Database.schemaDiffIgnoredTables', 'DB_DIFF_IGNORED_TABLES');
+        if ($configuredIgnoredTables) {
             $ignoredLiveTables = array_merge(
                 $ignoredLiveTables,
-                array_filter(array_map('trim', explode(',', (string)$envValue)))
+                array_filter(array_map(
+                    'trim',
+                    is_array($configuredIgnoredTables)
+                        ? array_map('strval', $configuredIgnoredTables)
+                        : explode(',', (string)$configuredIgnoredTables)
+                ))
             );
         }
         return array_values(array_unique($ignoredLiveTables));

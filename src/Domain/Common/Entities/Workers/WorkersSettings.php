@@ -110,16 +110,26 @@ class WorkersSettings extends ValueObject
         return is_array($committedSettings) ? $committedSettings : [];
     }
 
-    /** The environment variable when set, else the committed value, else null */
+    /**
+     * The committed value (the application's config, its stage file included), else the deprecated legacy env variable
+     * `WORKERS_*` (reported once per process, {@see Config::reportSettingReadFromLegacyEnv()}), else null.
+     */
     protected static function readSetting(string $settingName): mixed
     {
+        $committedValue = static::readCommittedSettings()[$settingName] ?? null;
+        if ($committedValue !== null && $committedValue !== '') {
+            return $committedValue;
+        }
         $envName = static::getEnvName($settingName);
         $envValue = Config::getEnv($envName);
         if ($envValue === null || $envValue === '') {
             $processValue = $_SERVER[$envName] ?? getenv($envName);
             $envValue = is_string($processValue) && $processValue !== '' ? $processValue : null;
         }
-        return $envValue ?? static::readCommittedSettings()[$settingName] ?? null;
+        if ($envValue !== null) {
+            Config::reportSettingReadFromLegacyEnv($envName, self::CONFIG_PATH . '.' . $settingName);
+        }
+        return $envValue;
     }
 
     protected static function stringSetting(string $settingName): ?string

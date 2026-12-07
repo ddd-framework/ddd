@@ -38,8 +38,8 @@ class CommittedIssuesRegistrySettings extends IssuesRegistrySettings
 }
 
 /**
- * The issues settings come from the committed configuration; an environment variable overrides a committed value;
- * secrets are read from the environment only.
+ * The issues settings come from the committed configuration; a key it does not set falls back to its (deprecated)
+ * environment variable; secrets are read from the environment only.
  */
 class IssuesCommittedSettingsTest extends TestCase
 {
@@ -48,6 +48,7 @@ class IssuesCommittedSettingsTest extends TestCase
         'ISSUES_LOG_SANITIZE_NUMBER_MIN_DIGITS', 'ISSUES_QUERY_BACKEND', 'ISSUES_QUERY_SELECTOR', 'ISSUES_QUERY_TOKEN',
         'ISSUES_QUERY_ENVIRONMENTS', 'ISSUES_QUERY_SELECTOR_DEVELOPMENT', 'ISSUES_ES_KEYWORD_SUFFIX', 'ISSUES_ES_WORKSPACE_FIELD',
         'ISSUES_ALERT_WEBHOOK', 'ISSUES_SEED_HOURS', 'ES_LOGS_INDEX', 'ES_LOGS_INDEX_DEV', 'ES_LOGS_PASSWORD', 'ES_LOGS_HOST',
+        'ISSUES_LOG_INCLUDE_QUERY', 'ISSUES_JOB_STALE_MINUTES',
     ];
 
     /** @var array<string, mixed> */
@@ -75,7 +76,7 @@ class IssuesCommittedSettingsTest extends TestCase
         }
     }
 
-    public function testTheLogSettingsComeFromTheCommittedConfigurationAndTheEnvironmentOverrides(): void
+    public function testTheLogSettingsComeFromTheCommittedConfigurationAndTheEnvironmentIsTheFallback(): void
     {
         CommittedIssuesLogSettings::$committedSettings = [
             'level' => 'ERROR',
@@ -94,12 +95,15 @@ class IssuesCommittedSettingsTest extends TestCase
         self::assertSame(4096, $committedSettings->maxEventBytes);
         self::assertSame(0, $committedSettings->sanitizeNumberMinDigits);
 
+        // a committed setting wins over its legacy env variable; a key the config leaves out falls back to the env
         $_ENV['ISSUES_LOG_LEVEL'] = 'critical';
         $_ENV['ISSUES_CAPTURE_ENABLED'] = 'true';
-        $overriddenSettings = CommittedIssuesLogSettings::fromEnvironment();
-        self::assertSame('critical', $overriddenSettings->level);
-        self::assertTrue($overriddenSettings->captureEnabled);
-        self::assertSame(['x-', 'x-rc-'], $overriddenSettings->headerPrefixes, 'a value the environment leaves unset stays committed');
+        $_ENV['ISSUES_LOG_INCLUDE_QUERY'] = 'true';
+        $legacySettings = CommittedIssuesLogSettings::fromEnvironment();
+        self::assertSame('error', $legacySettings->level, 'the committed value wins over the env variable');
+        self::assertFalse($legacySettings->captureEnabled, 'the committed value wins over the env variable');
+        self::assertTrue($legacySettings->includeQueryString, 'a key the config leaves out falls back to the env variable');
+        self::assertSame(['x-', 'x-rc-'], $legacySettings->headerPrefixes);
     }
 
     public function testTheRegistrySettingsComeFromTheCommittedConfigurationButSecretsOnlyFromTheEnvironment(): void
@@ -130,10 +134,12 @@ class IssuesCommittedSettingsTest extends TestCase
         $_ENV['ISSUES_QUERY_SELECTOR'] = 'logstash-override-*';
         $_ENV['ISSUES_QUERY_TOKEN'] = 'env-secret';
         $_ENV['ISSUES_QUERY_ENVIRONMENTS'] = '{"prod": "logstash-a-*"}';
-        $overriddenSettings = CommittedIssuesRegistrySettings::fromEnvironment();
-        self::assertSame('logstash-override-*', $overriddenSettings->querySelector);
-        self::assertSame('env-secret', $overriddenSettings->queryToken);
-        self::assertSame(['prod'], $overriddenSettings->getQueryEnvironments()->getNames());
+        $_ENV['ISSUES_JOB_STALE_MINUTES'] = '25';
+        $legacySettings = CommittedIssuesRegistrySettings::fromEnvironment();
+        self::assertSame('logstash-prod-*', $legacySettings->querySelector, 'the committed setting wins over the env variable');
+        self::assertSame('env-secret', $legacySettings->queryToken, 'a secret comes from the environment');
+        self::assertSame(['prod', 'testing'], $legacySettings->getQueryEnvironments()->getNames());
+        self::assertSame(25, $legacySettings->jobStaleMinutes, 'a key the config leaves out falls back to the env variable');
     }
 
     public function testADevelopmentQueryWithoutADevelopmentIndexThrowsInsteadOfReadingProduction(): void

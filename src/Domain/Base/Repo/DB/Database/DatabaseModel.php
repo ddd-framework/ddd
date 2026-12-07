@@ -157,7 +157,7 @@ class DatabaseModel extends ValueObject
 
         $entitySetName = $entitySetReflectionClass?->getClassWithNamespace()->name
             ?? $entityReflectionClass->getClassWithNamespace()->name;
-        return Config::getEnv('DATABASE_TABLE_PREFIX') . $entitySetName;
+        return (string)Config::getSetting('Base.Database.tablePrefix', 'DATABASE_TABLE_PREFIX') . $entitySetName;
     }
 
     /**

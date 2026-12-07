@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace DDD\Tests\Infrastructure\Libs;
 
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Libs\JWTPayload;
 use Firebase\JWT\JWT;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
 /**
- * One key pair signs and verifies every JWT: JWT_HASH_KEY / JWT_HASH_METHOD. The former pair AUTH_JWT_HASH_KEY /
- * AUTH_JWT_HASH_METHOD is never read.
+ * One key pair signs and verifies every JWT: the secret JWT_HASH_KEY and the algorithm Common.Auth.jwtHashMethod (its
+ * legacy env variable JWT_HASH_METHOD is a reported fallback). The former pair AUTH_JWT_HASH_KEY / AUTH_JWT_HASH_METHOD
+ * is never read.
  */
 class JWTPayloadKeyTest extends TestCase
 {
@@ -24,6 +27,7 @@ class JWTPayloadKeyTest extends TestCase
             $this->environmentBefore[$environmentName] = $_ENV[$environmentName] ?? null;
             unset($_ENV[$environmentName]);
         }
+        (new ReflectionProperty(Config::class, 'reportedLegacyEnvNames'))->setValue(null, []);
     }
 
     protected function tearDown(): void
@@ -63,7 +67,9 @@ class JWTPayloadKeyTest extends TestCase
             $this->assertSame(42, JWTPayload::getParametersFromJWT($jwt)['accountId']);
         });
 
-        $this->assertSame([], $deprecations);
+        $this->assertCount(1, $deprecations, 'only the algorithm read from its legacy env variable is reported');
+        $this->assertStringContainsString(JWTPayload::CONFIG_PATH_HASH_METHOD, $deprecations[0]);
+        $this->assertStringNotContainsString('AUTH_JWT', $deprecations[0]);
     }
 
     public function testATokenSignedWithAnotherKeyIsRejected(): void

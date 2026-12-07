@@ -163,7 +163,10 @@ class EntityManagerFactory
             $config ['port'] = Config::getEnv("DB_{$scope}_CONNECTION_HOST_PORT");
         }
         $proxyGenerationMode = AbstractProxyFactory::AUTOGENERATE_FILE_NOT_EXISTS;
-        if ($proxyGenerationConfig = Config::getEnv("DB_{$scope}_DOCTRINE_PROXY_GENERATION_MODE")) {
+        if ($proxyGenerationConfig = Config::getSetting(
+            "Base.Database.scopes.{$scope}.doctrineProxyGenerationMode",
+            "DB_{$scope}_DOCTRINE_PROXY_GENERATION_MODE"
+        )) {
             $proxyGenerationMode = match ($proxyGenerationConfig) {
                 'AUTOGENERATE_FILE_NOT_EXISTS' => AbstractProxyFactory::AUTOGENERATE_FILE_NOT_EXISTS,
                 'AUTOGENERATE_ALWAYS' => AbstractProxyFactory::AUTOGENERATE_ALWAYS,

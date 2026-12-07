@@ -172,7 +172,10 @@ public static function getDefaultLanguageCode(): string
         if (isset(static::$defaultLanguageCode)) {
             return static::$defaultLanguageCode;
         }
-        $languageCode = Config::getEnv('ENTITY_TRANSLATIONS_DEFAULT_LANGUAGE');
+        $languageCode = Config::getSetting(
+            'Base.Translatable.entityTranslationsDefaultLanguageCode',
+            'ENTITY_TRANSLATIONS_DEFAULT_LANGUAGE'
+        );
         if (!$languageCode) {
             $languageCode = 'en';
         }

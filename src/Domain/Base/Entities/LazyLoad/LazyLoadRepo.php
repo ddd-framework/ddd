@@ -78,7 +78,7 @@ class LazyLoadRepo
         if (isset(self::$defaultRepoType)) {
             return self::$defaultRepoType;
         }
-        self::$defaultRepoType = Config::getEnv('LAZYLOAD_DEFAULT_REPO_TYPE');
+        self::$defaultRepoType = (string)(Config::getSetting('Base.LazyLoad.defaultRepoType', 'LAZYLOAD_DEFAULT_REPO_TYPE') ?? self::DB);
         return self::$defaultRepoType;
     }
 

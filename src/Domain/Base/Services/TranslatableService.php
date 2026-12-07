@@ -16,6 +16,9 @@ use DDD\Infrastructure\Services\Service;
  */
 class TranslatableService extends Service
 {
+    /** @var string Dot path of the settings ({@see Config::getSetting()}, `config/app/Base/Translatable.php`) */
+    public const string CONFIG_PATH = 'Base.Translatable';
+
     /** @var EntitySet|null Cached active locales set */
     protected ?EntitySet $activeLocalesSet = null;
 
@@ -27,9 +30,12 @@ class TranslatableService extends Service
         if (isset(Translatable::$fallbackToDefaultLanguageCode)) {
             return Translatable::$fallbackToDefaultLanguageCode;
         }
-        $fallbackToDefaultLanguageCode = Config::getEnv('TRANSLATABLE_FALLBACK_TO_DEFAULT_LANGUAGE_CODE');
+        $fallbackToDefaultLanguageCode = Config::getSetting(
+            self::CONFIG_PATH . '.fallbackToDefaultLanguageCode',
+            'TRANSLATABLE_FALLBACK_TO_DEFAULT_LANGUAGE_CODE'
+        );
         if (isset($fallbackToDefaultLanguageCode)) {
-            Translatable::$fallbackToDefaultLanguageCode = $fallbackToDefaultLanguageCode;
+            Translatable::$fallbackToDefaultLanguageCode = (bool)$fallbackToDefaultLanguageCode;
         } else {
             Translatable::$fallbackToDefaultLanguageCode = false;
         }
@@ -44,9 +50,12 @@ class TranslatableService extends Service
         if (isset(Translatable::$fallbackToNativeValue)) {
             return Translatable::$fallbackToNativeValue;
         }
-        $fallbackToNativeValue = Config::getEnv('TRANSLATABLE_FALLBACK_TO_NATIVE_VALUE');
+        $fallbackToNativeValue = Config::getSetting(
+            self::CONFIG_PATH . '.fallbackToNativeValue',
+            'TRANSLATABLE_FALLBACK_TO_NATIVE_VALUE'
+        );
         if (isset($fallbackToNativeValue)) {
-            Translatable::$fallbackToNativeValue = $fallbackToNativeValue;
+            Translatable::$fallbackToNativeValue = (bool)$fallbackToNativeValue;
         } else {
             Translatable::$fallbackToNativeValue = false;
         }
@@ -61,7 +70,7 @@ class TranslatableService extends Service
         if (isset(Translatable::$defaultLanguageCode)) {
             return Translatable::$defaultLanguageCode;
         }
-        if ($defaultLanguageCode = Config::getEnv('TRANSLATABLE_DEFAULT_LANGUAGE_CODE')) {
+        if ($defaultLanguageCode = Config::getSetting(self::CONFIG_PATH . '.defaultLanguageCode', 'TRANSLATABLE_DEFAULT_LANGUAGE_CODE')) {
             Translatable::$defaultLanguageCode = $defaultLanguageCode;
         } else {
             Translatable::$defaultLanguageCode = Translatable::DEFAULT_LANGUAGE_CODE;
@@ -78,8 +87,8 @@ class TranslatableService extends Service
         if (isset(Translatable::$activeLanguageCodes)) {
             return Translatable::$activeLanguageCodes;
         }
-        if ($activeLanguageCodes = Config::getEnv('TRANSLATABLE_ACTIVE_LANGUAGE_CODES')) {
-            Translatable::$activeLanguageCodes = explode(',', $activeLanguageCodes);
+        if ($activeLanguageCodes = static::getListSetting('activeLanguageCodes', 'TRANSLATABLE_ACTIVE_LANGUAGE_CODES')) {
+            Translatable::$activeLanguageCodes = $activeLanguageCodes;
             return Translatable::$activeLanguageCodes;
         }
         // not configured: no active language codes (reading the uninitialized static raised an Error)
@@ -95,8 +104,8 @@ class TranslatableService extends Service
         if (isset(Translatable::$activeLocales)) {
             return Translatable::$activeLocales;
         }
-        if ($activeLocales = Config::getEnv('TRANSLATABLE_ACTIVE_LOCALES')) {
-            Translatable::$activeLocales = explode(',', $activeLocales);
+        if ($activeLocales = static::getListSetting('activeLocales', 'TRANSLATABLE_ACTIVE_LOCALES')) {
+            Translatable::$activeLocales = $activeLocales;
             return Translatable::$activeLocales;
         }
         // not configured: no active locales (reading the uninitialized static raised an Error)
@@ -104,7 +113,7 @@ class TranslatableService extends Service
     }
 
     /**
-     * Returns the set of active locales as an EntitySet, built from the TRANSLATABLE_ACTIVE_LOCALES env config.
+     * Returns the set of active locales as an EntitySet, built from the setting `Base.Translatable.activeLocales`.
      * Cached after first call. Override in application-level service if Locale entity differs.
      * @return EntitySet|null
      */
@@ -129,7 +138,7 @@ class TranslatableService extends Service
         if (isset(Translatable::$defaultWritingStyle)) {
             return Translatable::$defaultWritingStyle;
         }
-        if ($defaultWritingStyle = Config::getEnv('TRANSLATABLE_DEFAULT_WRITING_STYLE')) {
+        if ($defaultWritingStyle = Config::getSetting(self::CONFIG_PATH . '.defaultWritingStyle', 'TRANSLATABLE_DEFAULT_WRITING_STYLE')) {
             Translatable::$defaultWritingStyle = $defaultWritingStyle;
         } else {
             Translatable::$defaultWritingStyle = Translatable::DEFAULT_WRITING_STYLE;
@@ -310,5 +319,23 @@ class TranslatableService extends Service
             $translation = $translationKey;
         }
         return Translatable::replacePlaceholders($translation, $placeholders);
+    }
+
+    /**
+     * A list setting of `Base.Translatable`: a list in the config, a comma list in the legacy env variable.
+     *
+     * @return string[]
+     */
+    protected static function getListSetting(string $settingName, string $legacyEnvName): array
+    {
+        $configuredValue = Config::getSetting(self::CONFIG_PATH . '.' . $settingName, $legacyEnvName);
+        if ($configuredValue === null || $configuredValue === '' || is_bool($configuredValue)) {
+            return [];
+        }
+        $listItems = is_array($configuredValue) ? $configuredValue : explode(',', (string)$configuredValue);
+        return array_values(array_filter(
+            array_map(static fn(mixed $listItem): string => trim((string)$listItem), $listItems),
+            static fn(string $listItem): bool => $listItem !== ''
+        ));
     }
 }

@@ -84,7 +84,7 @@ class DDDService
     /** Committed release step in percent of the memory limit (`config/app/Base/Repo.php`, under `database`) */
     public const string MEMORY_RELEASE_STEP_PERCENT_CONFIG_KEY = 'Base.Repo.database.memoryReleaseStepPercentOfLimit';
 
-    /** Environment variable that overrides the committed release step */
+    /** @deprecated Legacy env variable of the release step: read only while no config sets the key; removed in the next major */
     public const string MEMORY_RELEASE_STEP_PERCENT_ENV_NAME = 'DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT';
 
     /** @var int|null Usage noted after the last release that left the usage above the threshold; null = none */
@@ -620,9 +620,9 @@ class DDDService
     }
 
     /**
-     * The release step in percent of the memory limit: the environment variable
-     * {@see self::MEMORY_RELEASE_STEP_PERCENT_ENV_NAME}, else the committed
-     * {@see self::MEMORY_RELEASE_STEP_PERCENT_CONFIG_KEY} (`config/app/Base/Repo.php`, under `database`), else
+     * The release step in percent of the memory limit: the setting {@see self::MEMORY_RELEASE_STEP_PERCENT_CONFIG_KEY}
+     * (`config/app/Base/Repo.php`, under `database`), else the deprecated env variable
+     * {@see self::MEMORY_RELEASE_STEP_PERCENT_ENV_NAME} ({@see Config::getSetting()}), else
      * {@see self::DEFAULT_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT}. Read once per process; a value that is not a positive
      * number falls back to the default.
      *
@@ -633,10 +633,10 @@ class DDDService
         if (self::$memoryReleaseStepPercentOfLimit !== null) {
             return self::$memoryReleaseStepPercentOfLimit;
         }
-        $configuredPercent = Config::getEnv(self::MEMORY_RELEASE_STEP_PERCENT_ENV_NAME);
-        if ($configuredPercent === null || $configuredPercent === '' || $configuredPercent === false) {
-            $configuredPercent = Config::get(self::MEMORY_RELEASE_STEP_PERCENT_CONFIG_KEY);
-        }
+        $configuredPercent = Config::getSetting(
+            self::MEMORY_RELEASE_STEP_PERCENT_CONFIG_KEY,
+            self::MEMORY_RELEASE_STEP_PERCENT_ENV_NAME
+        );
         self::$memoryReleaseStepPercentOfLimit = is_numeric($configuredPercent) && (float)$configuredPercent > 0
             ? (float)$configuredPercent
             : self::DEFAULT_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT;
@@ -714,7 +714,10 @@ class DDDService
     public function getDefaultAccountForCliOperations(): ?Account
     {
         $this->deactivateEntityRightsRestrictions();
-        $account = Account::byId(Config::getEnv('CLI_DEFAULT_ACCOUNT_ID_FOR_CLI_OPERATIONS'));
+        $account = Account::byId(Config::getSetting(
+            'Common.Cli.defaultAccountIdForCliOperations',
+            'CLI_DEFAULT_ACCOUNT_ID_FOR_CLI_OPERATIONS'
+        ));
         $this->restoreEntityRightsRestrictionsStateSnapshot();
         return $account;
     }

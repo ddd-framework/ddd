@@ -701,12 +701,12 @@ abstract class DatabaseRepoEntity extends RepoEntity
                 // create new entity
                 $mapped = $this->mapToRepository($entity);
                 if ($mapped) {
-                    // DB_USE_READ_AFTER_WRITE controls whether the entity is re-read from DB after upsert
+                    // the setting Base.Database.useReadAfterWrite (legacy env DB_USE_READ_AFTER_WRITE) controls whether the entity is re-read from DB after upsert
                     // to capture DB-generated values (generated columns, JSON_MERGE_PATCH results, timestamps).
                     // When enabled, the upsert + reload are wrapped in a transaction to guarantee
                     // read-after-write consistency in ProxySQL + Galera setups with connection multiplexing,
                     // where the SELECT could otherwise be routed to a stale replica.
-                    $useReadAfterWrite = self::extractBool(Config::getEnv('DB_USE_READ_AFTER_WRITE') ?? false);
+                    $useReadAfterWrite = self::extractBool(Config::getSetting('Base.Database.useReadAfterWrite', 'DB_USE_READ_AFTER_WRITE') ?? false);
                     $connection = $entityManager->getConnection();
                     $startedTransaction = false;
                     if ($useReadAfterWrite && $entityId && !$connection->isTransactionActive()) {
