@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.62.1
 
 - `app:crons:execute` also handles SIGQUIT like SIGTERM: the official PHP images set `STOPSIGNAL SIGQUIT`, so a runner started as the container command without a shell in front is stopped with SIGQUIT and now closes its running execution as FAILED instead of leaving it to the abandoned-row pass. Nothing to do.
 
