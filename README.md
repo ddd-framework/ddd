@@ -624,7 +624,12 @@ vendor/bin/ddd-knowledge-check release    # before the tag: check, and knowledge
   protected members, magic methods (`__…`), members a parent declares (extended class, interface, used trait; built-in
   interfaces such as `JsonSerializable` too), members of a class in a new file (the class counts) and of a renamed
   class (no counterpart at the tag), console command classes. A coverage exception of a class (`*RequestDto`) leaves
-  its members out too; a member alone is left out by its symbol (`FooState::*`, `Foo::$internalFlag`).
+  its members out too; a member alone is left out by its symbol (`FooState::*`, `Foo::$internalFlag`). The default
+  exception `DB*` therefore leaves out the members of every class whose name starts with `DB`. A trait's member is
+  named by the trait (`FooTrait::method()`), not by a class that uses it. Parents resolve by short name: a parent
+  imported under an alias (`use Base\Thing as BaseThing`) is not followed, so an override of its method counts as new;
+  a member moved from a parent down into the class counts as new too. A file renamed together with its class (git
+  rename detection) counts neither the class nor its members; name the new class anyway.
   Internals: `KnowledgeGit::findFilesChangedSince()` lists the changed and renamed files, `KnowledgePhpReader` reads
   the declarations, parents resolve through `KnowledgeCodeIndex::findFilesOfName()` (that index, built on first need,
   is `KnowledgeCoverage::$knowledgeCodeIndex` and serves the consistency check too); the members found are

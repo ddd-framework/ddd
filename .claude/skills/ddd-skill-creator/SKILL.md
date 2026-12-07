@@ -111,7 +111,8 @@ Spec-portable fields (survive packaging/upload): `name`, `description`, `license
 4. Run `vendor/bin/ddd-knowledge-check` (`bin/ddd-knowledge-check` in Core) in the package root. The release gate reads
    every skill: each inline code span outside fenced blocks that names a class, a member (`Class::method()`,
    `Class::$property`, `Class::CONSTANT`) or an `app:` command must exist in the package or its dependencies, every
-   relative link must lead to a file, and every public symbol new since the last tag must be named somewhere. A made-up
+   relative link must lead to a file, and every public symbol new since the last tag must be named somewhere (new
+   classes, and new public members of existing classes as `Class::method()`, `Class::$property`, `Class::CONSTANT`). A made-up
    example name goes into a fenced block, or into `consistencyExceptions` of `knowledge-check.json` with its reason.
    Rules: README › "Knowledge check of packages (release gate)".
 

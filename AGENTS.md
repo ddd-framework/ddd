@@ -928,7 +928,7 @@ These hold for every package of the framework (Core, the modules, the npm packag
    (skill `ddd-composer-update-version` › "Applications: exact pins, freezes, hotfixes").
 9. **No tag before the knowledge is complete.** A feature changes its skill, reference or README in the same change;
    before the tag a knowledge pass by a session that did not build the change fills in `knowledge-check.md`, and
-   `vendor/bin/ddd-knowledge-check release` passes (new public symbols named by the knowledge, every named symbol
+   `vendor/bin/ddd-knowledge-check release` passes (new public symbols — classes, commands, exports and new public members of existing classes — named by the knowledge, every named symbol
    and link exists). `ddd-knowledge-check` runs in the CI of every package; red means no tag. Skill
    `ddd-composer-update-version` › "Step 5a: Knowledge gate".
 

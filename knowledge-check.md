@@ -1,77 +1,94 @@
-# Knowledge check 3.61.0
+# Knowledge check 3.62.0
 
-Version: 3.61.0
-Since: v3.60.0
+Version: 3.62.0
+Since: v3.61.0
 
 ## Changelog entries
 
-- **Added:** `Cache::canHoldLocks()` and `Cache::canCount()` — whether the cache serves locks / atomic counters in this
-  process; false for PhpFiles and for APCu switched off (`apc.enable_cli=0`, the CLI default). — `ddd-service-specialist`
-  › Caching › "Atomic counters and locks" (ask first, the CLI default, which backend answers what); `AGENTS.md` ›
-  Caching; covered by `tests/Infrastructure/Cache/CacheCapabilitiesTest.php`
-- **Added:** `Cache::isGroupConfigured($cacheGroup)`. — `ddd-service-specialist` › Caching (bullet and example);
-  `AGENTS.md` › Caching; covered by `CacheCapabilitiesTest::testIsGroupConfiguredAnswersFromTheGroupsSettings()`
-- **Changed (behaviour):** APCu off → `Apc` lock and counter calls throw `CacheCapabilityUnavailableException` instead of
-  null / 0; `deleteCounter()` a no-op. — `ddd-service-specialist` › Caching (what was answered before, what throws now);
-  CHANGELOG Unreleased (what an application must do); the docblocks of `Cache` and `Apc`; covered by
-  `CacheCapabilitiesTest` (seam `Apc::isApcuEnabled()`, and a PHP process with `-d apc.enable_cli=0`)
-- **Changed:** a Chain skips an APCu tier that is off when it picks its counter or lock tier. — `ddd-service-specialist`
-  › Caching (Chain bullet); `Chain` class docblock; covered by the `testAChain*` cases of `CacheCapabilitiesTest`
-- **Changed:** `ApcRedisSyncingQuotaConsumer` counts on the cluster store when APCu is off. — class docblock; CHANGELOG
-  Unreleased; covered by `CacheCapabilitiesTest::testTheSyncingQuotaCountsOnTheClusterStoreWhenApcuIsOff()`
+- **Changed (`ddd-knowledge-check`):** coverage also counts public members new since the tag on classes the tag had —
+  public methods, public properties (promoted constructor properties included), public constants and enum cases, read
+  from the sources (no class loaded). — README › "Knowledge check of packages (release gate)" › "new members" (what
+  counts, how a member is named, what is left out, the known limits: `DB*` default exception, trait members, aliased
+  parents, members moved down, renamed classes); `ddd-composer-update-version` › "Step 5a: Knowledge gate" (gate
+  bullet); `ddd-skill-creator` › validation step 4; `AGENTS.md` › Release Rules 9 and Key Files (the new reader
+  classes); CHANGELOG Unreleased (what a package does, the changed summary line); covered by
+  `tests/Tools/Knowledge/KnowledgeCoverageMembersTest.php`
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `CacheCapabilityUnavailableException` | src/Infrastructure/Cache/CacheCapabilityUnavailableException.php | .claude/skills/ddd-service-specialist/SKILL.md |
-| `Cache::canCount()`, `canHoldLocks()`, `isGroupConfigured()` | src/Infrastructure/Cache/Cache.php | `ddd-service-specialist` › Caching; `AGENTS.md` › Caching; CHANGELOG Unreleased |
-| `Apc::isApcuEnabled()` | src/Infrastructure/Cache/Apc.php | class docblock (the seam of the tests); `CacheCapabilitiesTest` |
-| `CacheCapabilityUnavailableException::CAPABILITY_COUNTERS`, `CAPABILITY_LOCKS`, `forApcuDisabled()` | src/Infrastructure/Cache/CacheCapabilityUnavailableException.php | class docblock |
+| `KnowledgeCodeIndex::findFilesOfName()` | tools/Knowledge/KnowledgeCodeIndex.php | README.md |
+| `KnowledgeCoverage::$knowledgeCodeIndex` | tools/Knowledge/KnowledgeCoverage.php | README.md |
+| `KnowledgeCoverage::$newMemberSymbols` | tools/Knowledge/KnowledgeCoverage.php | README.md |
+| `KnowledgeGit::findFilesChangedSince()` | tools/Knowledge/KnowledgeGit.php | README.md |
+| `KnowledgePhpClass` | tools/Knowledge/KnowledgePhpClass.php | AGENTS.md |
+| `KnowledgePhpClasses` | tools/Knowledge/KnowledgePhpClasses.php | AGENTS.md |
+| `KnowledgePhpReader` | tools/Knowledge/KnowledgePhpReader.php | AGENTS.md |
 
 Removed symbols: none.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change; read `git diff v3.60.0..HEAD` (`Cache`, `Apc`, `Chain`,
-  `RedisAtomicCounterTrait`, `CacheCapabilityUnavailableException`, `ApcRedisSyncingQuotaConsumer`,
-  `InMemoryRedisSentinelCache`, `CacheCapabilitiesTest`, the skill, `AGENTS.md`, the changelog) and every call of
-  `acquireLock()`, `refreshLock()`, `releaseLock()`, `increment()`, `decrement()`, `getCounter()` in the `src/` of the
-  DDD modules, deciding for each whether it catches the new exception or loses a degrade path.
-- Skills new or updated, their `description` triggers: `ddd-service-specialist` updated in the body (ask first,
-  the CLI default, a fallback that catches only `BadMethodCallException`, a caller that runs without the lock, the
-  two stores of an `apc,redis` Chain); its description already names "Cache locks" and is at the 1024-character limit,
-  so it stays unchanged.
-- References and READMEs updated: CHANGELOG Unreleased gained the two caller patterns to look for (null read as "held,
-  skip"; a fallback catching only `BadMethodCallException`) and the two stores of an `apc,redis` Chain counter;
-  `AGENTS.md` › Caching names the exception as a `RuntimeException`, not a `BadMethodCallException`. No README section
-  covers cache locks.
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): the 3.14.0 note in
-  `ddd-composer-update-version` › `references/ddd-3.0-migration.md` now points to the 3.61.0 behaviour (throw, Chain
-  skip, ask `canHoldLocks()` / `canCount()`). No symbol renamed or removed. Packages that ship their own probe (a test
-  lock or test increment: ddd-agents connections, voice lease, activity lines; ddd-clouddrive-server ingest dispatch;
-  ddd-site-insights budgets) keep working and can drop it in their next release; the activity-lines narration of
-  ddd-agents needs a patch (its `acquireLock()` sits in the try of the whole narration, so a refused cache now skips the
-  narration instead of narrating without the lock).
+- Checked by: a fresh session that did not build the change; read `git diff v3.61.0..HEAD` (`KnowledgePhpReader`,
+  `KnowledgePhpClass`, `KnowledgePhpClasses`, `KnowledgeCoverage`, `KnowledgeGit`, `KnowledgeCodeIndex`, the command
+  line, the autoload list, `KnowledgeCoverageMembersTest`, README, `AGENTS.md`, the skill, the changelog); ran the
+  reader over hand-made sources (property hooks, trait conflict blocks, several properties in one statement, enums
+  with `implements`, interpolated strings, closures and anonymous classes in bodies, keyword method names, promoted
+  and asymmetric-visibility parameters, conditional declarations, heredocs, a syntax error, a 20 000-method file:
+  0.09 s); built a scratch package with a tag to probe aliased parents, built-in interfaces, members moved between
+  parent and child, a namespace move and a class rename; ran the bin of this checkout as plain PHP (no package
+  autoloader) against six module checkouts with their previous tags.
+- Skills new or updated, their `description` triggers: `ddd-composer-update-version` updated in the body (Step 5a gate
+  bullet, by the change); `ddd-skill-creator` updated in the body (validation step 4 names members). Both descriptions
+  already name the knowledge check ("the knowledge check fails", "ddd-knowledge-check (named symbols and links must
+  exist)"); unchanged.
+- References and READMEs updated: README › "new members" gained the limits a package meets in practice (the `DB*`
+  default exception covers members of every `DB…` class, trait members are named by the trait, an aliased parent is
+  not followed, a member moved down counts, a renamed class counts neither as class nor by its members); CHANGELOG
+  Unreleased gained the adoption notes (a package at its tag sees nothing until its next change, run `coverage` first,
+  trait members, aliased parents, the new summary line); `AGENTS.md` › Release Rules 9 names members.
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no symbol renamed or
+  removed. Every place that described coverage as "new classes" now names members (README, `AGENTS.md`, both skills).
+  Packages that link here: none restate the coverage rule; they run the bin from Core.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "Our Messenger worker never takes the import lock, `acquireLock()` always answers null" → `ddd-service-specialist`
-     › Caching; answer: APCu is off on the CLI (`apc.enable_cli=0`); since 3.61.0 it throws
-     `CacheCapabilityUnavailableException`; check `canHoldLocks()` and use a Redis group or set `apc.enable_cli=1`.
-  2. "How does a package tell whether a Redis cache group exists?" → `ddd-service-specialist` › Caching; answer:
-     `Cache::isGroupConfigured(Cache::CACHE_GROUP_REDIS)`.
-  3. "After the update our cron fails with 'locks are unavailable in this process'" → CHANGELOG 3.61.0 /
-     `ddd-service-specialist` › Caching; answer: it ran on the `apc` group with APCu off and did nothing on every run
-     before; configure the `redis` group (or `apc.enable_cli=1`), or ask `canHoldLocks()` and run without the lock.
+  1. "After updating mgamadeus/ddd our module's CI fails with `not named: FooService::bar()` though we added no class"
+     → `ddd-composer-update-version` › Step 5a (and README › "Knowledge check of packages"); answer: coverage now
+     counts new public members of existing classes; name `FooService::bar()` in a skill or README, or list it under
+     `coverageExceptions` with a reason (`FooService::*` or the class pattern).
+  2. "How do I leave the new constants of a wording class out of the knowledge gate?" → `ddd-skill-creator` step 4 /
+     README › `knowledge-check.json`; answer: a `coverageExceptions` entry with a reason, by member symbol
+     (`FooState::*`) or by class, which takes its members with it.
+
+## Module try-out (read-only, this checkout's bin, previous tag of each module)
+
+| Module, since | New symbols (members) | Named | Left out | Not named | Verdict |
+|---|---|---|---|---|---|
+| CloudDrive, v0.15.0 | 2 (2) | 1 | 0 | 1 | correct (`isConnectionGrantRevoked()` is new and public) |
+| CloudDrive, v0.14.0 | 16 (16) | 8 | 2 | 6 | correct (new public constants and methods of services) |
+| AgentSandbox, v0.8.9 | 0 (0) | 0 | 0 | 0 | correct (one changed line, no new member) |
+| SiteInsights, v0.1.0-rc.6 | 21 (16) | 3 | 0 | 18 | correct; 3 of the 18 are npm exports, counted before too |
+| Browser, v0.8.0 | 49 (46) | 19 | 0 | 30 | correct; mostly public wording constants and helpers of one service |
+| AI, v3.8.1 | 11 (5) | 5 | 2 | 4 | correct (two model constants, two methods) |
+| CloudDriveServer, v0.4.0 | 31 (29) | 14 | 0 | 17 | correct; includes public static helpers of a schema command helper class |
+
+Spot-checked against `git diff` of each module: every reported member is declared public now and was not at the tag;
+no inherited member was reported. Each run took under 2 s. The module that has uncommitted work was not run.
 
 ## Open points
 
-- Decision: throw rather than keep null / 0. A null from `acquireLock()` with APCu off meant "held" forever (the
-  protected work never ran, waits ran into their timeout) and `getCounter()` 0 made a rate window look empty;
-  `increment()` already threw a `RuntimeException`, which the new exception extends. No Core caller takes locks; Core's
-  one counter caller (`ApcRedisSyncingQuotaConsumer`) checks `canCount()` first. Callers in packages and applications
-  that run on the CLI with the `apc` group see the exception instead of a silent null: the changelog names the step.
-- Package impact (knowledge pass): no module call site crashes where it worked before. Every probe catches
-  `Throwable`. ddd-agents' activity-lines narration skips the narration instead of narrating without the lock (patch:
-  ask `canHoldLocks()` before `acquireLock()`). The ddd-clouddrive client's feed and outbox commands and the
-  ddd-agent-sandbox locks fail loudly on a cache with APCu off and no `redis` group, where before they did nothing or
-  waited until their timeout. The throw stays the default; no opt-in.
+- Not blocking: a class renamed together with its file (git rename detection) counts neither as a new class nor by its
+  members — `KnowledgeGit::findFilesAddedSince()` (`tools/Knowledge/KnowledgeGit.php:29`) leaves renamed files out, and
+  the member pass finds no counterpart. The class half predates 3.62.0; documented in README.
+- Not blocking: parents resolve by short name only (`KnowledgePhpClass::addParentName()`,
+  `tools/Knowledge/KnowledgePhpClass.php:25`): an aliased import is not followed (an override counts as new), and a
+  same-named class elsewhere in `vendor/` can hide a member. Documented in README.
+- Not blocking: a built-in interface is asked by reflection only when no file of that short name exists
+  (`tools/Knowledge/KnowledgeCoverage.php:182`); a vendor file named like the interface, or a PascalCase string literal
+  of the same name in the package, makes its implementation count as new.
+- Not blocking: a trait alias (`T::foo as public bar`) in a conflict block is not read; the new method `bar()` is not
+  counted. A member moved from a parent down into a class counts as new.
+- Not blocking: the default exception `DB*` (`tools/Knowledge/KnowledgeSettings.php:35`) now also leaves out the new
+  members of framework classes such as `DBEntity` and `DBEntitySet`, not only of generated models and DB repositories.
+- Adoption: modules carry real knowledge debt once they change again (Browser 30, SiteInsights 15 members, CloudDrive
+  6 since their previous tags); each next release has to name them or list them with a reason.

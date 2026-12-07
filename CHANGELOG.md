@@ -12,7 +12,11 @@ Notes on what applications must do after an upgrade. Every release is described 
   `ddd-knowledge-check` (CI, `release`) may report new findings `not named: Class::member`. Name each member in a
   skill, reference or README (`Class::method()` or `Class::method`, `Class::$property`, `Class::CONSTANT`), or list
   it with its reason under `coverageExceptions` in `knowledge-check.json` — a member by its symbol
-  (`FooState::*`), or a whole class, which takes its members with it (`*RequestDto`).
+  (`FooState::*`), or a whole class, which takes its members with it (`*RequestDto`). A package still at its tag
+  sees nothing until its next change; `ddd-knowledge-check coverage` lists the findings before the release. A trait's
+  member is named by the trait (`FooTrait::method()`); an override in a class whose parent is imported under an alias
+  (`use … as …`) counts as new — name it or leave it out. The summary line now reads
+  `N new symbols (M of them members of classes the tag had), …`.
 
 ## 3.61.0
 
