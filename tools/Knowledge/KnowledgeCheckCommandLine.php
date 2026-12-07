@@ -12,8 +12,8 @@ use Throwable;
  * `vendor/bin/ddd-knowledge-check`: the knowledge gate of a package release.
  *
  * - `check` (default): `coverage` and `consistency`; exit 1 on a finding. Runs in the package's CI.
- * - `coverage`: every public symbol new since the last `v*` tag (or `--since <ref>`) is named by a skill, a reference
- *   or a README, or left out with a reason in `knowledge-check.json` ({@see KnowledgeCoverage}).
+ * - `coverage`: every public symbol new since the last `v*` tag (or `--since <ref>`) — new classes, commands and npm
+ *   exports, and new public members of classes the tag had — is named by a skill, a reference or a README, or left out with a reason in `knowledge-check.json` ({@see KnowledgeCoverage}).
  * - `consistency`: every symbol and relative link the knowledge names exists ({@see KnowledgeConsistency}).
  * - `report`: writes `knowledge-check.md` for the release: the version, the changelog entries, every new symbol with
  *   where the knowledge names it, and the knowledge pass to fill in (skills new or updated, trigger questions).
@@ -90,7 +90,8 @@ class KnowledgeCheckCommandLine
             }
         }
         if (in_array($mode, ['check', 'consistency', 'release'], true)) {
-            $knowledgeConsistency = KnowledgeConsistency::fromPackage($packageRoot, $knowledgeSettings, $knowledgeText, KnowledgeCodeIndex::fromPackageRoot($packageRoot));
+            $knowledgeCodeIndex = $knowledgeCoverage?->knowledgeCodeIndex ?? KnowledgeCodeIndex::fromPackageRoot($packageRoot);
+            $knowledgeConsistency = KnowledgeConsistency::fromPackage($packageRoot, $knowledgeSettings, $knowledgeText, $knowledgeCodeIndex);
             $isPassing = $this->writeConsistency($knowledgeConsistency, $knowledgeSettings) && $isPassing;
         }
         if ($mode === 'report') {
@@ -109,9 +110,10 @@ class KnowledgeCheckCommandLine
     protected function writeCoverage(KnowledgeCoverage $knowledgeCoverage, KnowledgeSettings $knowledgeSettings): bool
     {
         $this->writeLine(sprintf(
-            'coverage since %s: %d new symbols, %d named by the knowledge, %d left out with a reason, %d not named',
+            'coverage since %s: %d new symbols (%d of them members of classes the tag had), %d named by the knowledge, %d left out with a reason, %d not named',
             $knowledgeCoverage->sinceRef,
             $knowledgeCoverage->newSymbols->count(),
+            $knowledgeCoverage->newMemberSymbols->count(),
             $knowledgeCoverage->coveredSymbols->count(),
             $knowledgeCoverage->excludedSymbols->count(),
             $knowledgeCoverage->uncoveredSymbols->count()

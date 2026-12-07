@@ -87,6 +87,12 @@ class KnowledgeCodeIndex
             || trait_exists($name, false) || enum_exists($name, false);
     }
 
+    /** @return string[] The files whose base name or declarations give the name (absolute paths) */
+    public function findFilesOfName(string $name): array
+    {
+        return $this->filesByName[$name] ?? [];
+    }
+
     public function hasNamespace(string $namespace): bool
     {
         return isset($this->namespaces[rtrim($namespace, '\\')]);

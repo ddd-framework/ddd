@@ -32,6 +32,26 @@ class KnowledgeGit
         return array_values(array_unique($addedFiles));
     }
 
+    /**
+     * Files below `$directory` that existed at `$sinceRef` and are changed since (committed, staged or in the working
+     * tree), renamed files included.
+     *
+     * @return KnowledgeSymbols The current path of each file, with its path at the ref as the origin
+     */
+    public function findFilesChangedSince(string $sinceRef, string $directory): KnowledgeSymbols
+    {
+        $changedFiles = new KnowledgeSymbols();
+        foreach ($this->splitLines($this->runGit(['diff', '--name-status', '-M', '--diff-filter=MR', $sinceRef, '--', $directory])) as $statusLine) {
+            $statusParts = explode("\t", $statusLine);
+            if (count($statusParts) === 2) {
+                $changedFiles->addSymbol($statusParts[1], $statusParts[1]);
+            } elseif (count($statusParts) === 3) {
+                $changedFiles->addSymbol($statusParts[2], $statusParts[1]);
+            }
+        }
+        return $changedFiles;
+    }
+
     /** The content of a file at a ref; null when the file did not exist there */
     public function findFileContentAt(string $ref, string $relativePath): ?string
     {

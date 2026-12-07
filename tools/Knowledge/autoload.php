@@ -8,7 +8,8 @@ declare(strict_types=1);
 
 foreach ([
     'KnowledgeSymbols', 'KnowledgeExceptions', 'KnowledgeSettings', 'KnowledgeDirectoryFilter', 'KnowledgeText',
-    'KnowledgeGit', 'KnowledgeCoverage', 'KnowledgeCodeIndex', 'KnowledgeConsistency', 'KnowledgeCheckCommandLine',
+    'KnowledgeGit', 'KnowledgePhpClass', 'KnowledgePhpClasses', 'KnowledgePhpReader',
+    'KnowledgeCoverage', 'KnowledgeCodeIndex', 'KnowledgeConsistency', 'KnowledgeCheckCommandLine',
 ] as $knowledgeClassName) {
     require_once __DIR__ . '/' . $knowledgeClassName . '.php';
 }

@@ -153,7 +153,10 @@ No version is tagged before its knowledge is complete. In order:
 3. **Trigger questions:** 1–2 typical questions per feature; a fresh session must pick the right skill. The questions
    and the skill picked go into `knowledge-check.md`.
 4. **Gate:** `vendor/bin/ddd-knowledge-check release` passes — every public symbol new since the last tag is named by
-   the knowledge (or left out with a reason in `knowledge-check.json`), every symbol and link the knowledge names
+   the knowledge (or left out with a reason in `knowledge-check.json`): new classes, commands and npm exports, and new
+   public members of classes the tag had (methods, properties incl. promoted ones, constants, enum cases; not
+   protected, inherited or magic ones), named as `Class::method()`, `Class::$property`, `Class::CONSTANT`; a class
+   left out takes its members with it, every symbol and link the knowledge names
    exists, `knowledge-check.md` names this version and has no `MISSING` / `TODO` as a word (a name such as
    `CONTENT_OBJECT_MISSING` does not count). Commit `knowledge-check.md` with the release commit. Red means no tag. The CI of every package runs `vendor/bin/ddd-knowledge-check` on `main`, so the
    tag waits for that job as for the tests.

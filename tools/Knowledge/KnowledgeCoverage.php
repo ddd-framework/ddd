@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tools\Knowledge;
 
 use FilesystemIterator;
+use ReflectionClass;
 use JsonException;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -17,7 +18,9 @@ use SplFileInfo;
  * counts by its command name); console command names
  * (`#[AsCommand(name: '…')]` / `#[AsCommand('…')]`) of `src/` that the ref did not have; names of a `public-api.json`
  * (npm packages: `{"<subpath>": {"values": [], "types": []}}`) and subpaths of a `package.json` `exports` that the ref
- * did not have. A symbol is covered when a knowledge file names it as a word.
+ * did not have; public members new since the ref on classes the ref had ({@see collectNewPublicMembers()}). A symbol
+ * is covered when a knowledge file names it as a word; a member as `Class::method()` (or `Class::method`),
+ * `Class::$property`, `Class::CONSTANT`.
  */
 class KnowledgeCoverage
 {
@@ -38,6 +41,15 @@ class KnowledgeCoverage
 
     public KnowledgeSymbols $usedExceptionPatterns;
 
+    /** The new public members of classes the ref had (`Class::method()`, `Class::$property`, `Class::CONSTANT`) */
+    public KnowledgeSymbols $newMemberSymbols;
+
+    /** The code index used to tell inherited members; built on first need, reused by the consistency check */
+    public ?KnowledgeCodeIndex $knowledgeCodeIndex = null;
+
+    /** @var KnowledgePhpClasses[] Classes read from a file for the inheritance lookup, by path (a cache) */
+    protected array $phpClassesByPathname = [];
+
     public function __construct(public string $sinceRef)
     {
         $this->newSymbols = new KnowledgeSymbols();
@@ -45,19 +57,31 @@ class KnowledgeCoverage
         $this->excludedSymbols = new KnowledgeSymbols();
         $this->uncoveredSymbols = new KnowledgeSymbols();
         $this->usedExceptionPatterns = new KnowledgeSymbols();
+        $this->newMemberSymbols = new KnowledgeSymbols();
     }
 
-    public static function fromPackage(string $packageRoot, string $sinceRef, KnowledgeSettings $knowledgeSettings, KnowledgeText $knowledgeText): static
-    {
+    public static function fromPackage(
+        string $packageRoot,
+        string $sinceRef,
+        KnowledgeSettings $knowledgeSettings,
+        KnowledgeText $knowledgeText,
+        ?KnowledgeCodeIndex $knowledgeCodeIndex = null
+    ): static {
         $knowledgeCoverage = new static($sinceRef);
+        $knowledgeCoverage->knowledgeCodeIndex = $knowledgeCodeIndex;
         $knowledgeGit = new KnowledgeGit($packageRoot);
         $knowledgeCoverage->collectNewPhpDeclarations($packageRoot, $knowledgeGit);
         $knowledgeCoverage->collectNewConsoleCommands($packageRoot, $knowledgeGit);
         $knowledgeCoverage->collectNewNpmExports($packageRoot, $knowledgeGit);
+        $knowledgeCoverage->collectNewPublicMembers($packageRoot, $knowledgeGit);
         foreach ($knowledgeCoverage->newSymbols->getSymbols() as $symbol) {
             $origin = (string)$knowledgeCoverage->newSymbols->findOriginOfSymbol($symbol);
-            $exceptionPattern = $knowledgeSettings->coverageExceptions->findPatternOfSymbol($symbol);
-            $mentioningFile = $knowledgeText->findFileMentioningSymbol($symbol);
+            $isMember = $knowledgeCoverage->newMemberSymbols->hasSymbol($symbol);
+            // a member is left out by its own pattern or by its class's (a class left out takes its members with it)
+            $exceptionPattern = $knowledgeSettings->coverageExceptions->findPatternOfSymbol($symbol)
+                ?? ($isMember ? $knowledgeSettings->coverageExceptions->findPatternOfSymbol((string)strstr($symbol, '::', true)) : null);
+            // a method is named with or without its parentheses (`Class::method()`, `Class::method($x)`)
+            $mentioningFile = $knowledgeText->findFileMentioningSymbol($isMember && str_ends_with($symbol, '()') ? substr($symbol, 0, -2) : $symbol);
             if ($mentioningFile !== null) {
                 $knowledgeCoverage->coveredSymbols->addSymbol($symbol, $mentioningFile);
             } elseif ($exceptionPattern !== null) {
@@ -91,6 +115,106 @@ class KnowledgeCoverage
                 $this->newSymbols->addSymbol((string)$declaredName, $addedFile);
             }
         }
+    }
+
+    /**
+     * Public methods, properties (promoted constructor properties included), constants and enum cases that a class,
+     * interface, trait or enum of `src/` or `tools/` declares now and did not declare at the ref. Only files the ref
+     * had (changed or renamed) are read, each class compared with the class of the same name in the file at the ref:
+     * a new file brings a new class (counted as a class), a renamed class has no counterpart, neither floods the
+     * members. A member a parent (extended class, interface, used trait) declares is inherited, not new. Console
+     * command classes are left out as in {@see collectNewPhpDeclarations()}.
+     */
+    protected function collectNewPublicMembers(string $packageRoot, KnowledgeGit $knowledgeGit): void
+    {
+        foreach (['src', 'tools'] as $directory) {
+            $changedFiles = $knowledgeGit->findFilesChangedSince($this->sinceRef, $directory);
+            foreach ($changedFiles->getSymbols() as $changedFile) {
+                if (!str_ends_with($changedFile, '.php') || !is_file($packageRoot . '/' . $changedFile)) {
+                    continue;
+                }
+                $fileContent = (string)file_get_contents($packageRoot . '/' . $changedFile);
+                if (preg_match(self::CONSOLE_COMMAND_PATTERN, $fileContent) === 1) {
+                    continue;
+                }
+                $classesAtRef = KnowledgePhpReader::readClassesOfSource(
+                    (string)$knowledgeGit->findFileContentAt($this->sinceRef, (string)$changedFiles->findOriginOfSymbol($changedFile))
+                );
+                foreach (KnowledgePhpReader::readClassesOfSource($fileContent) as $currentClass) {
+                    $classAtRef = $classesAtRef->findClassByName($currentClass->name);
+                    if ($classAtRef === null) {
+                        continue;
+                    }
+                    $publicMemberKeysAtRef = $classAtRef->getPublicMemberKeys();
+                    foreach ($currentClass->getPublicMemberKeys() as $memberKey) {
+                        if (in_array($memberKey, $publicMemberKeysAtRef, true)
+                            || $this->isMemberDeclaredByParents($packageRoot, $currentClass->parentNames, $memberKey, [$currentClass->name => true])) {
+                            continue;
+                        }
+                        $memberSymbol = $currentClass->buildMemberSymbol($memberKey);
+                        $this->newSymbols->addSymbol($memberSymbol, $changedFile);
+                        $this->newMemberSymbols->addSymbol($memberSymbol, $changedFile);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether a parent (by short name, through the code index of the package and its `vendor/`) or one of its own
+     * parents declares the member; a built-in PHP class or interface is asked by reflection.
+     *
+     * @param string[] $parentNames
+     * @param bool[] $visitedClassNames
+     */
+    protected function isMemberDeclaredByParents(string $packageRoot, array $parentNames, string $memberKey, array $visitedClassNames): bool
+    {
+        if ($parentNames === []) {
+            return false;
+        }
+        $this->knowledgeCodeIndex ??= KnowledgeCodeIndex::fromPackageRoot($packageRoot);
+        foreach ($parentNames as $parentName) {
+            if (isset($visitedClassNames[$parentName])) {
+                continue;
+            }
+            $visitedClassNames[$parentName] = true;
+            $parentFiles = $this->knowledgeCodeIndex->findFilesOfName($parentName);
+            if ($parentFiles === [] && static::isMemberDeclaredByBuiltInClass($parentName, $memberKey)) {
+                return true;
+            }
+            foreach ($parentFiles as $parentFile) {
+                if (!str_ends_with($parentFile, '.php')) {
+                    continue;
+                }
+                $this->phpClassesByPathname[$parentFile] ??= KnowledgePhpReader::readClassesOfSource((string)@file_get_contents($parentFile));
+                $parentClass = $this->phpClassesByPathname[$parentFile]->findClassByName($parentName);
+                if ($parentClass === null) {
+                    continue;
+                }
+                if ($parentClass->declaresMember($memberKey)
+                    || $this->isMemberDeclaredByParents($packageRoot, $parentClass->parentNames, $memberKey, $visitedClassNames)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Whether a built-in class or interface of PHP (`JsonSerializable`, `IteratorAggregate`) declares the member */
+    protected static function isMemberDeclaredByBuiltInClass(string $className, string $memberKey): bool
+    {
+        if (!class_exists($className, false) && !interface_exists($className, false)) {
+            return false;
+        }
+        $reflectionClass = new ReflectionClass($className);
+        if (!$reflectionClass->isInternal()) {
+            return false;
+        }
+        return match (true) {
+            str_ends_with($memberKey, '()') => $reflectionClass->hasMethod(substr($memberKey, 0, -2)),
+            str_starts_with($memberKey, '$') => $reflectionClass->hasProperty(substr($memberKey, 1)),
+            default => $reflectionClass->hasConstant($memberKey),
+        };
     }
 
     protected function collectNewConsoleCommands(string $packageRoot, KnowledgeGit $knowledgeGit): void

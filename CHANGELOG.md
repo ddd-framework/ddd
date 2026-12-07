@@ -2,6 +2,18 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Changed (`ddd-knowledge-check`):** coverage also counts public members new since the tag on classes the tag had —
+  public methods, public properties (promoted constructor properties included), public constants and enum cases,
+  read from the sources (no class loaded). Protected, magic and inherited members (declared by an extended class, an
+  interface, a used trait or a built-in interface) do not count, nor do members of new or renamed classes. Before, a
+  release that only added members to existing classes reported "0 new symbols". What a package does: its next
+  `ddd-knowledge-check` (CI, `release`) may report new findings `not named: Class::member`. Name each member in a
+  skill, reference or README (`Class::method()` or `Class::method`, `Class::$property`, `Class::CONSTANT`), or list
+  it with its reason under `coverageExceptions` in `knowledge-check.json` — a member by its symbol
+  (`FooState::*`), or a whole class, which takes its members with it (`*RequestDto`).
+
 ## 3.61.0
 
 - **Added:** `Cache::canHoldLocks()` and `Cache::canCount()` — whether the cache serves locks / atomic counters in this

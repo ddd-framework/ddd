@@ -31,7 +31,7 @@ class KnowledgeCheckCommandLineTest extends TestCase
         $this->createPackage();
         [$exitCode, $output] = $this->runBin(['coverage']);
         self::assertSame(KnowledgeCheckCommandLine::EXIT_FAILURE, $exitCode);
-        self::assertStringContainsString('coverage since v1.0.0: 3 new symbols, 1 named by the knowledge, 0 left out with a reason, 2 not named', $output);
+        self::assertStringContainsString('coverage since v1.0.0: 3 new symbols (0 of them members of classes the tag had), 1 named by the knowledge, 0 left out with a reason, 2 not named', $output);
         self::assertStringContainsString('not named: ReportExportsService (src/Services/ReportExportsService.php)', $output);
         self::assertStringContainsString('not named: app:reports:export', $output);
         self::assertStringNotContainsString('not named: ReportExport ', $output, 'the skill names it');

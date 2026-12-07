@@ -616,6 +616,19 @@ vendor/bin/ddd-knowledge-check release    # before the tag: check, and knowledge
   and new `exports` subpaths of a `package.json`. Each must be named as a word in the knowledge: `.claude/skills/**`,
   `README.md`, `AGENTS.md`, `docs/`, the READMEs of `web/`, `renderer/`, `runner/`. Generated models (`DB*Model`) and
   DB repositories are left out.
+- **new members** (part of coverage) — public methods, public properties (promoted constructor properties included),
+  public constants and enum cases that a class, interface, trait or enum of `src/` / `tools/` declares now and did not
+  declare at the tag. Each is named as `Class::method()` (or `Class::method`), `Class::$property` or
+  `Class::CONSTANT` / `Enum::Case`. Read from the sources with the tokenizer (no class is loaded), only files the tag
+  had (changed or renamed), each class against the class of the same name in the file at the tag. Not counted:
+  protected members, magic methods (`__…`), members a parent declares (extended class, interface, used trait; built-in
+  interfaces such as `JsonSerializable` too), members of a class in a new file (the class counts) and of a renamed
+  class (no counterpart at the tag), console command classes. A coverage exception of a class (`*RequestDto`) leaves
+  its members out too; a member alone is left out by its symbol (`FooState::*`, `Foo::$internalFlag`).
+  Internals: `KnowledgeGit::findFilesChangedSince()` lists the changed and renamed files, `KnowledgePhpReader` reads
+  the declarations, parents resolve through `KnowledgeCodeIndex::findFilesOfName()` (that index, built on first need,
+  is `KnowledgeCoverage::$knowledgeCodeIndex` and serves the consistency check too); the members found are
+  `KnowledgeCoverage::$newMemberSymbols`.
 - **consistency** — every inline code span of the knowledge outside fenced code blocks that names a class-like symbol
   (`ObjectStorageService`, `DDD\Domain\…`), a member (`S3CompatibleObjectStorage::saveObjectToFile()`,
   `KnowledgeSettings::$knowledgePaths`, `Cache::CACHE_TTL_ONE_HOUR`; inherited members and trait members count) or an `app:` console command exists in the
