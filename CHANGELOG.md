@@ -2,6 +2,26 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Added:** `Cache::canHoldLocks()` and `Cache::canCount()` — whether the cache serves locks / atomic counters in this
+  process. False for a backend without them (PhpFiles) and for APCu loaded but switched off (`apc.enable_cli=0`, the PHP
+  default on the command line: console commands, Messenger workers, crons). Redis and RedisSentinel answer true, a Chain
+  true when one of its tiers can. A package that probed with a test lock or a test increment asks these instead.
+- **Added:** `Cache::isGroupConfigured($cacheGroup)` — whether a group has settings of its own (`Cache::instance()`
+  answers an unconfigured group with the `apc` group); replaces `Cache::getCacheConfig($group) !== []`.
+- **Changed (behaviour):** with APCu off, `Apc::acquireLock()`, `refreshLock()`, `releaseLock()`, `increment()`,
+  `decrement()` and `getCounter()` throw the new `CacheCapabilityUnavailableException` (a `RuntimeException`; the
+  message names `apc.enable_cli`). Before, `acquireLock()` answered null — indistinguishable from a lock someone else
+  holds, so the work never ran or a wait loop spun to its timeout —, `getCounter()` answered 0 and `increment()` threw a
+  plain `RuntimeException` (still caught by the same `catch`). `deleteCounter()` stays a no-op. What an application
+  must do: a caller that can run on the CLI with the `apc` group checks `canHoldLocks()` / `canCount()` first and takes
+  another path (a Redis group, a database lock, no lock), or sets `apc.enable_cli=1` for its CLI processes.
+- **Changed:** a Chain skips an APCu tier switched off in this process when it picks its counter or lock tier (an
+  `apc,redis` chain on the CLI now counts on Redis); with only such a tier the call throws the new exception.
+- **Changed:** `ApcRedisSyncingQuotaConsumer` counts on the cluster store directly when APCu is off in the process
+  (before, `increment()` threw).
+
 ## 3.60.0
 
 - **Added:** settings live in config files, secrets in the environment (standard: skill `ddd-standards` ›

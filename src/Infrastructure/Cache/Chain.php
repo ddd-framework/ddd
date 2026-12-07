@@ -29,9 +29,11 @@ use Throwable;
  * constructed (missing extension, invalid config) is skipped with a PHP warning — but a tier that constructs
  * and fails at RUNTIME (e.g. Redis going down mid-operation) throws exactly as it would as a standalone group.
  *
- * Atomic counters delegate to the FIRST tier whose backend supports them (APCu/Redis) — counters are native
+ * Atomic counters delegate to the FIRST tier that can count in this process (APCu/Redis) — counters are native
  * single-backend operations and are never chained. Locks delegate to the first Redis tier (shared across hosts),
- * else to the first APCu tier.
+ * else to the first APCu tier. An APCu tier switched off in this process (`apc.enable_cli=0` on the CLI) is skipped
+ * for both; when it is the only candidate, the call reaches it and throws {@see CacheCapabilityUnavailableException}.
+ * {@see canCount()} / {@see canHoldLocks()} answer for the tier that would be chosen.
  */
 class Chain extends Cache
 {
@@ -104,18 +106,46 @@ class Chain extends Cache
         return $this->tierCacheInstances;
     }
 
-    // region Atomic counter operations — delegated to the first counter-capable tier (never chained)
+    // region Capabilities and atomic counter operations — delegated to the first counter-capable tier (never chained)
 
-    protected function getCounterTier(): Cache
+    public function canCount(): bool
     {
         foreach ($this->getTierCacheInstances() as $tierCacheInstance) {
-            if ($tierCacheInstance instanceof Apc
-                || $tierCacheInstance instanceof Redis
-                || $tierCacheInstance instanceof RedisSentinel) {
-                return $tierCacheInstance;
+            if ($tierCacheInstance->canCount()) {
+                return true;
             }
         }
-        throw new BadMethodCallException('No tier of this cache chain supports atomic counter operations.');
+        return false;
+    }
+
+    public function canHoldLocks(): bool
+    {
+        foreach ($this->getTierCacheInstances() as $tierCacheInstance) {
+            if ($tierCacheInstance->canHoldLocks()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The first tier that can count in this process; else the first tier that could by its type (an APCu tier switched
+     * off), whose call throws {@see CacheCapabilityUnavailableException}.
+     *
+     * @return Cache
+     * @throws BadMethodCallException When no tier supports counters at all
+     */
+    protected function getCounterTier(): Cache
+    {
+        $unavailableCounterTier = null;
+        foreach ($this->getTierCacheInstances() as $tierCacheInstance) {
+            if ($tierCacheInstance->canCount()) {
+                return $tierCacheInstance;
+            }
+            $unavailableCounterTier ??= $tierCacheInstance instanceof Apc ? $tierCacheInstance : null;
+        }
+        return $unavailableCounterTier
+            ?? throw new BadMethodCallException('No tier of this cache chain supports atomic counter operations.');
     }
 
     public function increment(string $key, int $by = 1, ?int $ttl = null): int
@@ -142,16 +172,30 @@ class Chain extends Cache
 
     // region Locks — delegated to the first Redis tier (shared across hosts), else the first Apc tier (one host)
 
+    /**
+     * The first Redis tier, else the first APCu tier that can hold locks in this process; else an APCu tier switched
+     * off, whose call throws {@see CacheCapabilityUnavailableException}.
+     *
+     * @return Cache
+     * @throws BadMethodCallException When no tier supports locks at all
+     */
     protected function getLockTier(): Cache
     {
         $apcTier = null;
+        $unavailableApcTier = null;
         foreach ($this->getTierCacheInstances() as $tierCacheInstance) {
             if ($tierCacheInstance instanceof Redis || $tierCacheInstance instanceof RedisSentinel) {
                 return $tierCacheInstance;
             }
-            $apcTier ??= $tierCacheInstance instanceof Apc ? $tierCacheInstance : null;
+            if ($tierCacheInstance instanceof Apc) {
+                if ($tierCacheInstance->canHoldLocks()) {
+                    $apcTier ??= $tierCacheInstance;
+                } else {
+                    $unavailableApcTier ??= $tierCacheInstance;
+                }
+            }
         }
-        return $apcTier ?? throw new BadMethodCallException('No tier of this cache chain supports locks.');
+        return $apcTier ?? $unavailableApcTier ?? throw new BadMethodCallException('No tier of this cache chain supports locks.');
     }
 
     public function acquireLock(string $key, int $ttlSeconds): ?string

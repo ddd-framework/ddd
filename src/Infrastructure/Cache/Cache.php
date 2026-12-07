@@ -154,6 +154,19 @@ abstract class Cache
     }
 
     /**
+     * Whether $cacheGroup has any configuration of its own (`Common.Cache.groups.<group>` or its `CACHE_<GROUP>_*`
+     * variables). {@see instance()} answers an unconfigured group with the `apc` group, so a package that needs a
+     * shared store (Redis) asks this first instead of comparing {@see getCacheConfig()} with `[]`.
+     *
+     * @param string $cacheGroup Group name, e.g. {@see CACHE_GROUP_REDIS}
+     * @return bool
+     */
+    public static function isGroupConfigured(string $cacheGroup): bool
+    {
+        return self::getCacheConfig($cacheGroup) !== [];
+    }
+
+    /**
      * creates instance of specific cache class, and stores it static by $cacheGroup as key.
      * if already present, returns the already created one.
      * @param string $cacheGroup
@@ -349,12 +362,41 @@ abstract class Cache
         $cache->deleteItem(self::convertKeyToValidCacheKey($key));
     }
 
+    // region Capabilities
+
+    /**
+     * Whether {@see increment()}, {@see decrement()}, {@see getCounter()} work in THIS process. False for a backend
+     * without counters (they throw `BadMethodCallException`) and for APCu switched off in this process
+     * (`apc.enable_cli=0`, the PHP default on the command line: they throw {@see CacheCapabilityUnavailableException}).
+     *
+     * @return bool
+     */
+    public function canCount(): bool
+    {
+        return false;
+    }
+
+    /**
+     * Whether {@see acquireLock()}, {@see refreshLock()}, {@see releaseLock()} work in THIS process. False for a
+     * backend without locks (they throw `BadMethodCallException`) and for APCu switched off in this process (they throw
+     * {@see CacheCapabilityUnavailableException} — never null, which would read as "held by someone else").
+     *
+     * @return bool
+     */
+    public function canHoldLocks(): bool
+    {
+        return false;
+    }
+
+    // endregion
+
     // region Atomic counter operations
     //
     // A DISTINCT keyspace from get()/set(): these operate on raw native counters (APCu `apcu_inc`, Redis `INCRBY`),
     // NOT through the PSR-6 adapter, so a value written with increment() is NOT visible to get() and vice versa. The
     // point is atomicity — a shared counter incremented without a read-modify-write race, for distributed counters
     // (e.g. rate quotas synced across nodes). Supported by Apc / Redis / RedisSentinel; every other backend throws.
+    // Check canCount() first: APCu switched off in this process throws CacheCapabilityUnavailableException.
 
     /**
      * Atomically add $by to the counter at $key and return the NEW value. Creates the counter (at $by) if missing.
@@ -403,7 +445,8 @@ abstract class Cache
     // Taking it is ONE atomic server-side operation; it expires by itself after its TTL, so a holder that died never
     // blocks forever. Releasing it compares the owner token first, so a holder whose lock expired and was taken by
     // someone else never removes the new holder's lock. Supported by Redis / RedisSentinel (across hosts) and Apc (one
-    // host only); every other backend throws.
+    // host only); every other backend throws. Check canHoldLocks() first: APCu switched off in this process throws
+    // CacheCapabilityUnavailableException.
 
     /**
      * Takes the lock at $key for $ttlSeconds when nobody holds it.
@@ -411,6 +454,7 @@ abstract class Cache
      * @param string $key Lock name, unique per protected resource
      * @param int $ttlSeconds Lifetime of the lock, at least 1 — longer than the work it protects
      * @return string|null An opaque owner token for {@see releaseLock()}, or null when the lock is held
+     * @throws CacheCapabilityUnavailableException When the backend cannot hold locks in this process (APCu off)
      */
     public function acquireLock(string $key, int $ttlSeconds): ?string
     {

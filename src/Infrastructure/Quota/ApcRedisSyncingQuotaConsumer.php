@@ -23,6 +23,9 @@ use DDD\Infrastructure\Cache\Cache;
  * knobs for the Redis-load ↔ accuracy trade-off). Staleness only ever makes `snapshot` LOWER than reality (the counter
  * grows within a window), so it errs toward admitting — never a false 429 from a stale local view.
  *
+ * Without a local counter ({@see Cache::canCount()} false: APCu switched off in this process, `apc.enable_cli=0` on the
+ * command line) every attempt increments the cluster store directly.
+ *
  * Concurrency: two processes on the SAME node reconciling the SAME key simultaneously can double-push their delta
  * (bounded, self-correcting each window, in the over-strict direction). A single-flight APC lock would remove it; not
  * added here because the approach is already approximate by design.
@@ -46,6 +49,14 @@ class ApcRedisSyncingQuotaConsumer implements QuotaConsumerInterface
         $globalCounterKey = $base . ':global';
 
         $localCache = $this->localCache();
+        if (!$localCache->canCount()) {
+            // APCu off in this process (apc.enable_cli=0 on the CLI): no local counter, count on the cluster store
+            // directly — exact, one round trip per attempt
+            $newGlobal = $this->globalCache($limiterSpec->cacheGroup)->increment($globalCounterKey, 1, $ttl);
+            return $newGlobal > $limiterSpec->limit
+                ? QuotaConsumeResult::rejected($window - ($now % $window))
+                : QuotaConsumeResult::accepted();
+        }
 
         // Hot path: count this attempt locally (atomic, no network).
         $localCache->increment($localKey, 1, $ttl);

@@ -811,10 +811,26 @@ with such a tier — every other backend throws `BadMethodCallException`):
   with a heartbeat). false = the lock expired or another holder took it: stop the work. Redis compares and expires in
   one Lua step; APCu compares, then re-stores (two steps, one host).
 - Redis locks hold across hosts; APCu locks only within one host. A Chain takes locks from its first Redis tier,
-  else its first APCu tier.
+  else its first APCu tier; counters from its first tier that can count. An APCu tier switched off in the process is
+  skipped for both.
+- **Ask first: `canHoldLocks()` / `canCount()`** answer whether the cache serves locks / counters in THIS process.
+  False for a backend without them (PhpFiles; the call throws `BadMethodCallException`) and for **APCu switched off**:
+  `apc.enable_cli` defaults to **0**, so in every CLI process (console commands, Messenger workers, crons) APCu is
+  loaded but off unless the host sets `apc.enable_cli=1`. Since 3.61.0 `Apc` then throws
+  `CacheCapabilityUnavailableException` (a `RuntimeException`, names the ini setting) from `acquireLock()`,
+  `refreshLock()`, `releaseLock()`, `increment()`, `decrement()`, `getCounter()` — before, `acquireLock()` answered null
+  (read as "held" forever) and `getCounter()` 0. `deleteCounter()` stays a no-op. Redis, RedisSentinel: both true; a
+  Chain: true when a tier can; `InMemoryRedisSentinelCache`: counters only. No own "probe" (a test lock, a test
+  increment) in a package: ask these.
+- **`Cache::isGroupConfigured($group)`**: whether a group has settings of its own; `Cache::instance()` answers an
+  unconfigured group with the `apc` group. Use it instead of `getCacheConfig($group) !== []`.
 
 ```php
-$cache = Cache::instance();
+$cache = Cache::instance(Cache::isGroupConfigured(Cache::CACHE_GROUP_REDIS) ? Cache::CACHE_GROUP_REDIS : null);
+if (!$cache->canHoldLocks()) {
+    // e.g. a CLI worker with APCu off and no Redis: no lock here — run without one, take a database lock
+    // (SqlDialect::acquireTransactionLock()), or refuse; never treat it as "held"
+}
 $lockToken = $cache->acquireLock("import.{$importId}", 30);
 if ($lockToken === null) {
     return;   // another process holds it

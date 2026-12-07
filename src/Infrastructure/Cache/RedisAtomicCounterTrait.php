@@ -49,6 +49,18 @@ trait RedisAtomicCounterTrait
         return 0
         LUA;
 
+    /** Counters run on the Redis server: available whenever the connection is. */
+    public function canCount(): bool
+    {
+        return true;
+    }
+
+    /** Locks run on the Redis server (`SET NX EX`), shared across hosts. */
+    public function canHoldLocks(): bool
+    {
+        return true;
+    }
+
     /**
      * One EXPIRE per existing key, in one pipeline on phpredis `\Redis`, one after another on the other clients
      * (a cluster, Relay, Predis). The key is the adapter's own id of the key (namespace and version included), read

@@ -171,6 +171,12 @@ class InMemoryRedisSentinelCache extends RedisSentinel
         $this->counters = [];
     }
 
+    /** Locks are not doubled (they fail loudly), so the double answers honestly that it holds none. */
+    public function canHoldLocks(): bool
+    {
+        return false;
+    }
+
     public function increment(string $key, int $by = 1, ?int $ttl = null): int
     {
         return $this->counters[$key] = ($this->counters[$key] ?? 0) + $by;
