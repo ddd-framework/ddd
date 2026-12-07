@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.61.0
 
 - **Added:** `Cache::canHoldLocks()` and `Cache::canCount()` — whether the cache serves locks / atomic counters in this
   process. False for a backend without them (PhpFiles) and for APCu loaded but switched off (`apc.enable_cli=0`, the PHP
