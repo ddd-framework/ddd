@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.63.0
 
 - **Added (`DDD\Infrastructure\Untrusted\UnsafeNameCharacters`):** the character rule of names people read (file,
   folder, drive, connection names, paths), byte-identical to the drive packages' `DriveNode`:
