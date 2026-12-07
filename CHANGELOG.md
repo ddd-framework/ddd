@@ -16,9 +16,15 @@ Notes on what applications must do after an upgrade. Every release is described 
   holds, so the work never ran or a wait loop spun to its timeout —, `getCounter()` answered 0 and `increment()` threw a
   plain `RuntimeException` (still caught by the same `catch`). `deleteCounter()` stays a no-op. What an application
   must do: a caller that can run on the CLI with the `apc` group checks `canHoldLocks()` / `canCount()` first and takes
-  another path (a Redis group, a database lock, no lock), or sets `apc.enable_cli=1` for its CLI processes.
+  another path (a Redis group, a database lock, no lock), or sets `apc.enable_cli=1` for its CLI processes. Two
+  patterns to look for: a lock caller that read null as "another run holds it, skip" (a console command or cron on the
+  `apc` group did nothing on every run before; it now fails with the exception), and a counter caller that catches only
+  `BadMethodCallException` as its "no counters here" fallback (the new exception is not one; catch `RuntimeException`
+  or ask `canCount()` first). A caller that catches `Throwable` / `RuntimeException` around the call keeps working, but
+  where it degraded on null (ran without the lock after a probe), it now takes its catch path instead.
 - **Changed:** a Chain skips an APCu tier switched off in this process when it picks its counter or lock tier (an
-  `apc,redis` chain on the CLI now counts on Redis); with only such a tier the call throws the new exception.
+  `apc,redis` chain on the CLI now counts on Redis); with only such a tier the call throws the new exception. The same
+  counter key of such a chain then lives in two stores: APCu in the web processes, Redis on the command line.
 - **Changed:** `ApcRedisSyncingQuotaConsumer` counts on the cluster store directly when APCu is off in the process
   (before, `increment()` threw).
 

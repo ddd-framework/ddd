@@ -821,7 +821,11 @@ with such a tier — every other backend throws `BadMethodCallException`):
   `refreshLock()`, `releaseLock()`, `increment()`, `decrement()`, `getCounter()` — before, `acquireLock()` answered null
   (read as "held" forever) and `getCounter()` 0. `deleteCounter()` stays a no-op. Redis, RedisSentinel: both true; a
   Chain: true when a tier can; `InMemoryRedisSentinelCache`: counters only. No own "probe" (a test lock, a test
-  increment) in a package: ask these.
+  increment) in a package: ask these. A fallback that catches only `BadMethodCallException` misses the new exception
+  (catch `RuntimeException` or ask first); a caller that runs without the lock when the cache takes none asks
+  `canHoldLocks()` before `acquireLock()` (or wraps that call in its own `try`), or the exception takes the catch path of
+  the surrounding work. An `apc,redis` Chain
+  counts on APCu in web processes and on Redis on the CLI: one key, two stores.
 - **`Cache::isGroupConfigured($group)`**: whether a group has settings of its own; `Cache::instance()` answers an
   unconfigured group with the `apc` group. Use it instead of `getCacheConfig($group) !== []`.
 

@@ -666,7 +666,8 @@ $cache->increment('quota.42', 1, 60);
 
 // Short-lived lock (Redis across hosts, APCu one host): one atomic SET NX EX, released only by its owner
 // canHoldLocks() / canCount(): false without the backend support and for APCu off (apc.enable_cli=0, the CLI default);
-// Apc then throws CacheCapabilityUnavailableException, never null. Cache::isGroupConfigured('redis') before choosing a group
+// Apc then throws CacheCapabilityUnavailableException (a RuntimeException, not BadMethodCallException), never null.
+// Cache::isGroupConfigured('redis') before choosing a group
 $lockToken = $cache->acquireLock('import.42', 30);       // null = someone else holds it
 if ($lockToken !== null) {
     try {

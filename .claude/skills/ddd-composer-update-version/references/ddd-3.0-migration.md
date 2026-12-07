@@ -336,7 +336,9 @@ Unchanged:
   `increment()` on Redis re-armed the counter's TTL on every call, so a counter incremented regularly never expired,
   and a process killed between INCRBY and EXPIRE left it without TTL; the expiry is now set only on creation, in one
   Lua step (APCu already behaved so). A counter used as a lease should move to `acquireLock()`. The test harness has
-  a Redis service (`DDD_TEST_REDIS_HOST`).
+  a Redis service (`DDD_TEST_REDIS_HOST`). Since 3.61.0: with APCu off in the process (`apc.enable_cli=0`, the CLI
+  default) the Apc lock and counter calls throw `CacheCapabilityUnavailableException` instead of answering null / 0,
+  and a Chain skips such a tier; ask `Cache::canHoldLocks()` / `canCount()` first.
 - 3.14.1 — `Cache::refreshLock($key, $token, $ttlSeconds): bool`: re-arms a lock's TTL only while `$token` still owns
   it (heartbeat for a lease) — Redis / RedisSentinel compare-and-expire in Lua, Apc compare then re-store (two steps),
   Chain on the tier `acquireLock()` uses; a TTL below 1 throws. A counter used as a lease (`increment($key, 0, $ttl)`
