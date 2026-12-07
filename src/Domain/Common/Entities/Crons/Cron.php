@@ -194,7 +194,7 @@ class Cron extends Entity
 
     /**
      * Closes the execution that runs in this process right now when the runner is told to stop (SIGTERM on a rollout,
-     * SIGINT, SIGHUP): the command gets {@see self::STOP_GRACE_SECONDS_ON_RUNNER_STOP} seconds to end, the row is
+     * SIGQUIT, SIGINT, SIGHUP): the command gets {@see self::STOP_GRACE_SECONDS_ON_RUNNER_STOP} seconds to end, the row is
      * closed as FAILED with the signal in its output, and the Cron moves to its next slot. Without it the row would
      * stay RUNNING and keep the Cron from running until {@see CronsService::closeAbandonedCronExecutions()} closes it.
      * Never throws: the runner is on its way out.

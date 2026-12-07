@@ -373,7 +373,7 @@ context `cronName`, `cronId`, `cronCommand`; one issues group per Cron and kind)
 - the bookkeeping stamps (`lastExecutionStartedAt`, `nextExecutionScheduledAt`) are partial writes without entity
   validation, and every way out after the RUNNING row closes it and advances the slot.
 - a runner killed mid-run (a rollout replaced its container) leaves no Cron blocked for long: a runner that gets
-  SIGTERM / SIGINT / SIGHUP stops the command and closes its execution as FAILED naming the signal; a row whose runner
+  SIGTERM / SIGQUIT (the stop signal of the official PHP images) / SIGINT / SIGHUP stops the command and closes its execution as FAILED naming the signal; a row whose runner
   died without a signal (SIGKILL) is closed as FAILED ("Abandoned") by the next tick once it is older than the timeout
   per command (360 s) plus 60 s — a command never runs longer, so such a row has no runner any more.
 A command that should fail its Cron exits non-zero (`Command::FAILURE`) and writes the reason to stderr.

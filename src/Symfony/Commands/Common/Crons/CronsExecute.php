@@ -24,7 +24,8 @@ use Symfony\Component\Console\SignalRegistry\SignalRegistry;
 class CronsExecute extends Command implements SignalableCommandInterface
 {
     /**
-     * A runner told to stop (SIGTERM on a rollout, SIGINT, SIGHUP) closes the execution it runs instead of leaving it
+     * A runner told to stop (SIGTERM on a rollout, SIGQUIT where the image's stop signal is SIGQUIT as in the official PHP
+     * images and no shell stands in front, SIGINT, SIGHUP) closes the execution it runs instead of leaving it
      * RUNNING, which would keep its Cron from running until the abandoned row is closed.
      *
      * @return int[]
@@ -36,7 +37,12 @@ class CronsExecute extends Command implements SignalableCommandInterface
             return [];
         }
         return array_values(array_filter(
-            [defined('SIGTERM') ? SIGTERM : null, defined('SIGINT') ? SIGINT : null, defined('SIGHUP') ? SIGHUP : null]
+            [
+                defined('SIGTERM') ? SIGTERM : null,
+                defined('SIGINT') ? SIGINT : null,
+                defined('SIGHUP') ? SIGHUP : null,
+                defined('SIGQUIT') ? SIGQUIT : null,
+            ]
         ));
     }
 
