@@ -697,13 +697,35 @@ Details: skill `ddd-untrusted-input-specialist`; changes per version: `CHANGELOG
 
 ```php
 Config::get('database.host');                          // Hierarchical config (dot-notation)
-Config::getEnv('DATABASE_URL');                        // Env with type coercion
+Config::getSetting('Base.Database.tablePrefix', 'DATABASE_TABLE_PREFIX'); // A setting: app config > legacy env > package default
+Config::getEnv('DATABASE_URL');                        // Secrets and platform values only (type coercion)
 Cache::instance();                                     // Auto-selects APC/Redis/PhpFiles
 Encrypt::encrypt($data, $password);                    // AES-256-CBC
 JWTPayload::createJWTFromParameters($params, 3600);   // JWT tokens
 StringFuncs::generateAlias('Hello World!');             // URL slugs
 Datafilter::validEmail($email);                        // Input validation
 __('key', 'de', 'DE', 'FORMAL', ['%name%' => 'Max']); // Translation
+```
+
+### Settings, secrets and stages
+
+Credentials come from a secret manager into the environment; every other setting lives in a config file of the
+repository. The environment holds secrets and platform values (hosts, ports, URLs, `APP_ENV`, `APP_STAGE`) only.
+
+- **Settings** are read with `Config::getSetting('<Area>.<File>.<key>', '<LEGACY_ENV_NAME>')`: the application's
+  config, else the legacy env variable (deprecated since 3.60.0, reported once per process, removed in the next major),
+  else the package's default (`config/app/…` of the module or the framework). Core's settings: `Common.Auth`,
+  `Common.Cache`, `Common.Cli`, `Common.HttpClient`, `Base.Database`, `Base.LazyLoad`, `Base.QueryOptions`,
+  `Base.Translatable` (the table "env → config key" is in the CHANGELOG, 3.60.0).
+- **Stage files:** `config/app/@stages/<APP_STAGE>/<same path>.php` is merged key by key (recursively; a list replaces)
+  over the file at the same path — in the application, a module or the framework. `APP_STAGE` must be one safe path
+  segment (`[A-Za-z0-9][A-Za-z0-9_-]{0,63}`); an invalid one switches the stage layer off.
+
+```php
+// config/app/Common/Cache.php                 every stage
+return ['groups' => ['apc' => ['namespace' => 'shop']]];
+// config/app/@stages/prod/Common/Cache.php    prod only, merged over the file above
+return ['groups' => ['apc' => ['cacheType' => 'chain', 'tiers' => ['apc', 'redis']]]];
 ```
 
 ### Object Storage
@@ -741,7 +763,9 @@ return [
   store is not configured (null, the reason logged once) unless it declares `'credentials' => 'ambient'`
   (`OBJECT_STORAGE_<NAME>_CREDENTIALS=ambient`): then async-aws's credential chain of the host is used (environment,
   profile, instance metadata).
-- Every committed setting is overridden per host by `OBJECT_STORAGE_<NAME>_<SETTING>`;
+- `OBJECT_STORAGE_<NAME>_<SETTING>` overrides the platform values (endpoint, region, bucket, path, driver options) per
+  host; for the settings (driver, pathStyle, prefix, timeouts, retries, HTTP version, conditionalWrites, credentials)
+  the committed value wins and the variable is a deprecated fallback;
   `getObjectStorageNotConfiguredReason($name)` says what is missing.
 
 ### Files and file sources

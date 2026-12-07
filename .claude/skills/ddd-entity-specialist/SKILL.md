@@ -538,7 +538,7 @@ class DB{EntityName}s extends DBEntitySet
 #[LazyLoad(repoType: LazyLoadRepo::CLASS_METHOD, loadMethod: 'getCustomValue')]
 #[LazyLoad(repoType: LazyLoadRepo::REMOTE)]          // Served by another deployment's API (see Repository Types)
 
-// Without repoType: the application's LAZYLOAD_DEFAULT_REPO_TYPE when the target class has a repo of that type,
+// Without repoType: the application's setting Base.LazyLoad.defaultRepoType (default DB) when the target class has a repo of that type,
 // else the target's own default (its isDefault repo, else its first database repo). A module entity read by an
 // application whose default is LEGACY_DB therefore loads through its DB repo without naming it.
 // The target class is the application's class of the declared one (container alias or same path under App\) when
@@ -1192,15 +1192,21 @@ orderBy=nameScore desc
 {"de::FORMAL": "Name DE", "en::FORMAL": "Name EN"}
 ```
 
-**Configuration (.env):**
+**Configuration (`config/app/Base/Translatable.php`, settings read with `Config::getSetting()`):**
+```php
+return [
+    'activeLanguageCodes' => ['en', 'de', 'nl', 'fr'],
+    'activeLocales' => ['en_US', 'de_DE', 'nl_NL', 'fr_FR'],
+    'defaultLanguageCode' => 'en',
+    'defaultWritingStyle' => 'FORMAL',
+    'fallbackToDefaultLanguageCode' => true,
+    'fallbackToNativeValue' => true,
+    'entityTranslationsDefaultLanguageCode' => 'en',
+];
 ```
-TRANSLATABLE_ACTIVE_LANGUAGE_CODES=en,de,nl,fr
-TRANSLATABLE_ACTIVE_LOCALES=en_US,de_DE,nl_NL,fr_FR
-TRANSLATABLE_DEFAULT_LANGUAGE_CODE=en
-TRANSLATABLE_DEFAULT_WRITING_STYLE=FORMAL
-TRANSLATABLE_FALLBACK_TO_DEFAULT_LANGUAGE_CODE=true
-TRANSLATABLE_FALLBACK_TO_NATIVE_VALUE=true
-```
+The former env variables (`TRANSLATABLE_ACTIVE_LANGUAGE_CODES` as a comma list, `TRANSLATABLE_ACTIVE_LOCALES`,
+`TRANSLATABLE_DEFAULT_LANGUAGE_CODE`, `TRANSLATABLE_DEFAULT_WRITING_STYLE`, `TRANSLATABLE_FALLBACK_TO_*`,
+`ENTITY_TRANSLATIONS_DEFAULT_LANGUAGE`) are deprecated fallbacks, read only while the config leaves the key out.
 
 **Working with translations:**
 ```php
@@ -1222,8 +1228,8 @@ the scalar property gets the first hit of:
 |---|---|---|
 | 1 | `<current language>:<current country>:<current style>` | always |
 | 2 | same language without country, then the other writing style (`setTranslationsForProperty()` / a load) | always on a load |
-| 3 | `<default language>::<current style>` | `TRANSLATABLE_FALLBACK_TO_DEFAULT_LANGUAGE_CODE` |
-| 4 | any present translation: the default language first, then `TRANSLATABLE_ACTIVE_LANGUAGE_CODES` in their configured order, then every other language; within one rank by key in byte order (`en::FORMAL` < `en::INFORMAL` < `en:us:FORMAL`); empty texts skipped | `TRANSLATABLE_FALLBACK_TO_NATIVE_VALUE` |
+| 3 | `<default language>::<current style>` | `fallbackToDefaultLanguageCode` |
+| 4 | any present translation: the default language first, then `activeLanguageCodes` in their configured order, then every other language; within one rank by key in byte order (`en::FORMAL` < `en::INFORMAL` < `en:us:FORMAL`); empty texts skipped | `fallbackToNativeValue` |
 
 Step 4 is `TranslatableService::getFallbackTranslationFromTranslations()` / `sortTranslationIndexesForFallback()`
 (override the service to change the order); `translateKey()` uses it for config translations too.

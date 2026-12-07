@@ -6,7 +6,7 @@
 
 ## Why
 
-- One key (`JWT_HASH_KEY`; with `JWT_HASH_METHOD` the only names of the JWT key pair) that every deployment already has; nothing new to provision, rotate or leak per feature.
+- One key (`JWT_HASH_KEY`, the secret; its algorithm is the setting `Common.Auth.jwtHashMethod`) that every deployment already has; nothing new to provision, rotate or leak per feature.
 - A key derived per purpose: a token of one purpose never verifies for another, and never as a login token.
 - One reviewed implementation of algorithm pinning, expiry, size limits and constant-time checks.
 
@@ -30,7 +30,7 @@ if ($claims === false) {
 - `createJWTFromParameters(array $parameters, ?int $validityInSeconds = null, ?DateTime $expiresAt = null, ?string $purpose = null)`.
 - `getParametersFromJWT(string $jwt, ?string $purpose = null): array|bool`.
 - The token carries the claim `jwtPurpose` and is signed HS256 with the raw
-  `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWT_HASH_KEY, true)`, whatever `JWT_HASH_METHOD` is.
+  `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWT_HASH_KEY, true)`, whatever the JWT algorithm (`Common.Auth.jwtHashMethod`) is.
 - A bad token never throws (false). Configuration throws `InternalErrorException` on mint and read: an invalid purpose
   name, a `JWT_HASH_KEY` shorter than 16 characters, or a public key or certificate as `JWT_HASH_KEY`.
 - Never pass `jwtPurpose` as a parameter yourself (it throws); a plain parameter named `purpose` is yours to use.

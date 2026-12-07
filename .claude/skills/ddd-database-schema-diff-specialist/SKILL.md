@@ -80,7 +80,7 @@ Both attributes are required. `#[HideProperty]` alone leaves the type in the sch
 `DatabaseSchemaDiffService::computeDiffs(?array $entityClasses = null): DBTableDiffs`
 
 1. Build target: `EntityModelGeneratorService::getDatabaseModels($entityClasses, filterOverriddenEntities: true)`. NOTE: `filterOverriddenEntities` **defaults to `false`** — the generator only filters framework-side entities whose short class name is reused by an app-side descendant (via `filterOutOverriddenEntities()` walking parents and stopping at `#[SubclassIndicator]`) when a caller passes `true`, which `computeDiffs()` does. Without the filter, both classes would emit a `DatabaseModel` with the same `sqlTableName` and the diff would double up.
-2. Get live tables. Skip ignored ones (`DB_DIFF_IGNORED_TABLES` env, default `['doctrine_migration_versions', 'messenger_messages']`).
+2. Get live tables. Skip ignored ones (setting `Base.Database.schemaDiffIgnoredTables`, legacy env `DB_DIFF_IGNORED_TABLES`; always `['doctrine_migration_versions', 'messenger_messages']`).
 3. For each target `DatabaseModel`:
    - Skip STI subclasses (`$databaseModel->parentEntityCLassWithNamespace !== null`) — their tables are owned by the STI parent.
    - Introspect the live table.
@@ -176,7 +176,7 @@ return [
 ];
 ```
 
-- **Matched by table:** each class resolves to its SQL table (`DATABASE_TABLE_PREFIX`, `#[DatabaseTableName]`), so an entry
+- **Matched by table:** each class resolves to its SQL table (`Base.Database.tablePrefix`, `#[DatabaseTableName]`), so an entry
   also covers a subclass on the same table. A class that does not exist or has no table is logged and ignored.
 - **Left out:** the schema diff (no CREATE, no ALTER, and an existing live table is left alone — no DROP), the SQL create
   (`app:entity:show-sql` without argument, `createOrUpdateDatabaseTablesForEntities()` without a class list) and
@@ -201,7 +201,7 @@ return [
 ];
 ```
 
-- The name is taken verbatim (no `DATABASE_TABLE_PREFIX`) and wins over a `#[DatabaseTableName]` on the entity.
+- The name is taken verbatim (no table prefix, `Base.Database.tablePrefix`) and wins over a `#[DatabaseTableName]` on the entity.
 - It is the table everywhere: the generated Doctrine model, `getTableName()`, the schema diff, the SQL create, foreign
   keys of other entities pointing to it, and `excludedTables`.
 - List the class the package defines. The entry covers it, a subclass sharing its EntitySet class and the application's

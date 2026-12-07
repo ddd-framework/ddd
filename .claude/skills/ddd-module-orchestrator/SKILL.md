@@ -212,7 +212,7 @@ needs its Packagist registration and the repository's Packagist webhook (owner, 
 
 Any application using DDD modules needs a `composer update` after module releases. Consuming apps set `config.platform.php`, so a plain `composer update -W` is correct — no `--ignore-platform-reqs` (see the platform note below). Check the application's `composer.json` for `mgamadeus/*` dependencies.
 
-Keep the list of consuming apps, their checkout paths and their `DATABASE_TABLE_PREFIX` in local, untracked notes —
+Keep the list of consuming apps, their checkout paths and their table prefix (`Base.Database.tablePrefix`, legacy env `DATABASE_TABLE_PREFIX`) in local, untracked notes —
 not in this public repository. An app with a table prefix (e.g. `Entity`) is the one the `--no-scripts` rule below
 protects.
 
@@ -232,7 +232,7 @@ Consuming apps wire the Doctrine model generator into composer's lifecycle:
 `composer update` overwrites `vendor/` with each package's **shipped** `DB*Model` files —
 generated upstream with the upstream prefix (none) and without the consumer's entity
 overrides. The `post-update-cmd` hook **regenerates** them against the consumer's own
-`DATABASE_TABLE_PREFIX` and overridden entities. Skipping it with `--no-scripts` leaves the
+table prefix (`Base.Database.tablePrefix`) and overridden entities. Skipping it with `--no-scripts` leaves the
 vendor models on the upstream table names, so any framework-internal code that uses a vendor
 repo directly (`new DBCacheScopeInvalidation()`, etc.) hits a non-existent table at runtime
 (`SQLSTATE[42S02] … doesn't exist`) — surfacing only on the code path that touches it (e.g. a

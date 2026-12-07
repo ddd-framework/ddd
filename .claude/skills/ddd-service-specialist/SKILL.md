@@ -753,9 +753,21 @@ Message handlers live in `Domain/{Domain}/MessageHandlers/` and process dispatch
 use DDD\Infrastructure\Libs\Config;
 
 $dbHost = Config::get('database.host');              // Dot-notation path through config files
-$apiKey = Config::getEnv('API_KEY');                  // Env var with type coercion
+$timeoutSeconds = Config::getSetting('Common.HttpClient.timeoutSeconds', 'HTTP_CLIENT_HTTP_TIMEOUT');  // a SETTING
+$apiKey = Config::getEnv('API_KEY');                  // a SECRET or PLATFORM value only (type coercion)
 $seedData = Config::get('Catalog.Allergens');         // Load seed data arrays from config
 ```
+
+**Settings vs secrets (standard, skill `ddd-standards` › `references/settings-and-secrets.md`):** a secret (key,
+password, token) or a platform value (host, port, URL, `APP_ENV`, `APP_STAGE`) is `Config::getEnv()`; every other
+setting is a config key read with `Config::getSetting($dotPath, $legacyEnvName = null)`: the application's config
+(stage file, then base file), else the legacy env variable (deprecated, reported once per process), else the package's
+config default — per key, so an application file that leaves a key out keeps the default. Never add an env variable for
+a setting. `Config::getApplicationValue()` / `getPackageValue()` read one tier.
+
+**Stage files:** `<root>/@stages/<APP_STAGE>/<same path>.php` in any config root is merged key by key (recursively; a
+list replaces) over the file that won at that path; stage files of that root and every higher root apply, lowest first
+(`Config::getStage()`, `setStage()` in tests, `isValidStageName()`, `mergeConfigValuesKeyByKey()`).
 
 A file and a folder of the same name (`Common/Translations.php` beside `Common/Translations/AppTexts.php`) are both
 read: a key the file defines wins, any other key is looked up in the folder (same root, then lower roots). An
@@ -849,7 +861,7 @@ $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkToken, 'clouddrive
 
 - The token carries the claim `jwtPurpose` (`JWTPayload::PURPOSE_CLAIM`; not `purpose`, which plain tokens use as a
   parameter) and is signed HS256 with `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWTPayload::getHashKey(), true)`,
-  whatever `JWT_HASH_METHOD` is. No own secret, no config. The base key is only HMAC input, so it must be secret: with
+  whatever the JWT algorithm (`Common.Auth.jwtHashMethod`) is. No own secret, no config. The base key is only HMAC input, so it must be secret: with
   an asymmetric method it is the private key; a `JWT_HASH_KEY` holding a public key or a certificate is refused
   (anyone with it could derive the purpose keys and forge links).
 - Only `expiresAt` decides the expiry of a purpose token; registered `exp`, `nbf`, `iat` among the parameters do not.
@@ -917,7 +929,7 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   `If-None-Match` on a multipart completion: send the MD5, compute the SHA-256 yourself, give every upload its own key
   (the driver also checks for an existing object before a create-only completion). A store that ignores
   `If-None-Match` on PUT sets `conditionalWrites: false`
-  (`OBJECT_STORAGE_<NAME>_CONDITIONAL_WRITES`); `supportsConditionalWrites()` tells a caller to upload to a staging
+  (legacy env `OBJECT_STORAGE_<NAME>_CONDITIONAL_WRITES`); `supportsConditionalWrites()` tells a caller to upload to a staging
   key and copy on the server instead. The filesystem driver answers `file://` requests (development only).
 - **Several objects at once (`ParallelReadableObjectStorage`, both Core drivers; check `instanceof`):**
   `getObjectContents(string[] $keys)` (key => content, null for a missing object): the s3 driver sends every GET before
@@ -952,7 +964,8 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   usually 60 s), `maxDurationSeconds` → its `max_duration` (cap of one attempt however busy; unset = none),
   `maxRetries` → the retry count of the `RetryableHttpClient` (same `AwsRetryStrategy`; unset = 3, `0` = no retry),
   `httpVersion` → its `http_version` (`"1.1"` or `"2.0"`; unset = the client's choice, HTTP/2 over https with curl).
-  Env: `OBJECT_STORAGE_<NAME>_TIMEOUT_SECONDS` / `_MAX_DURATION_SECONDS` / `_MAX_RETRIES` / `_HTTP_VERSION`. All unset =
+  Settings of the store's committed config (legacy env `OBJECT_STORAGE_<NAME>_TIMEOUT_SECONDS` / `_MAX_DURATION_SECONDS`
+  / `_MAX_RETRIES` / `_HTTP_VERSION`, deprecated: read only while the store's config leaves the key out). All unset =
   async-aws's own client, unchanged. A hanging request otherwise costs 4 × 60 s plus backoff. Keep
   `maxDurationSeconds` unset for stores with large uploads.
 - **Retry on a new connection:** with any of these settings, a retry after a transport error (timeout, reset) runs on
@@ -996,8 +1009,12 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   leaving the root is refused).
 - **Configuration:** `config/app/Common/ObjectStorage.php` →
   `['drivers' => ['<name>' => Class::class], 'stores' => ['<name>' => ['driver', 'endpoint', 'region', 'bucket', 'pathStyle', 'prefix', 'path', 'timeoutSeconds', 'maxDurationSeconds', 'maxRetries', 'httpVersion', 'conditionalWrites', 'credentials', …driver options]]]`;
-  `OBJECT_STORAGE_<NAME>_<SETTING>` overrides per host (NAME upper case, other characters `_`); credentials
-  `OBJECT_STORAGE_<NAME>_ACCESS_KEY` / `_SECRET_KEY` from the environment only.
+  `OBJECT_STORAGE_<NAME>_<SETTING>` (NAME upper case, other characters `_`): for the platform values `endpoint`,
+  `region`, `bucket`, `path` and driver options it overrides the committed value per host; for the settings `driver`,
+  `pathStyle`, `prefix`, `timeoutSeconds`, `maxDurationSeconds`, `maxRetries`, `httpVersion`, `conditionalWrites`,
+  `credentials` (`ObjectStorageSettings::COMMITTED_FIRST_SETTINGS`) the committed value wins and the env variable is a
+  deprecated fallback (since 3.60.0). Credentials `OBJECT_STORAGE_<NAME>_ACCESS_KEY` / `_SECRET_KEY` from the
+  environment only.
 - **s3 credentials:** an s3 store without BOTH keys is NOT configured (null, reason names both variables) — async-aws
   would otherwise walk its credential chain (instance metadata included) on every call. A store that runs on the
   host's credentials (IAM role, web identity, profile) declares it: `'credentials' => 'ambient'` or
@@ -1078,9 +1095,9 @@ entity manager, `gc_collect_cycles()`, then `noteMemoryReleased()`).
 | after a release that left the usage above half the limit | due again only once the usage grew by the release step beyond the usage noted after that release |
 | `memory_limit = -1` | never high, never due |
 
-- **Release step:** 10 % of the memory limit by default; `Base.Repo.database.memoryReleaseStepPercentOfLimit` in
-  `config/app/Base/Repo.php`, overridden by the env variable `DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT` (read once
-  per process). Between releases the registry keeps storing, so a process that holds its memory for other reasons
+- **Release step:** 10 % of the memory limit by default; the setting `Base.Repo.database.memoryReleaseStepPercentOfLimit`
+  in `config/app/Base/Repo.php` (the env variable `DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT` is its deprecated
+  fallback; read once per process). Between releases the registry keeps storing, so a process that holds its memory for other reasons
   (large payloads of a long console run) keeps its registry and does not pay a full clear per read.
 - **Memory limit:** `getMemoryLimitInBytes()` reads `memory_limit` on each call (converted when its text changes), so
   an `ini_set('memory_limit', …)` in a command is honoured.

@@ -168,8 +168,11 @@ DDD modules are Composer packages that self-register via `extra.ddd-module` in `
 Cross-cutting concerns have ONE standard in the ecosystem, used by Core, every package and every application; never
 build your own beside it. Before writing code of such a concern — a signed link or short-lived token, foreign input,
 error logging, secrets — read the skill **`ddd-standards`** (an index; one reference per standard). A missing piece is
-added to the standard in Core, not worked around locally. First standard: short-lived signed tokens and links are
-`JWTPayload` with a purpose — no own HMAC formats, no secret per feature.
+added to the standard in Core, not worked around locally. Short-lived signed tokens and links are `JWTPayload` with
+a purpose — no own HMAC formats, no secret per feature. Settings vs secrets: credentials come from the secret manager
+into the environment; every other setting lives in a config file (`Config::getSetting()`: the application's config,
+then a deprecated legacy env variable, then the package default; per stage in `config/app/@stages/<APP_STAGE>/`,
+merged key by key) — no env variable for a setting (`ddd-standards` › `references/settings-and-secrets.md`).
 
 ---
 
@@ -598,7 +601,9 @@ or persona; `Agent.*` for the agent's own tools), package ids `<provider>.<topic
 declares right constants, the host maps them to roles. A tool over a package's table or service belongs to that
 package. Regular versions only. The full rulebook: `ddd-module-orchestrator` › `references/package-cuts-and-names.md`.
 
-**Config Priority:** App configs > Module configs > Framework configs.
+**Config Priority:** App configs > Module configs > Framework configs. Each root may carry stage files
+(`@stages/<APP_STAGE>/<same path>.php`) merged key by key over the file that won; an app file replaces the module file
+and its stage file.
 
 ---
 
@@ -640,8 +645,11 @@ The framework provides these cross-cutting utilities available from any layer:
 use DDD\Infrastructure\Libs\Config;
 
 $value = Config::get('database.host');              // Dot-notation config path
-$env = Config::getEnv('DATABASE_URL');              // Env var with type coercion (parses "true"/"false", numerics)
+$timeout = Config::getSetting('Common.HttpClient.timeoutSeconds', 'HTTP_CLIENT_HTTP_TIMEOUT');
+                                                    // A SETTING: app config (stage file first) > legacy env (deprecated) > package default
+$env = Config::getEnv('DATABASE_URL');              // SECRETS and PLATFORM values only (type coercion: "true"/"false", numerics)
 Config::addConfigDirectory($path, isModule: true);  // Register config directory (app > module priority)
+// Stage layer: <root>/@stages/<APP_STAGE>/<same path>.php merged key by key over the file that won (Config::getStage())
 ```
 
 ### Caching
@@ -861,7 +869,7 @@ generator into composer's lifecycle:
 
 `composer update` overwrites `vendor/` with the package's shipped (upstream, prefix-less)
 `DB*Model` files. The `post-update-cmd` hook then regenerates them against the consumer's
-own `DATABASE_TABLE_PREFIX` and entity overrides. `--no-scripts` skips that hook, so the
+own table prefix (`Base.Database.tablePrefix`) and entity overrides. `--no-scripts` skips that hook, so the
 vendor models stay on the upstream table names — and any framework-internal code that uses
 a vendor repo directly (`new DBCacheScopeInvalidation()`, etc.) hits a non-existent table
 at runtime (`SQLSTATE[42S02] … doesn't exist`), surfacing only on the code path that touches

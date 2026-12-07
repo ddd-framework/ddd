@@ -2,6 +2,83 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Added:** settings live in config files, secrets in the environment (standard: skill `ddd-standards` ›
+  `references/settings-and-secrets.md`). `Config::getSetting($dotPath, $legacyEnvName)` reads a setting: the
+  application's config (its stage file, then its base file), else the legacy env variable, else the package's config
+  default — per key (an application file that leaves a key out keeps the default). Core ships its defaults in
+  `config/app/Common/{Auth,Cache,Cli,HttpClient}.php` and `config/app/Base/{Database,LazyLoad,QueryOptions,Translatable}.php`.
+  Also `Config::getApplicationValue()`, `getPackageValue()`, `reportSettingReadFromLegacyEnv()`.
+- **Added:** the stage layer of config: `<config root>/@stages/<APP_STAGE>/<same path>.php` is merged key by key
+  (recursively; a list replaces) over the file that won at that path — in the application, a module or the framework.
+  The stage files of that file's root and of every higher root apply, lowest first: a module may ship `@stages/prod/…`
+  defaults, an application's stage file overrides them, an application file replaces the module file and its stage
+  file. `APP_STAGE` must be one safe path segment (`[A-Za-z0-9][A-Za-z0-9_-]{0,63}`); an invalid value switches the stage
+  layer off and is written once to the error log. `Config::getStage()`, `setStage()`, `resetStage()`,
+  `isValidStageName()`, `mergeConfigValuesKeyByKey()`. `Config::getConfigRootDirectories()` still lists the base roots
+  only.
+- **Deprecated:** every env variable of a setting in the table below. It keeps working while the application's config
+  does not set the key; each one used is reported once per process (`trigger_deprecation`, Symfony's deprecation log).
+  The next major version removes the env fallback of settings. Nothing breaks on update.
+- **Changed (only when an application sets a value in BOTH places):** for the settings of `Common.Issues`,
+  `Common.Workers` and the settings of `Common.ObjectStorage` stores (driver, pathStyle, prefix, timeoutSeconds,
+  maxDurationSeconds, maxRetries, httpVersion, conditionalWrites, credentials) the committed value now wins over the
+  env variable (before: the env variable won). A value that differs per host or stage moves into a stage file. Platform
+  values stay env-first (`ISSUES_QUERY_URL`, `ES_LOGS_HOST` / `_PORT` / `_SCHEME`, the store's endpoint, region,
+  bucket, path and driver options); secrets stay env-only.
+
+Host steps:
+
+1. Sort the lines of `.env`, `.env.local` and the cluster / container values into secrets (keys, passwords, tokens, DB
+   users: stay env, `op://`), platform values (hosts, ports, URLs, `APP_ENV`, `APP_DEBUG`, `APP_STAGE`, DB host and
+   name, Redis host: stay env) and settings (the table below).
+2. Move every setting into `config/app/<Area>/<File>.php` under its key; a value that differs per stage goes into
+   `config/app/@stages/<APP_STAGE>/<Area>/<File>.php` (only the keys that differ). Set `APP_STAGE` on every host
+   (`prod`, `staging`, a workspace name, …).
+3. Delete the env lines and the cluster values of the moved settings. The deprecation log names any that are still read.
+
+| Env variable (deprecated) | Config key |
+|---|---|
+| `HTTP_CLIENT_HEADERS_CONNECTION`, `_KEEP_ALIVE`, `_ACCEPT_CHARSET`, `_ACCEPT_LANGUAGE`, `_ACCEPT`, `_CONTENT_ENCODING`, `_ACCEPT_ENCODING` | `Common.HttpClient.headers.Connection`, `…Keep-Alive`, `…Accept-Charset`, `…Accept-Language`, `…Accept`, `…Content-Encoding`, `…Accept-Encoding` |
+| `HTTP_CLIENT_HTTP_ERRORS` | `Common.HttpClient.httpErrors` |
+| `HTTP_CLIENT_HTTP_TIMEOUT` | `Common.HttpClient.timeoutSeconds` |
+| `CACHE_<GROUP>_CACHE_GROUP` | `Common.Cache.groups.<group>.cacheType` |
+| `CACHE_<GROUP>_NAMESPACE` / `_TTL` / `_DIRECTORY` / `_TIERS` | `Common.Cache.groups.<group>.namespace` / `defaultTTL` / `directory` / `tiers` (a list) |
+| `AUTH_JWT_HASH_TOKEN_TYPE_JWT` | `Common.Auth.tokenTypeJwt` |
+| `JWT_HASH_METHOD` | `Common.Auth.jwtHashMethod` (the key `JWT_HASH_KEY` stays a secret in env) |
+| `AUTH_PASSWORD_HASH_METHOD` | `Common.Auth.passwordHashMethod` (the key `AUTH_PASSWORD_HASH_KEY` stays a secret in env) |
+| `AUTH_REFRESH_TOKEN_TTL` / `AUTH_REFRESH_TOKEN_SHORT_TTL` | `Common.Auth.refreshTokenTtlSeconds` / `refreshTokenShortTtlSeconds` |
+| `AUTH_LOGIN_TOKEN_TTL` / `AUTH_LOGIN_TOKEN_SHORT_TTL` | `Common.Auth.loginTokenTtlSeconds` / `loginTokenShortTtlSeconds` |
+| `AUTH_SESSION_NAMESPACE` / `_COOKIE_NAME` / `_ACCOUNT_ID_KEY` | `Common.Auth.sessionNamespace` / `sessionCookieName` / `sessionAccountIdKey` |
+| `CLI_DEFAULT_ACCOUNT_ID_FOR_CLI_OPERATIONS` | `Common.Cli.defaultAccountIdForCliOperations` |
+| `DATABASE_TABLE_PREFIX` | `Base.Database.tablePrefix` |
+| `DB_USE_READ_AFTER_WRITE` | `Base.Database.useReadAfterWrite` |
+| `DB_<SCOPE>_DOCTRINE_PROXY_GENERATION_MODE` | `Base.Database.scopes.<SCOPE>.doctrineProxyGenerationMode` |
+| `DB_DIFF_IGNORED_TABLES` | `Base.Database.schemaDiffIgnoredTables` (a list) |
+| `DB_COPY_TARGET_ALLOW_PATTERN` | `Base.Database.copyToPostgresTargetAllowPattern` |
+| `DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT` | `Base.Repo.database.memoryReleaseStepPercentOfLimit` (unchanged key) |
+| `TRANSLATABLE_FALLBACK_TO_DEFAULT_LANGUAGE_CODE` / `_FALLBACK_TO_NATIVE_VALUE` | `Base.Translatable.fallbackToDefaultLanguageCode` / `fallbackToNativeValue` |
+| `TRANSLATABLE_DEFAULT_LANGUAGE_CODE` / `_DEFAULT_WRITING_STYLE` | `Base.Translatable.defaultLanguageCode` / `defaultWritingStyle` |
+| `TRANSLATABLE_ACTIVE_LANGUAGE_CODES` / `_ACTIVE_LOCALES` | `Base.Translatable.activeLanguageCodes` / `activeLocales` (lists) |
+| `ENTITY_TRANSLATIONS_DEFAULT_LANGUAGE` | `Base.Translatable.entityTranslationsDefaultLanguageCode` |
+| `LAZYLOAD_DEFAULT_REPO_TYPE` | `Base.LazyLoad.defaultRepoType` (default now `DB`; unset used to fail) |
+| `QUERY_OPTIONS_EXPAND_ON_PARENT_ELEMENTS` | `Base.QueryOptions.expandOnParentElements` |
+| `ISSUES_*` settings (`ISSUES_LOG_TARGET`, `_LEVEL`, `ISSUES_CAPTURE_ENABLED`, `ISSUES_CLIENT_INGEST_ENABLED`, `ISSUES_QUERY_BACKEND`, `ISSUES_QUERY_SELECTOR`, `ISSUES_SEED_HOURS`, …; `ES_LOGS_INDEX` / `_INDEX_DEV`) | `Common.Issues.<property>` (`target`, `level`, `captureEnabled`, `clientIngestEnabled`, `queryBackend`, `querySelector`, `seedHours`, …; skill `ddd-issues-log-specialist`) |
+| `WORKERS_<SETTING>` | `Common.Workers.<setting>` (`WORKERS_FLUSH_SECONDS` → `flushSeconds`) |
+| `OBJECT_STORAGE_<NAME>_DRIVER` / `_PATH_STYLE` / `_PREFIX` / `_TIMEOUT_SECONDS` / `_MAX_DURATION_SECONDS` / `_MAX_RETRIES` / `_HTTP_VERSION` / `_CONDITIONAL_WRITES` / `_CREDENTIALS` | `Common.ObjectStorage.stores.<name>.driver` / `pathStyle` / `prefix` / `timeoutSeconds` / `maxDurationSeconds` / `maxRetries` / `httpVersion` / `conditionalWrites` / `credentials` |
+
+Stay environment variables: secrets (`JWT_HASH_KEY`, `AUTH_PASSWORD_HASH_KEY`, `PASSWORD_HASH`,
+`ENCRYPTION_COOKIE_PASSWORD`, `ENCRYPTION_SCOPE_PASSWORD_*`, `DB_<SCOPE>_CONNECTION_USER` / `_PASSWORD`,
+`CACHE_<GROUP>_PASSWORD`, `OBJECT_STORAGE_<NAME>_ACCESS_KEY` / `_SECRET_KEY`, `ISSUES_QUERY_USER` / `_TOKEN`,
+`ES_LOGS_USER` / `_PASSWORD`, `ISSUES_ALERT_WEBHOOK`, `ISSUES_SENTRY_DSN`, `SENTRY_DSN`, `DB_COPY_SOURCE_USER` /
+`_PASSWORD`) and platform values (`APP_ENV`, `APP_STAGE`, `APP_NAME`, `APP_VERSION`, `PUBLIC_URL`, `HOSTNAME`,
+`DB_<SCOPE>_CONNECTION_DRIVER` / `_HOST` / `_HOST_PORT` / `_DB_NAME` / `_DB_SERVER_VERSION` / `_DB_SERVER_CHARSET`,
+`DB_<SCOPE>_DIRECT_HOST` / `_PORT`, `DB_PRODUCTION_HOSTS` / `_PORTS`, `DB_COPY_SOURCE_HOST` / `_PORT` / `_NAME`,
+`APP_SCHEMA_WRITES_DISABLED`, `CACHE_<GROUP>_HOST` / `_PORT` / `_DATABASE` / `_SENTINELS`, `ISSUES_QUERY_URL`,
+`ES_LOGS_HOST` / `_PORT` / `_SCHEME`, `ISSUES_RELEASE`, `ISSUES_WORKSPACE`, the store's endpoint, region, bucket, path
+and driver options, the kernel's cache and log directories).
+
 ## 3.59.0
 
 - **BREAKING (removed):** the deprecated fallback to `AUTH_JWT_HASH_KEY` / `AUTH_JWT_HASH_METHOD` (and the constants `JWTPayload::ENV_LEGACY_HASH_KEY` / `ENV_LEGACY_HASH_METHOD`), announced since 2.70.11. `JWT_HASH_KEY` / `JWT_HASH_METHOD` are the only names. An application sets `JWT_HASH_KEY` / `JWT_HASH_METHOD` (the same values as the old pair) BEFORE it updates; one that set only the old names cannot sign or verify any token afterwards (every login fails). Then it deletes the `AUTH_JWT_HASH_KEY` / `AUTH_JWT_HASH_METHOD` lines and vault fields — not `AUTH_JWT_HASH_TOKEN_TYPE_JWT`, which `AuthService::checkLogin()` still reads.

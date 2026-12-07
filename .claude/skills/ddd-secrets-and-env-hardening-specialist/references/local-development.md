@@ -9,7 +9,7 @@ Secrets exist only in the env of the one PHP process that needs them, fetched ju
 values in the shell, nothing an `npm install` postinstall scanner can collect.
 
 ```
-.env         committed   KEY=op://$OP_VAULT/<item>/KEY  (+ all non-secret config, APP_ENV=prod, APP_DEBUG=0)
+.env         committed   KEY=op://$OP_VAULT/<item>/KEY  (+ platform values, APP_ENV=prod, APP_DEBUG=0; settings: config/app/)
 .env.local   gitignored  APP_ENV=dev, APP_DEBUG=1, dev URLs, ad-hoc DEV-ONLY values of unreleased features
 .envrc       committed   export OP_VAULT=…  export OP_ACCOUNT=…   (direnv; pointers only, NEVER `dotenv`)
 bin/php      committed   op run --env-file=<only the op:// lines of .env, temp file> -- php "$@"

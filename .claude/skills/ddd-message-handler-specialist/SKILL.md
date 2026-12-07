@@ -35,7 +35,7 @@ write or run anything.
 - **After a code or transport change: `cache:clear` before the workers restart.** A `--no-debug` worker does not
   rebuild its container.
 - **The framework observes workers and asks for a restart.** It never starts, stops or scales a process.
-- **The monitoring is off by default** (`Common.Workers` `enabled` / `WORKERS_ENABLED`) and needs its four tables and
+- **The monitoring is off by default** (`Common.Workers` `enabled`; legacy env `WORKERS_ENABLED`) and needs its four tables and
   the sampler every minute.
 - Never `private`; services from the container, never cached in a property.
 

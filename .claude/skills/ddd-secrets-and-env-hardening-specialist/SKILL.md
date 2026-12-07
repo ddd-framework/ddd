@@ -1,9 +1,9 @@
 ---
 name: ddd-secrets-and-env-hardening-specialist
-description: "Run a mgamadeus/ddd app with NO plaintext secrets anywhere: the committed .env holds op:// 1Password references resolved at run time by op run, which is fed the op:// lines ONLY (never the whole .env — real env outranks .env.local and would force prod mode). Covers .env / .env.local / .envrc layering, migration (op_envify, op_import_env_secrets, rotate_env_secrets, pre-commit check-env-secrets), container runtime (connect-entrypoint.sh, op-env-resolve.sh hook, BASH_ENV for docker exec, crons, CI, supervisord), local dev (bin/php wrapper, PhpStorm, direnv, npm ignore-scripts), hardening (web_profiler collect false, nginx 403 on /_profiler, only index.php to php-fpm, variables_order E, VPN-gated dev vhosts), rotation and cleanup. Use when: Access denied for user op://, a dev workspace boots in prod mode, workers crash-loop after deploy, cron or docker exec has no env, Connect setup, rotating leaked keys, profiler leaked $_ENV, npm postinstall scans for .env."
+description: "Run a DDD app with NO plaintext secrets: the committed .env holds op:// 1Password references resolved at run time by op run, which is fed the op:// lines ONLY (never the whole .env: real env would force prod mode). Covers .env / .env.local / .envrc layering, migration (op_envify, op_import_env_secrets, rotate_env_secrets, pre-commit check-env-secrets), container runtime (connect-entrypoint.sh, op-env-resolve.sh hook, BASH_ENV for docker exec, crons, CI, supervisord), local dev (bin/php wrapper, PhpStorm, direnv, npm ignore-scripts), hardening (web_profiler collect false, nginx 403 on /_profiler, only index.php to php-fpm, variables_order E, VPN-gated dev vhosts), rotation and cleanup; env holds secrets and platform values only (settings: config files). Use when: sorting .env lines, Access denied for user op://, a dev workspace boots in prod mode, workers crash-loop after deploy, cron or docker exec has no env, Connect setup, rotating leaked keys, profiler leaked $_ENV, npm postinstall scans for .env."
 metadata:
   author: mgamadeus
-  version: "1.1.0"
+  version: "1.2.0"
   framework: mgamadeus/ddd
 ---
 
@@ -26,13 +26,23 @@ DB password) to anyone; a brand-new key was drained two days after creation the 
 
 Bundled: `scripts/` (run them), `templates/` (copy, fill `{{PLACEHOLDERS}}`), `references/` (read on demand).
 
+## Secrets, platform values, settings
+
+The environment holds two kinds of values only: SECRETS (from 1Password) and PLATFORM values (hosts, ports, URLs,
+`APP_ENV`, `APP_DEBUG`, `APP_STAGE`). Every SETTING (TTLs, limits, flags, prefixes, algorithms, cache backends,
+language lists) lives in a committed config file under `config/app/`, per stage in
+`config/app/@stages/<APP_STAGE>/<same path>.php` (merged key by key). Since ddd 3.60.0 Core reads its settings with
+`Config::getSetting()`; an env variable of a setting is a deprecated fallback (reported once per process) that the next
+major removes. When migrating a `.env`, sort every line into the three kinds; move the settings out (table "env →
+config key" in Core's CHANGELOG, 3.60.0). Standard: skill `ddd-standards` › `references/settings-and-secrets.md`.
+
 ## The model in one picture
 
 ```
 1Password vault  AUT-<APP>                 item env_secrets-<app>_backend  (one concealed field per KEY)
         │ read-only Connect server (prod container)      │ developer login + Touch ID (laptop)
         ▼                                                 ▼
-.env (committed)      KEY=op://$OP_VAULT/env_secrets-<app>_backend/KEY   + all non-secret config, APP_ENV=prod, APP_DEBUG=0
+.env (committed)      KEY=op://$OP_VAULT/env_secrets-<app>_backend/KEY   + platform values (hosts, ports, URLs), APP_ENV=prod, APP_DEBUG=0
 .env.local (ignored)  APP_ENV=dev, APP_DEBUG=1, dev URLs, DEV-ONLY ad-hoc values    ← rsync'd to dev workspaces, never to prod
 .envrc (committed)    export OP_VAULT=AUT-<APP>  export OP_ACCOUNT=<org>.1password.com   ← pointers only, never `dotenv`
         │
@@ -72,10 +82,11 @@ and `APP_DEBUG=0` as real env: no file can ever boot prod in debug.
 10. **`npm config set ignore-scripts true`** on every dev machine and CI. Enable a package's install
    script deliberately with `npm rebuild <pkg>`.
 11. **DB usernames are secrets** (half of the credential pair): `op://` references, checker rule `^DB_.*_USER$`.
-12. **One JWT key pair: `JWT_HASH_KEY` / `JWT_HASH_METHOD`** signs and verifies every token, and every
+12. **One JWT key pair: the secret `JWT_HASH_KEY` and the algorithm** (setting `Common.Auth.jwtHashMethod` since
+    ddd 3.60.0; `JWT_HASH_METHOD` is its deprecated env fallback) signs and verifies every token, and every
     purpose token derives its key from it (skill `ddd-standards`). Since ddd 3.59.0 `AUTH_JWT_HASH_KEY` /
     `AUTH_JWT_HASH_METHOD` are no longer read: set `JWT_HASH_*` (same values) first, then delete the old lines and vault fields
-    (`AUTH_JWT_HASH_TOKEN_TYPE_JWT` is no key and stays). `AUTH_PASSWORD_HASH_KEY` is a live
+    (`AUTH_JWT_HASH_TOKEN_TYPE_JWT` is no key: a setting, `Common.Auth.tokenTypeJwt` since 3.60.0). `AUTH_PASSWORD_HASH_KEY` is a live
     pepper when the app uses `hash_hmac` for passwords — check before rotating (`references/rotation-and-cleanup.md`).
 13. **Never print a secret value** — in scripts, in tool output, in handoffs. Print lengths, counts, "resolved/placeholder".
 14. **Rotation is additive first, destructive last**: new key → deploy → verify → delete old. Exceptions
