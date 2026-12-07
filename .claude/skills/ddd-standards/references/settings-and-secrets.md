@@ -59,6 +59,23 @@ their secrets env-only.
 - **Caching:** the config tree of a process holds the merged values; `Config::setStage()` / `resetStage()` drop it, and
   the tier caches of `getSetting()` are keyed by the stage.
 
+## When a setting is read
+
+- **At runtime only.** Nothing reads a setting while the container compiles, and `APP_STAGE` is read when the process
+  first asks for the stage, not at build time: a `cache:warmup` freezes no stage value, and one image serves every stage.
+- **Config roots exist from `DDDBundle::boot()` on.** Code that runs before the bundle boots (an own bootstrap) sees no
+  config root: `getSetting()` then gives only the legacy env variable or null.
+- **Settings that produce build artefacts** must not differ between the build and the runtime stage: the table prefix
+  (`Base.Database.tablePrefix`) is baked into the generated `DB*Model` files, so it belongs in the base file, not in a
+  stage file (or the build sets the same `APP_STAGE`).
+- **Classes cache what they read** (`LazyLoadRepo`, `TranslatableService`, `DatabaseTranslation`, `DDDService`,
+  `AuthRedis`, `IssuesLogService`): `Config::setStage()` after their first read does not refresh them. Set the stage
+  in a bootstrap or a test's `setUp()`, before anything reads.
+- **"Once per process"** is once per request under PHP-FPM (no static state survives a request) and once per worker
+  in a long-running consumer. The deprecation goes to Symfony's `deprecation` channel at info level; a test suite under
+  `symfony/phpunit-bridge` counts it like any deprecation (default threshold 0), so an application that still sets a
+  legacy variable in its test environment moves it into config or raises the threshold.
+
 ## Example
 
 ```php

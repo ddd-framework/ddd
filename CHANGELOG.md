@@ -24,7 +24,11 @@ Notes on what applications must do after an upgrade. Every release is described 
 - **Changed (only when an application sets a value in BOTH places):** for the settings of `Common.Issues`,
   `Common.Workers` and the settings of `Common.ObjectStorage` stores (driver, pathStyle, prefix, timeoutSeconds,
   maxDurationSeconds, maxRetries, httpVersion, conditionalWrites, credentials) the committed value now wins over the
-  env variable (before: the env variable won). A value that differs per host or stage moves into a stage file. Platform
+  env variable (before: the env variable won). This includes `ES_LOGS_INDEX` / `ES_LOGS_INDEX_DEV` against a committed
+  `querySelector` / `querySelectorDevelopment`, and `ISSUES_ES_KEYWORD_SUFFIX` against a committed
+  `elasticsearchKeywordSuffix`. The same holds for `Base.Repo.database.memoryReleaseStepPercentOfLimit` against
+  `DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT`. Before the update, compare every such env variable a host sets with the
+  committed file: a key set in both places must hold the same value, or the host value moves into a stage file. Platform
   values stay env-first (`ISSUES_QUERY_URL`, `ES_LOGS_HOST` / `_PORT` / `_SCHEME`, the store's endpoint, region,
   bucket, path and driver options); secrets stay env-only.
 
@@ -37,6 +41,11 @@ Host steps:
    `config/app/@stages/<APP_STAGE>/<Area>/<File>.php` (only the keys that differ). Set `APP_STAGE` on every host
    (`prod`, `staging`, a workspace name, …).
 3. Delete the env lines and the cluster values of the moved settings. The deprecation log names any that are still read.
+   A test suite under `symfony/phpunit-bridge` counts these deprecations: move the test environment's values into config
+   too (or raise `SYMFONY_DEPRECATIONS_HELPER`).
+4. Keep `Base.Database.tablePrefix` out of stage files unless the build that generates the `DB*Model` files runs with
+   the same `APP_STAGE`. Settings and the stage are read at runtime only (nothing at container compile time), so one
+   image can be promoted across stages.
 
 | Env variable (deprecated) | Config key |
 |---|---|
