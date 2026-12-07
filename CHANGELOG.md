@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.60.0
 
 - **Added:** settings live in config files, secrets in the environment (standard: skill `ddd-standards` ›
   `references/settings-and-secrets.md`). `Config::getSetting($dotPath, $legacyEnvName)` reads a setting: the
