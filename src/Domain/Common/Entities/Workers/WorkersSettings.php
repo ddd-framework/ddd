@@ -10,8 +10,8 @@ use Throwable;
 
 /**
  * Configuration of the worker definition and monitoring. Committed in the application's
- * `config/app/Common/Workers.php` ({@see self::CONFIG_PATH}, keys = the property names); an environment variable
- * (`WORKERS_` + the name in upper snake case) overrides a committed value.
+ * `config/app/Common/Workers.php` ({@see self::CONFIG_PATH}, keys = the property names); a deprecated environment
+ * variable (`WORKERS_` + the name in upper snake case) still overrides a committed value until the next major.
  */
 class WorkersSettings extends ValueObject
 {
@@ -111,25 +111,25 @@ class WorkersSettings extends ValueObject
     }
 
     /**
-     * The committed value (the application's config, its stage file included), else the deprecated legacy env variable
-     * `WORKERS_*` (reported once per process, {@see Config::reportSettingReadFromLegacyEnv()}), else null.
+     * The deprecated legacy env variable `WORKERS_*` when set (it wins until the next major, as before 3.60.0; reported
+     * once per process), else the committed value (the application's config, its stage file included), else null.
+     * {@see Config::getSettingPreferringLegacyEnv()}
      */
     protected static function readSetting(string $settingName): mixed
     {
-        $committedValue = static::readCommittedSettings()[$settingName] ?? null;
-        if ($committedValue !== null && $committedValue !== '') {
-            return $committedValue;
-        }
-        $envName = static::getEnvName($settingName);
-        $envValue = Config::getEnv($envName);
-        if ($envValue === null || $envValue === '') {
-            $processValue = $_SERVER[$envName] ?? getenv($envName);
-            $envValue = is_string($processValue) && $processValue !== '' ? $processValue : null;
-        }
-        if ($envValue !== null) {
-            Config::reportSettingReadFromLegacyEnv($envName, self::CONFIG_PATH . '.' . $settingName);
-        }
-        return $envValue;
+        return Config::getSettingPreferringLegacyEnv(
+            self::CONFIG_PATH . '.' . $settingName,
+            static::getEnvName($settingName),
+            static function (string $envName): mixed {
+                $envValue = Config::getEnv($envName);
+                if ($envValue === null || $envValue === '') {
+                    $processValue = $_SERVER[$envName] ?? getenv($envName);
+                    $envValue = is_string($processValue) && $processValue !== '' ? $processValue : null;
+                }
+                return $envValue;
+            },
+            static fn(): mixed => static::readCommittedSettings()[$settingName] ?? null
+        );
     }
 
     protected static function stringSetting(string $settingName): ?string

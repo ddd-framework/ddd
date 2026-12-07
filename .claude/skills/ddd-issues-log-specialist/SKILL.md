@@ -53,9 +53,11 @@ default). Keys are the settings' property names — `target`, `level`, `captureE
 `headerPrefixes` (a list), `maxEventBytes`, `sanitizeNumberMinDigits`, `queryBackend`, `querySelector`,
 `querySelectorDevelopment`, `queryEnvironments` (a map environment => selector), `queryTimeoutSeconds`,
 `elasticsearchKeywordSuffix` / `LocationField` / `WorkspaceField`, `alertLinkTemplate`, `seedHours`,
-`groupExplosionLimit`, `jobStaleMinutes`, `collectorSilentMinutes`, … Since 3.60.0 the committed value WINS; the
-variables in the tables below are deprecated fallbacks of the settings, read only while the config leaves the key out
-(reported once per process; standard: `ddd-standards` › `references/settings-and-secrets.md`). A value per stage goes
+`groupExplosionLimit`, `jobStaleMinutes`, `collectorSilentMinutes`, … The variables in the tables below are
+deprecated (reported once per process) but, as before 3.60.0, a set variable still WINS over the committed value until
+the next major (`ES_LOGS_INDEX` / `_INDEX_DEV` after the `ISSUES_*` name; standard: `ddd-standards` ›
+`references/settings-and-secrets.md` › "Readers whose env variable still wins"). To let the config decide, move the
+value into it and remove the env line. A value per stage goes
 into `config/app/@stages/<APP_STAGE>/Common/Issues.php`, merged key by key. The environment carries only what differs
 per host (`ISSUES_QUERY_URL`, `ES_LOGS_HOST` / `_PORT` / `_SCHEME`: env first, the committed `queryUrl` as fallback;
 `ISSUES_QUERY_USER`) and the **secrets, which are read from the environment only**: `ISSUES_QUERY_TOKEN` (or `ES_LOGS_PASSWORD`),
@@ -76,7 +78,7 @@ return [
 ```
 
 The settings (config key = the property name, e.g. `ISSUES_LOG_LEVEL` → `level`, `ISSUES_LOG_4XX_LEVEL` →
-`clientErrorLevel`; the variable is the deprecated fallback):
+`clientErrorLevel`; the variable is deprecated but still wins over the committed value until the next major):
 
 | Legacy variable | Values | Default |
 |---|---|---|
@@ -226,7 +228,7 @@ bearer / JWT tokens and UUIDs. **Size:** a client event may take `maxEventBytesW
 breadcrumbs go first (oldest first), then frames beyond 10; the stderr sink stays at 8 KB because containerd splits a
 stderr line at 16 KB.
 
-**Configuration** (`Common.Issues`; the variables are deprecated fallbacks): `clientIngestEnabled` / `ISSUES_CLIENT_INGEST_ENABLED`,
+**Configuration** (`Common.Issues`; the variables are deprecated, a set one still wins until the next major): `clientIngestEnabled` / `ISSUES_CLIENT_INGEST_ENABLED`,
 `clientIgnorePatterns` / `ISSUES_CLIENT_IGNORE_PATTERNS`, `clientIgnoreUserAgents` / `ISSUES_CLIENT_IGNORE_USER_AGENTS`,
 `redactPathSegments` / `ISSUES_REDACT_PATH_SEGMENTS`, `maxEventBytesWeb` / `ISSUES_LOG_MAX_EVENT_BYTES_WEB` (lists as
 comma lists in the environment).
@@ -542,7 +544,7 @@ and the groups and issues without environment. With several, rows without enviro
 
 Config key = the property name (`ISSUES_QUERY_BACKEND` → `queryBackend`, `ISSUES_ES_KEYWORD_SUFFIX` →
 `elasticsearchKeywordSuffix`, `ISSUES_QUERY_ENVIRONMENTS` → `queryEnvironments` as a map); the variables of settings are
-deprecated fallbacks. URL, user, token, webhook and DSN stay environment variables.
+deprecated but a set one still wins over the committed value until the next major. URL, user, token, webhook and DSN stay environment variables.
 
 | Variable | Default | Purpose |
 |---|---|---|

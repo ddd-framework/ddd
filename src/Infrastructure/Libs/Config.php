@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Infrastructure\Libs;
 
 use DDD\Infrastructure\Traits\SingletonTrait;
+use Closure;
 use InvalidArgumentException;
 
 /**
@@ -631,6 +632,50 @@ class Config
             }
         }
         return static::getPackageValue($configPath);
+    }
+
+    /**
+     * A SETTING whose env variable won over the committed config before 3.60.0 (the issues log and registry, the
+     * worker monitoring, the object-store settings, the memory release step). Within the 3.x line the env keeps
+     * winning for them, so a host that overrides a committed value per host keeps working unchanged:
+     *
+     * 1. the legacy env variable $legacyEnvName, when set — reported once per process as deprecated
+     *    ({@see self::reportSettingReadFromLegacyEnv()}); the next major version removes this read;
+     * 2. the committed value: $readCommittedValue when given (a settings class that reads its own config section),
+     *    else the application's config, then the package's config default (as {@see self::getSetting()});
+     * 3. null when neither is set (the caller's default applies).
+     *
+     * A host switches to config-first by moving the value into the config and removing the env line. Every other
+     * setting (env-only before 3.60.0) uses {@see self::getSetting()}: config first.
+     *
+     * @param string $configPath dot path of the setting, named in the deprecation
+     * @param string $legacyEnvName the env variable of the setting
+     * @param Closure|null $readLegacyEnvValue reads the env value the way the class always did (gets the variable name);
+     *        null = not set, so a reader that returns '' keeps an empty value. Default: {@see self::getEnv()}, where
+     *        '' counts as not set
+     * @param Closure|null $readCommittedValue reads the committed value; null = not set
+     * @return mixed
+     */
+    public static function getSettingPreferringLegacyEnv(
+        string $configPath,
+        string $legacyEnvName,
+        ?Closure $readLegacyEnvValue = null,
+        ?Closure $readCommittedValue = null
+    ): mixed {
+        if ($readLegacyEnvValue !== null) {
+            $legacyEnvValue = $readLegacyEnvValue($legacyEnvName);
+        } else {
+            $legacyEnvValue = static::getEnv($legacyEnvName);
+            $legacyEnvValue = $legacyEnvValue === '' ? null : $legacyEnvValue;
+        }
+        if ($legacyEnvValue !== null) {
+            static::reportSettingReadFromLegacyEnv($legacyEnvName, $configPath);
+            return $legacyEnvValue;
+        }
+        if ($readCommittedValue !== null) {
+            return $readCommittedValue();
+        }
+        return static::getApplicationValue($configPath) ?? static::getPackageValue($configPath);
     }
 
     /** The value the application's config roots alone give a dot path (their stage files included); null = not set */

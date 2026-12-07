@@ -148,9 +148,9 @@ class IssuesLogSettings extends ValueObject
     }
 
     /**
-     * The settings from the committed configuration ({@see self::CONFIG_PATH}); a key it does not set falls back to its
-     * deprecated environment variable, then to the default. Release and workspace come from the environment only
-     * (platform values).
+     * Each setting: its deprecated environment variable when set (it wins until the next major, as before 3.60.0), else
+     * the committed configuration ({@see self::CONFIG_PATH}), else the default. Release and workspace come from the
+     * environment only (platform values).
      */
     public static function fromEnvironment(string $defaultPath = ''): static
     {
@@ -247,20 +247,18 @@ class IssuesLogSettings extends ValueObject
     }
 
     /**
-     * The committed value (the application's config, its stage file included), else the deprecated legacy env variable
-     * (reported once per process, {@see Config::reportSettingReadFromLegacyEnv()}), else null (the default applies).
+     * The deprecated legacy env variable when set (it wins, as before 3.60.0; reported once per process), else the
+     * committed value (the application's config, its stage file included), else null (the default applies).
+     * {@see Config::getSettingPreferringLegacyEnv()}
      */
     protected static function readSetting(string $configKey, string $envName): mixed
     {
-        $committedValue = static::readCommittedSettings()[$configKey] ?? null;
-        if ($committedValue !== null && $committedValue !== '') {
-            return $committedValue;
-        }
-        $envValue = self::readEnv($envName);
-        if ($envValue !== null) {
-            Config::reportSettingReadFromLegacyEnv($envName, self::CONFIG_PATH . '.' . $configKey);
-        }
-        return $envValue;
+        return Config::getSettingPreferringLegacyEnv(
+            self::CONFIG_PATH . '.' . $configKey,
+            $envName,
+            static fn(string $legacyEnvName): mixed => self::readEnv($legacyEnvName),
+            static fn(): mixed => static::readCommittedSettings()[$configKey] ?? null
+        );
     }
 
     protected static function stringSetting(string $configKey, string $envName): ?string

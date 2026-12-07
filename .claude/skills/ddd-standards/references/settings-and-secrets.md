@@ -34,11 +34,32 @@ application's config are values.
 `Config::getApplicationValue()` / `Config::getPackageValue()` read one tier alone. The tier values are cached per
 process (key: tier, its roots, the stage); the env variable is read live.
 
-Settings classes with their own reader (`IssuesLogSettings`, `IssuesRegistrySettings`, `WorkersSettings`,
-`ObjectStorageSettings`) follow the same order: the committed value (`Common.Issues`, `Common.Workers`,
-`Common.ObjectStorage.stores.<name>`), then the deprecated env variable (reported), then the default in code. Their
-platform values (query URL, Elasticsearch host, store endpoint, region, bucket, path, driver options) stay env-first,
-their secrets env-only.
+## Readers whose env variable still wins (until the next major)
+
+Before 3.60.0 some readers let a set env variable win over the committed config, and hosts rely on it (an index per
+host over a committed `querySelector`, an object-store `prefix` per workspace). Within the 3.x line these readers keep
+that order, through `Config::getSettingPreferringLegacyEnv($configPath, $legacyEnvName, $readLegacyEnvValue,
+$readCommittedValue)`:
+
+1. **The legacy env variable**, when set: it wins and is reported as deprecated once per process and variable.
+2. **The committed value** (the class's own config section, or the application's config, then the package default).
+3. **The default** in code.
+
+| Reader | Settings |
+|---|---|
+| `IssuesLogSettings`, `IssuesRegistrySettings` | every setting of `Common.Issues`, with `ES_LOGS_INDEX` / `ES_LOGS_INDEX_DEV` (after their `ISSUES_*` names) and `ISSUES_ES_KEYWORD_SUFFIX` (an empty value is a value) |
+| `WorkersSettings` | every setting of `Common.Workers` (`WORKERS_*`) |
+| `ObjectStorageSettings` | the settings of a store, `ObjectStorageSettings::DEPRECATED_ENV_SETTINGS` (driver, pathStyle, prefix, timeouts, retries, HTTP version, conditionalWrites, credentials) |
+| `DDDService` (memory release step) | `Base.Repo.database.memoryReleaseStepPercentOfLimit` (`DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT`) |
+
+**Host step to switch to config first:** move the value out of the env into the config (a stage file for a value per
+stage) and remove the env line; from then on the config decides. The next major removes the legacy env read of these
+readers. Their platform values (query URL, Elasticsearch host, store endpoint, region, bucket, path, driver options)
+stay env-first and are not deprecated; their secrets stay env-only.
+
+Every other setting was env-only before 3.60.0 (no committed config existed) and is read config first with
+`Config::getSetting()`: the env still applies whenever the application's config leaves the key out, so nothing changes
+for a host that has no config for it. A new reader never uses `getSettingPreferringLegacyEnv()`.
 
 ## The stage layer
 
@@ -99,8 +120,10 @@ return ['groups' => ['apc' => ['cacheType' => 'chain', 'tiers' => ['apc', 'redis
 
 ## Deprecation path
 
-- Since 3.60.0 every Core setting has its config key; the env variable is a deprecated fallback, reported once per
-  process and variable.
+- Since 3.60.0 every Core setting has its config key; the env variable is deprecated, reported once per process and
+  variable: a fallback for most settings, still the winner for the readers listed in "Readers whose env variable still
+  wins".
 - An application moves each value from `.env` and the cluster values into `config/app/…` (a stage file for values that
   differ per stage) and deletes the env line; the deprecation log shows what is left.
-- The next major version removes the env fallback of settings: an env variable of a setting is then no longer read.
+- The next major version removes the env fallback of settings and the legacy env read of those readers: an env
+  variable of a setting is then no longer read, and the committed value decides everywhere.

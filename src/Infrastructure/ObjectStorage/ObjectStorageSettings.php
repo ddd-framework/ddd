@@ -65,12 +65,13 @@ class ObjectStorageSettings extends ValueObject
     public const string SETTING_CREDENTIALS = 'CREDENTIALS';
 
     /**
-     * Settings (not platform values, not secrets): the committed value wins, the env variable is a deprecated fallback.
-     * Endpoint, region, bucket, path and driver options stay env-first (where the store runs differs per host); the
-     * keys are env only.
+     * Settings (not platform values, not secrets): their env variable is deprecated (reported once per process) but
+     * still wins over the committed value until the next major, as before 3.60.0 — a per-host or per-workspace value
+     * such as the `prefix` keeps its isolation. Endpoint, region, bucket, path and driver options are platform values
+     * (env first, not deprecated); the keys are env only.
      * @var string[]
      */
-    public const array COMMITTED_FIRST_SETTINGS = [
+    public const array DEPRECATED_ENV_SETTINGS = [
         self::SETTING_DRIVER,
         self::SETTING_PATH_STYLE,
         self::SETTING_PREFIX,
@@ -323,26 +324,25 @@ class ObjectStorageSettings extends ValueObject
     }
 
     /**
-     * A store setting. A SETTING ({@see self::COMMITTED_FIRST_SETTINGS}): the committed value of the store, else the
-     * deprecated env variable (reported once per process, {@see Config::reportSettingReadFromLegacyEnv()}). A platform
-     * value (endpoint, region, bucket, path, a driver option): the env variable, else the committed value. Null when
-     * neither is set.
+     * A store setting: the env variable, else the committed value of the store, null when neither is set. For a SETTING
+     * ({@see self::DEPRECATED_ENV_SETTINGS}) a set env variable is reported once per process as deprecated
+     * ({@see Config::getSettingPreferringLegacyEnv()}); a platform value (endpoint, region, bucket, path, a driver
+     * option) is not.
      */
     protected static function readSetting(string $storeName, string $setting, string $configKey): ?string
     {
         $envName = static::getEnvName($storeName, $setting);
-        $committedValue = static::readCommittedStoreSettings($storeName)[$configKey] ?? null;
-        if (in_array($setting, self::COMMITTED_FIRST_SETTINGS, true)) {
-            $value = static::stringifySettingValue($committedValue);
-            if ($value === null && ($value = static::readEnv($envName)) !== null) {
-                Config::reportSettingReadFromLegacyEnv(
-                    $envName,
-                    self::CONFIG_PATH . '.' . self::CONFIG_KEY_STORES . '.' . $storeName . '.' . $configKey
-                );
-            }
-            return $value;
+        $readCommittedValue = static fn(): ?string
+            => static::stringifySettingValue(static::readCommittedStoreSettings($storeName)[$configKey] ?? null);
+        if (in_array($setting, self::DEPRECATED_ENV_SETTINGS, true)) {
+            return Config::getSettingPreferringLegacyEnv(
+                self::CONFIG_PATH . '.' . self::CONFIG_KEY_STORES . '.' . $storeName . '.' . $configKey,
+                $envName,
+                static fn(string $legacyEnvName): ?string => static::readEnv($legacyEnvName),
+                $readCommittedValue
+            );
         }
-        return static::readEnv($envName) ?? static::stringifySettingValue($committedValue);
+        return static::readEnv($envName) ?? $readCommittedValue();
     }
 
     /** A committed value as a string; null when unset, empty or a list */

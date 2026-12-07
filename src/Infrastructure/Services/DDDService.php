@@ -84,7 +84,7 @@ class DDDService
     /** Committed release step in percent of the memory limit (`config/app/Base/Repo.php`, under `database`) */
     public const string MEMORY_RELEASE_STEP_PERCENT_CONFIG_KEY = 'Base.Repo.database.memoryReleaseStepPercentOfLimit';
 
-    /** @deprecated Legacy env variable of the release step: read only while no config sets the key; removed in the next major */
+    /** @deprecated Legacy env variable of the release step: still wins over the config key until the next major, which removes it */
     public const string MEMORY_RELEASE_STEP_PERCENT_ENV_NAME = 'DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT';
 
     /** @var int|null Usage noted after the last release that left the usage above the threshold; null = none */
@@ -620,9 +620,10 @@ class DDDService
     }
 
     /**
-     * The release step in percent of the memory limit: the setting {@see self::MEMORY_RELEASE_STEP_PERCENT_CONFIG_KEY}
-     * (`config/app/Base/Repo.php`, under `database`), else the deprecated env variable
-     * {@see self::MEMORY_RELEASE_STEP_PERCENT_ENV_NAME} ({@see Config::getSetting()}), else
+     * The release step in percent of the memory limit: the deprecated env variable
+     * {@see self::MEMORY_RELEASE_STEP_PERCENT_ENV_NAME} when set (it wins until the next major, as before 3.60.0;
+     * {@see Config::getSettingPreferringLegacyEnv()}), else the setting {@see self::MEMORY_RELEASE_STEP_PERCENT_CONFIG_KEY}
+     * (`config/app/Base/Repo.php`, under `database`), else
      * {@see self::DEFAULT_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT}. Read once per process; a value that is not a positive
      * number falls back to the default.
      *
@@ -633,7 +634,7 @@ class DDDService
         if (self::$memoryReleaseStepPercentOfLimit !== null) {
             return self::$memoryReleaseStepPercentOfLimit;
         }
-        $configuredPercent = Config::getSetting(
+        $configuredPercent = Config::getSettingPreferringLegacyEnv(
             self::MEMORY_RELEASE_STEP_PERCENT_CONFIG_KEY,
             self::MEMORY_RELEASE_STEP_PERCENT_ENV_NAME
         );

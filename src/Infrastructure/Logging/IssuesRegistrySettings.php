@@ -6,6 +6,7 @@ namespace DDD\Infrastructure\Logging;
 
 use DDD\Domain\Base\Entities\ValueObject;
 use DDD\Infrastructure\Libs\Config;
+use Closure;
 use Throwable;
 
 /**
@@ -136,8 +137,9 @@ class IssuesRegistrySettings extends ValueObject
     }
 
     /**
-     * Settings: the committed value, then the deprecated ISSUES_* variable (for Elasticsearch / OpenSearch then the
-     * ES_LOGS_* index variables), then the default. Platform values and secrets (URL as scheme://host:port, user,
+     * Settings: the deprecated ISSUES_* variable (for Elasticsearch / OpenSearch then the ES_LOGS_* index variables)
+     * when set — it wins until the next major, as before 3.60.0 ({@see Config::getSettingPreferringLegacyEnv()}) —,
+     * then the committed value, then the default. Platform values and secrets (URL as scheme://host:port, user,
      * token, webhook, DSN): the environment first, the committed URL / user as fallback.
      */
     protected static function fromEnvironmentForBackend(string $queryBackend): static
@@ -154,19 +156,25 @@ class IssuesRegistrySettings extends ValueObject
         $fallback = static fn(string $configKey, string $name, string $esLogsName): ?string => self::readEnv($name)
             ?? ($isElasticsearch ? self::readEnv($esLogsName) : null)
             ?? static::readCommittedString($configKey);
-        // a setting with an ES_LOGS_* alias: committed, then the deprecated ISSUES_* and ES_LOGS_* variables
+        // a setting with an ES_LOGS_* alias: the deprecated ISSUES_* variable, then the ES_LOGS_* variable, then committed
         $settingWithEsLogsFallback = static fn(string $configKey, string $name, string $esLogsName): ?string
-            => static::readCommittedString($configKey)
-            ?? self::readLegacyEnv($name, $configKey)
-            ?? ($isElasticsearch ? self::readLegacyEnv($esLogsName, $configKey) : null);
-        $committedKeywordSuffix = static::readCommittedSettings()['elasticsearchKeywordSuffix'] ?? null;
-        $legacyKeywordSuffix = is_string($committedKeywordSuffix) ? null : self::readRawEnv(self::ENV_ES_KEYWORD_SUFFIX);
-        if ($legacyKeywordSuffix !== null) {
-            Config::reportSettingReadFromLegacyEnv(
-                self::ENV_ES_KEYWORD_SUFFIX,
-                IssuesLogSettings::CONFIG_PATH . '.elasticsearchKeywordSuffix'
+            => static::readSettingPreferringLegacyEnv(
+                $configKey,
+                $name,
+                $isElasticsearch
+                    ? static fn(): ?string => static::readSettingPreferringLegacyEnv($configKey, $esLogsName)
+                    : null
             );
-        }
+        // an explicitly empty suffix is a value (the fields are mapped as keyword), in the env as in the config
+        $keywordSuffix = Config::getSettingPreferringLegacyEnv(
+            IssuesLogSettings::CONFIG_PATH . '.elasticsearchKeywordSuffix',
+            self::ENV_ES_KEYWORD_SUFFIX,
+            static fn(string $legacyEnvName): ?string => self::readRawEnv($legacyEnvName),
+            static function (): ?string {
+                $committedKeywordSuffix = static::readCommittedSettings()['elasticsearchKeywordSuffix'] ?? null;
+                return is_string($committedKeywordSuffix) ? $committedKeywordSuffix : null;
+            }
+        );
         return new static(
             queryBackend: $queryBackend,
             queryUrl: rtrim($queryUrl ?? '', '/'),
@@ -185,10 +193,7 @@ class IssuesRegistrySettings extends ValueObject
             collectorSilentMinutes: (int)(static::stringSetting('collectorSilentMinutes', self::ENV_COLLECTOR_SILENT_MINUTES) ?? 60),
             querySelectorDevelopment: $settingWithEsLogsFallback('querySelectorDevelopment', self::ENV_QUERY_SELECTOR_DEVELOPMENT, self::ENV_ES_LOGS_INDEX_DEV) ?? '',
             queryTlsVerify: !in_array(strtolower(static::stringSetting('queryTlsVerify', self::ENV_QUERY_TLS_VERIFY) ?? 'true'), ['0', 'false', 'no', 'off'], true),
-            // an explicitly empty suffix is a value: the fields are mapped as keyword
-            elasticsearchKeywordSuffix: is_string($committedKeywordSuffix)
-                ? $committedKeywordSuffix
-                : ($legacyKeywordSuffix ?? self::DEFAULT_ES_KEYWORD_SUFFIX),
+            elasticsearchKeywordSuffix: $keywordSuffix ?? self::DEFAULT_ES_KEYWORD_SUFFIX,
             elasticsearchLocationField: static::stringSetting('elasticsearchLocationField', self::ENV_ES_LOCATION_FIELD) ?? self::DEFAULT_ES_LOCATION_FIELD,
             elasticsearchWorkspaceField: static::stringSetting('elasticsearchWorkspaceField', self::ENV_ES_WORKSPACE_FIELD) ?? self::DEFAULT_ES_WORKSPACE_FIELD,
             // a secret: environment only
@@ -198,17 +203,27 @@ class IssuesRegistrySettings extends ValueObject
         );
     }
 
-    /** The committed map `queryEnvironments` (environment => selector), else the deprecated ISSUES_QUERY_ENVIRONMENTS (JSON), else null */
+    /**
+     * The deprecated ISSUES_QUERY_ENVIRONMENTS (JSON) when set (it wins until the next major, as before 3.60.0), else the
+     * committed map `queryEnvironments` (environment => selector), else null
+     */
     protected static function readQueryEnvironments(): ?IssuesQueryEnvironments
     {
-        $committedQueryEnvironments = static::readCommittedSettings()['queryEnvironments'] ?? null;
-        if (is_array($committedQueryEnvironments) && $committedQueryEnvironments !== []) {
-            return IssuesQueryEnvironments::fromSelectorsByEnvironmentName($committedQueryEnvironments);
+        $queryEnvironments = Config::getSettingPreferringLegacyEnv(
+            IssuesLogSettings::CONFIG_PATH . '.queryEnvironments',
+            self::ENV_QUERY_ENVIRONMENTS,
+            static fn(string $legacyEnvName): ?string => self::readEnv($legacyEnvName),
+            static function (): ?array {
+                $committedQueryEnvironments = static::readCommittedSettings()['queryEnvironments'] ?? null;
+                return is_array($committedQueryEnvironments) && $committedQueryEnvironments !== []
+                    ? $committedQueryEnvironments
+                    : null;
+            }
+        );
+        if (is_string($queryEnvironments)) {
+            return IssuesQueryEnvironments::fromJson($queryEnvironments);
         }
-        if (($queryEnvironmentsJson = self::readLegacyEnv(self::ENV_QUERY_ENVIRONMENTS, 'queryEnvironments')) !== null) {
-            return IssuesQueryEnvironments::fromJson($queryEnvironmentsJson);
-        }
-        return null;
+        return is_array($queryEnvironments) ? IssuesQueryEnvironments::fromSelectorsByEnvironmentName($queryEnvironments) : null;
     }
 
     /**
@@ -227,14 +242,13 @@ class IssuesRegistrySettings extends ValueObject
         return is_array($committedSettings) ? $committedSettings : [];
     }
 
-    /** The environment variable when set, else the committed value (a string, number or bool), else null */
+    /**
+     * The deprecated environment variable when set (it wins until the next major, as before 3.60.0; reported once per
+     * process), else the committed value (a string, number or bool), else null
+     */
     protected static function stringSetting(string $configKey, string $envName): ?string
     {
-        $value = static::readCommittedString($configKey);
-        if ($value !== null) {
-            return $value;
-        }
-        return self::readLegacyEnv($envName, $configKey);
+        return static::readSettingPreferringLegacyEnv($configKey, $envName);
     }
 
     /** The committed value of a key as a string (a string, number or bool); null when not set, empty or a list */
@@ -248,16 +262,20 @@ class IssuesRegistrySettings extends ValueObject
     }
 
     /**
-     * A setting's deprecated legacy env variable: its value (reported once per process,
-     * {@see Config::reportSettingReadFromLegacyEnv()}), null when not set.
+     * A setting of `Common.Issues` by {@see Config::getSettingPreferringLegacyEnv()}: the deprecated env variable when
+     * set (reported once per process), else $readCommittedValue (default: the committed value as a string), else null.
      */
-    protected static function readLegacyEnv(string $envName, string $configKey): ?string
-    {
-        $value = self::readEnv($envName);
-        if ($value !== null) {
-            Config::reportSettingReadFromLegacyEnv($envName, IssuesLogSettings::CONFIG_PATH . '.' . $configKey);
-        }
-        return $value;
+    protected static function readSettingPreferringLegacyEnv(
+        string $configKey,
+        string $envName,
+        ?Closure $readCommittedValue = null
+    ): ?string {
+        return Config::getSettingPreferringLegacyEnv(
+            IssuesLogSettings::CONFIG_PATH . '.' . $configKey,
+            $envName,
+            static fn(string $legacyEnvName): ?string => self::readEnv($legacyEnvName),
+            $readCommittedValue ?? static fn(): ?string => static::readCommittedString($configKey)
+        );
     }
 
     public function isElasticsearch(): bool

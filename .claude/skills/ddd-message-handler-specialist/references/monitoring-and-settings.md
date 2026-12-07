@@ -28,9 +28,9 @@ Off by default. Console commands: [console-for-agents.md](console-for-agents.md)
 1. Create the four tables (`WorkerStatBuckets`, `WorkerTransportSamples`, `WorkerProcesses`, `WorkerMessageRuns`)
    the way the application manages its schema (schema diff: `ddd-database-schema-diff-specialist`).
 2. Switch it on: `config/app/Common/Workers.php` returning `['enabled' => true]` (a stage file
-   `config/app/@stages/<APP_STAGE>/Common/Workers.php` for one stage only). The committed value wins; the former env
-   variables (`WORKERS_` + the name in upper snake case, `flushSeconds` → `WORKERS_FLUSH_SECONDS`) are deprecated
-   fallbacks, read only while the config leaves the key out.
+   `config/app/@stages/<APP_STAGE>/Common/Workers.php` for one stage only). The former env variables (`WORKERS_` + the
+   name in upper snake case, `flushSeconds` → `WORKERS_FLUSH_SECONDS`) are deprecated but, as before, a set variable
+   still wins over the committed value until the next major; move the value into the config and remove the env line.
 3. Run the sampler every minute — a Cron of the application (`app:crons:upsert`, see `ddd-cli-command-specialist`)
    or a loop of the worker list: `php bin/console app:workers:sample`. Without it a transport nobody consumes has no
    queue history, lost processes are closed late and `app:workers:check` warns `SAMPLER_NOT_RUNNING`. As a Cron

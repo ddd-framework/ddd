@@ -9,7 +9,8 @@ Notes on what applications must do after an upgrade. Every release is described 
   application's config (its stage file, then its base file), else the legacy env variable, else the package's config
   default — per key (an application file that leaves a key out keeps the default). Core ships its defaults in
   `config/app/Common/{Auth,Cache,Cli,HttpClient}.php` and `config/app/Base/{Database,LazyLoad,QueryOptions,Translatable}.php`.
-  Also `Config::getApplicationValue()`, `getPackageValue()`, `reportSettingReadFromLegacyEnv()`.
+  Also `Config::getApplicationValue()`, `getPackageValue()`, `reportSettingReadFromLegacyEnv()`,
+  `getSettingPreferringLegacyEnv()` (env first, for the readers below).
 - **Added:** the stage layer of config: `<config root>/@stages/<APP_STAGE>/<same path>.php` is merged key by key
   (recursively; a list replaces) over the file that won at that path — in the application, a module or the framework.
   The stage files of that file's root and of every higher root apply, lowest first: a module may ship `@stages/prod/…`
@@ -19,18 +20,22 @@ Notes on what applications must do after an upgrade. Every release is described 
   `isValidStageName()`, `mergeConfigValuesKeyByKey()`. `Config::getConfigRootDirectories()` still lists the base roots
   only.
 - **Deprecated:** every env variable of a setting in the table below. It keeps working while the application's config
-  does not set the key; each one used is reported once per process (`trigger_deprecation`, Symfony's deprecation log).
+  does not set the key (for the readers in the next entry it even wins over the config, as before); each one used is reported once per process (`trigger_deprecation`, Symfony's deprecation log).
   The next major version removes the env fallback of settings. Nothing breaks on update.
-- **Changed (only when an application sets a value in BOTH places):** for the settings of `Common.Issues`,
-  `Common.Workers` and the settings of `Common.ObjectStorage` stores (driver, pathStyle, prefix, timeoutSeconds,
-  maxDurationSeconds, maxRetries, httpVersion, conditionalWrites, credentials) the committed value now wins over the
-  env variable (before: the env variable won). This includes `ES_LOGS_INDEX` / `ES_LOGS_INDEX_DEV` against a committed
-  `querySelector` / `querySelectorDevelopment`, and `ISSUES_ES_KEYWORD_SUFFIX` against a committed
-  `elasticsearchKeywordSuffix`. The same holds for `Base.Repo.database.memoryReleaseStepPercentOfLimit` against
-  `DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT`. Before the update, compare every such env variable a host sets with the
-  committed file: a key set in both places must hold the same value, or the host value moves into a stage file. Platform
-  values stay env-first (`ISSUES_QUERY_URL`, `ES_LOGS_HOST` / `_PORT` / `_SCHEME`, the store's endpoint, region,
-  bucket, path and driver options); secrets stay env-only.
+- **Unchanged precedence for the readers whose env variable won before:** the settings of `Common.Issues` (including
+  `ES_LOGS_INDEX` / `ES_LOGS_INDEX_DEV` against a committed `querySelector` / `querySelectorDevelopment`, and
+  `ISSUES_ES_KEYWORD_SUFFIX` against `elasticsearchKeywordSuffix`), of `Common.Workers`, the settings of
+  `Common.ObjectStorage` stores (driver, pathStyle, prefix, timeoutSeconds, maxDurationSeconds, maxRetries,
+  httpVersion, conditionalWrites, credentials; `ObjectStorageSettings::DEPRECATED_ENV_SETTINGS`) and
+  `Base.Repo.database.memoryReleaseStepPercentOfLimit` (`DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT`) keep their order
+  until the next major: a set env variable still wins over the committed value (reported as deprecated), then the
+  committed value, then the default (`Config::getSettingPreferringLegacyEnv()`). A host that overrides a committed value
+  per host or per workspace (an index, an object-store `prefix`) keeps working unchanged. To switch to config first, the
+  host moves the value out of the env into the config (a stage file for a value per stage) and removes the env line.
+  The next major removes the legacy env read. Every other setting in the table was env-only before and is read config
+  first (`Config::getSetting()`): its env variable still applies whenever the application's config leaves the key out.
+  Platform values stay env-first (`ISSUES_QUERY_URL`, `ES_LOGS_HOST` / `_PORT` / `_SCHEME`, the store's endpoint,
+  region, bucket, path and driver options); secrets stay env-only.
 
 Host steps:
 

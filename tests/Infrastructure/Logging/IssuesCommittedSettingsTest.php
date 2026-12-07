@@ -38,8 +38,8 @@ class CommittedIssuesRegistrySettings extends IssuesRegistrySettings
 }
 
 /**
- * The issues settings come from the committed configuration; a key it does not set falls back to its (deprecated)
- * environment variable; secrets are read from the environment only.
+ * The issues settings come from the committed configuration; a deprecated environment variable still wins over it until
+ * the next major (as before 3.60.0); secrets are read from the environment only.
  */
 class IssuesCommittedSettingsTest extends TestCase
 {
@@ -95,13 +95,13 @@ class IssuesCommittedSettingsTest extends TestCase
         self::assertSame(4096, $committedSettings->maxEventBytes);
         self::assertSame(0, $committedSettings->sanitizeNumberMinDigits);
 
-        // a committed setting wins over its legacy env variable; a key the config leaves out falls back to the env
+        // a legacy env variable still wins over the committed value until the next major (as before 3.60.0)
         $_ENV['ISSUES_LOG_LEVEL'] = 'critical';
         $_ENV['ISSUES_CAPTURE_ENABLED'] = 'true';
         $_ENV['ISSUES_LOG_INCLUDE_QUERY'] = 'true';
         $legacySettings = CommittedIssuesLogSettings::fromEnvironment();
-        self::assertSame('error', $legacySettings->level, 'the committed value wins over the env variable');
-        self::assertFalse($legacySettings->captureEnabled, 'the committed value wins over the env variable');
+        self::assertSame('critical', $legacySettings->level, 'the legacy env variable wins over the committed value');
+        self::assertTrue($legacySettings->captureEnabled, 'the legacy env variable wins over the committed value');
         self::assertTrue($legacySettings->includeQueryString, 'a key the config leaves out falls back to the env variable');
         self::assertSame(['x-', 'x-rc-'], $legacySettings->headerPrefixes);
     }
@@ -136,9 +136,9 @@ class IssuesCommittedSettingsTest extends TestCase
         $_ENV['ISSUES_QUERY_ENVIRONMENTS'] = '{"prod": "logstash-a-*"}';
         $_ENV['ISSUES_JOB_STALE_MINUTES'] = '25';
         $legacySettings = CommittedIssuesRegistrySettings::fromEnvironment();
-        self::assertSame('logstash-prod-*', $legacySettings->querySelector, 'the committed setting wins over the env variable');
+        self::assertSame('logstash-override-*', $legacySettings->querySelector, 'the legacy env variable wins over the committed value');
         self::assertSame('env-secret', $legacySettings->queryToken, 'a secret comes from the environment');
-        self::assertSame(['prod', 'testing'], $legacySettings->getQueryEnvironments()->getNames());
+        self::assertSame(['prod'], $legacySettings->getQueryEnvironments()->getNames());
         self::assertSame(25, $legacySettings->jobStaleMinutes, 'a key the config leaves out falls back to the env variable');
     }
 

@@ -765,7 +765,8 @@ return [
   profile, instance metadata).
 - `OBJECT_STORAGE_<NAME>_<SETTING>` overrides the platform values (endpoint, region, bucket, path, driver options) per
   host; for the settings (driver, pathStyle, prefix, timeouts, retries, HTTP version, conditionalWrites, credentials)
-  the committed value wins and the variable is a deprecated fallback;
+  the variable is deprecated but still wins over the committed value until the next major (move the value into the
+  config and remove the env line to switch);
   `getObjectStorageNotConfiguredReason($name)` says what is missing.
 
 ### Files and file sources

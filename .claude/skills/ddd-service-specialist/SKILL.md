@@ -763,7 +763,9 @@ password, token) or a platform value (host, port, URL, `APP_ENV`, `APP_STAGE`) i
 setting is a config key read with `Config::getSetting($dotPath, $legacyEnvName = null)`: the application's config
 (stage file, then base file), else the legacy env variable (deprecated, reported once per process), else the package's
 config default — per key, so an application file that leaves a key out keeps the default. Never add an env variable for
-a setting. `Config::getApplicationValue()` / `getPackageValue()` read one tier.
+a setting. `Config::getApplicationValue()` / `getPackageValue()` read one tier. `Config::getSettingPreferringLegacyEnv()`
+(env first, then config) is only for the few readers whose env variable won before 3.60.0 (issues, workers,
+object-store settings, memory release step) and goes with the next major; new code never uses it.
 
 **Stage files:** `<root>/@stages/<APP_STAGE>/<same path>.php` in any config root is merged key by key (recursively; a
 list replaces) over the file that won at that path; stage files of that root and every higher root apply, lowest first
@@ -965,7 +967,7 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   `maxRetries` → the retry count of the `RetryableHttpClient` (same `AwsRetryStrategy`; unset = 3, `0` = no retry),
   `httpVersion` → its `http_version` (`"1.1"` or `"2.0"`; unset = the client's choice, HTTP/2 over https with curl).
   Settings of the store's committed config (legacy env `OBJECT_STORAGE_<NAME>_TIMEOUT_SECONDS` / `_MAX_DURATION_SECONDS`
-  / `_MAX_RETRIES` / `_HTTP_VERSION`, deprecated: read only while the store's config leaves the key out). All unset =
+  / `_MAX_RETRIES` / `_HTTP_VERSION`, deprecated, but a set one still wins over the committed value until the next major). All unset =
   async-aws's own client, unchanged. A hanging request otherwise costs 4 × 60 s plus backoff. Keep
   `maxDurationSeconds` unset for stores with large uploads.
 - **Retry on a new connection:** with any of these settings, a retry after a transport error (timeout, reset) runs on
@@ -1012,8 +1014,9 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   `OBJECT_STORAGE_<NAME>_<SETTING>` (NAME upper case, other characters `_`): for the platform values `endpoint`,
   `region`, `bucket`, `path` and driver options it overrides the committed value per host; for the settings `driver`,
   `pathStyle`, `prefix`, `timeoutSeconds`, `maxDurationSeconds`, `maxRetries`, `httpVersion`, `conditionalWrites`,
-  `credentials` (`ObjectStorageSettings::COMMITTED_FIRST_SETTINGS`) the committed value wins and the env variable is a
-  deprecated fallback (since 3.60.0). Credentials `OBJECT_STORAGE_<NAME>_ACCESS_KEY` / `_SECRET_KEY` from the
+  `credentials` (`ObjectStorageSettings::DEPRECATED_ENV_SETTINGS`) the env variable is deprecated (since 3.60.0,
+  reported once per process) but still wins over the committed value until the next major — a `prefix` per workspace
+  keeps its isolation; move the value into the config and remove the env line to switch. Credentials `OBJECT_STORAGE_<NAME>_ACCESS_KEY` / `_SECRET_KEY` from the
   environment only.
 - **s3 credentials:** an s3 store without BOTH keys is NOT configured (null, reason names both variables) — async-aws
   would otherwise walk its credential chain (instance metadata included) on every call. A store that runs on the
@@ -1096,8 +1099,8 @@ entity manager, `gc_collect_cycles()`, then `noteMemoryReleased()`).
 | `memory_limit = -1` | never high, never due |
 
 - **Release step:** 10 % of the memory limit by default; the setting `Base.Repo.database.memoryReleaseStepPercentOfLimit`
-  in `config/app/Base/Repo.php` (the env variable `DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT` is its deprecated
-  fallback; read once per process). Between releases the registry keeps storing, so a process that holds its memory for other reasons
+  in `config/app/Base/Repo.php` (the env variable `DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT` is deprecated but,
+  when set, still wins until the next major; read once per process). Between releases the registry keeps storing, so a process that holds its memory for other reasons
   (large payloads of a long console run) keeps its registry and does not pay a full clear per read.
 - **Memory limit:** `getMemoryLimitInBytes()` reads `memory_limit` on each call (converted when its text changes), so
   an `ini_set('memory_limit', …)` in a command is honoured.
