@@ -40,6 +40,25 @@ class FilesystemObjectStorageTest extends ObjectStorageContractTestCase
         $this->createObjectStorage()->putObject('sourcemaps/../../etc/passwd', 'x');
     }
 
+    public function testAWriteReplacesTheFileInOneStepSoAReaderNeverSeesAPartialObject(): void
+    {
+        $objectStorage = $this->createObjectStorage();
+        $objectStorage->putObject('thumbnails/a.webp', 'old content');
+        $filePath = $this->rootDirectory . '/tenant/thumbnails/a.webp';
+        $readerHandle = fopen($filePath, 'rb');
+
+        $objectStorage->putObject('thumbnails/a.webp', 'new content');
+        $this->assertSame('old content', stream_get_contents($readerHandle), 'a reader that opened the old file reads it whole');
+        fclose($readerHandle);
+        $this->assertSame('new content', $objectStorage->getObjectContent('thumbnails/a.webp'));
+
+        $sourceFilePath = $this->rootDirectory . '/source.bin';
+        file_put_contents($sourceFilePath, 'copied content');
+        $objectStorage->putObjectFromFile('thumbnails/a.webp', $sourceFilePath);
+        $this->assertSame('copied content', $objectStorage->getObjectContent('thumbnails/a.webp'));
+        $this->assertSame([], glob($this->rootDirectory . '/tenant/thumbnails/*.part'), 'no temporary file is left behind');
+    }
+
     public function testAStoreIsConfiguredByNameFromTheEnvironment(): void
     {
         $objectStorageService = new ObjectStorageService();

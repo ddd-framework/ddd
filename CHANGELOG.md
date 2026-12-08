@@ -2,6 +2,10 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed:** `FilesystemObjectStorage::putObject()` and `putObjectFromFile()` write to a temporary file next to the target and rename it into place. Before, the file was emptied and rewritten in place, so a reader during a write could get part of the object (and cache it). No action needed.
+
 ## 3.63.0
 
 - **Added (`DDD\Infrastructure\Untrusted\UnsafeNameCharacters`):** the character rule of names people read (file,

@@ -51,8 +51,33 @@ class FilesystemObjectStorage implements StreamingObjectStorage, ParallelReadabl
         if (!is_dir($directory) && !@mkdir($directory, 0775, true) && !is_dir($directory)) {
             throw new InternalErrorException('Object storage: cannot create ' . $directory);
         }
-        if (@file_put_contents($filePath, $content, LOCK_EX) === false) {
+        $temporaryFilePath = $this->createTemporaryFilePathNextTo($filePath);
+        if (@file_put_contents($temporaryFilePath, $content) === false) {
+            @unlink($temporaryFilePath);
             throw new InternalErrorException('Object storage: cannot write ' . $filePath);
+        }
+        $this->moveTemporaryFileInPlace($temporaryFilePath, $filePath);
+    }
+
+    /**
+     * A temporary file name next to the target, in the same directory (so the rename stays on one file system).
+     */
+    protected function createTemporaryFilePathNextTo(string $targetFilePath): string
+    {
+        return $targetFilePath . '.' . bin2hex(random_bytes(6)) . '.part';
+    }
+
+    /**
+     * Puts a fully written temporary file in place with one rename: a reader sees the old object or the new one,
+     * never a partly written file.
+     *
+     * @throws InternalErrorException when the rename fails (the temporary file is removed)
+     */
+    protected function moveTemporaryFileInPlace(string $temporaryFilePath, string $targetFilePath): void
+    {
+        if (!@rename($temporaryFilePath, $targetFilePath)) {
+            @unlink($temporaryFilePath);
+            throw new InternalErrorException('Object storage: cannot write ' . $targetFilePath);
         }
     }
 
@@ -156,9 +181,12 @@ class FilesystemObjectStorage implements StreamingObjectStorage, ParallelReadabl
     {
         $targetFilePath = $this->getFilePath($key);
         $this->ensureDirectoryOfFile($targetFilePath);
-        if (!@copy($filePath, $targetFilePath)) {
+        $temporaryFilePath = $this->createTemporaryFilePathNextTo($targetFilePath);
+        if (!@copy($filePath, $temporaryFilePath)) {
+            @unlink($temporaryFilePath);
             throw new InternalErrorException('Object storage: cannot write ' . $targetFilePath);
         }
+        $this->moveTemporaryFileInPlace($temporaryFilePath, $targetFilePath);
     }
 
     public function saveObjectToFile(string $key, string $filePath): bool
