@@ -1028,7 +1028,9 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
 - **Adapters:** driver `s3` → `S3CompatibleObjectStorage` (AWS S3, Hetzner Object Storage, MinIO, Cloudflare R2,
   SeaweedFS) on **`async-aws/s3`, which Core only suggests** — the application requires it, else the store fails with
   "needs the package async-aws/s3"; driver `filesystem` → `FilesystemObjectStorage` (tests, development; a key
-  leaving the root is refused).
+  leaving the root is refused; puts, file and stream uploads and multipart completions write a `<file>.<random>.part`
+  next to the target and rename it into place, so a reader sees the old object or the new one, and `listObjects()`
+  may list such a `.part` key while a write runs).
 - **Configuration:** `config/app/Common/ObjectStorage.php` →
   `['drivers' => ['<name>' => Class::class], 'stores' => ['<name>' => ['driver', 'endpoint', 'region', 'bucket', 'pathStyle', 'prefix', 'path', 'timeoutSeconds', 'maxDurationSeconds', 'maxRetries', 'httpVersion', 'conditionalWrites', 'credentials', …driver options]]]`;
   `OBJECT_STORAGE_<NAME>_<SETTING>` (NAME upper case, other characters `_`): for the platform values `endpoint`,
