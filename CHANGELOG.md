@@ -2,6 +2,10 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed:** `DBEntitySet::find()` and its count call `applyQueryOptions()` / `applyQueryOptionsForCount()` through `static::`, so a set repository that overrides either method gets its override called (before, `self::` ignored it). No action needed; a repository that overrode one of them and relied on it being skipped now runs its override.
+
 ## 3.63.1
 
 - **Fixed:** `FilesystemObjectStorage::putObject()` and `putObjectFromFile()` write to a temporary file next to the target and rename it into place. Before, the file was emptied and rewritten in place, so a reader during a write could get part of the object (and cache it). No action needed.

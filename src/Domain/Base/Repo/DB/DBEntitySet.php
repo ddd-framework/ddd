@@ -209,7 +209,7 @@ abstract class DBEntitySet extends DatabaseRepoEntitySet
         $baseRepoClass::applyReadRightsQuery($queryBuilder);
 
         // Apply only filters and expand from QueryOptions
-        self::applyQueryOptionsForCount($queryBuilder);
+        static::applyQueryOptionsForCount($queryBuilder);
         // The expand joins stay for the filters, but their aliases leave the select (an entity alias next to an
         // aggregate is a DQL error), and a root that qualifies through several joined children is one root.
         $queryBuilder->select("COUNT(DISTINCT $baseOrmModelAlias.id)");
@@ -276,7 +276,7 @@ abstract class DBEntitySet extends DatabaseRepoEntitySet
         // We apply query options
         // First we clear the SelectOptions::$propertiesToHideByJoinPath cache
         SelectOptions::$propertiesToHideByJoinPath = [];
-        $queryBuilder = self::applyQueryOptions($queryBuilder);
+        $queryBuilder = static::applyQueryOptions($queryBuilder);
 
         if ($useEntityRegistrCache) {
             // we check if an element exists in the registry
