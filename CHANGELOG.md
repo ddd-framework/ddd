@@ -5,6 +5,7 @@ Notes on what applications must do after an upgrade. Every release is described 
 ## Unreleased
 
 - **Fixed:** `DBEntitySet::find()` and its count call `applyQueryOptions()` / `applyQueryOptionsForCount()` through `static::`, so a set repository that overrides either method gets its override called (before, `self::` ignored it). No action needed; a repository that overrode one of them and relied on it being skipped now runs its override.
+- **Fixed:** the other static hooks of the base repositories are called through `static::` as well: `DatabaseRepoEntity::canUpdateOrDeleteBasedOnRoles()` in `update()` and `delete()`, `createQueryBuilder()` in `delete()`, and in `DBEntitySet` `getBaseModel()` / `getBaseModelAlias()` (orderBy, select, list order), `getQueryBuilderForLazyload()` and `resolveInverseForeignKeyColumnFromOrmModel()` (lazy load of a set). A repository that overrides one of them now gets its override called. No action needed; a repository that overrode `canUpdateOrDeleteBasedOnRoles()` should check that its override is what it wants on writes, since it now takes effect there.
 
 ## 3.63.1
 

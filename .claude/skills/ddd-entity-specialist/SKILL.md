@@ -679,7 +679,7 @@ use DDD\Domain\Base\Entities\Attributes\RolesRequiredForUpdate;
 #[RolesRequiredForUpdate(Role::ADMIN, Role::SUPERADMIN)]
 class SystemConfig extends Entity { }
 ```
-Checked by `DatabaseRepoEntity::canUpdateOrDeleteBasedOnRoles()` before both `update()` and `delete()`. If the authenticated account lacks the required roles, the operation silently returns without persisting.
+Checked by `DatabaseRepoEntity::canUpdateOrDeleteBasedOnRoles()` before both `update()` and `delete()`. If the authenticated account lacks the required roles, the operation silently returns without persisting. The check is public static: a repository may override it, and since v3.63.2 `update()` and `delete()` call the override.
 
 ---
 

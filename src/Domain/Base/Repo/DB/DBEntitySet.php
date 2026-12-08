@@ -80,7 +80,7 @@ abstract class DBEntitySet extends DatabaseRepoEntitySet
         if ($orderBy = $defaultQueryOptions->getOrderBy()) {
             $orderBy->applyOrderByToDoctrineQueryBuilder(
                 queryBuilder: $queryBuilder,
-                baseModelClass: self::getBaseModel()
+                baseModelClass: static::getBaseModel()
             );
         }
         static::moveExpandOrderingsBehindListOrderings($queryBuilder, $orderingCountBeforeExpand, $orderingCountAfterExpand);
@@ -88,7 +88,7 @@ abstract class DBEntitySet extends DatabaseRepoEntitySet
 
             $select->applySelectToDoctrineQueryBuilder(
                 queryBuilder: $queryBuilder,
-                baseModelClass: self::getBaseModel(),
+                baseModelClass: static::getBaseModel(),
                 expandOptions: $defaultQueryOptions->getExpandOptions(),
             );
         }
@@ -118,7 +118,7 @@ abstract class DBEntitySet extends DatabaseRepoEntitySet
                 return;
             }
             // no ordering of the list at all: it keeps its default order (by id), the expand sorts within it
-            $queryBuilder->addOrderBy(self::getBaseModelAlias() . '.id', 'ASC');
+            $queryBuilder->addOrderBy(static::getBaseModelAlias() . '.id', 'ASC');
             $orderings = $queryBuilder->getDQLPart('orderBy');
         }
         $expandOrderingCount = $orderingCountAfterExpand - $orderingCountBeforeExpand;
@@ -487,7 +487,7 @@ abstract class DBEntitySet extends DatabaseRepoEntitySet
             // (works for both OneToOne 1:1 inverses and OneToMany collections) so the inverse FK column is chosen
             // from the explicit mapping rather than the fragile declaration-order scan below (which silently picks
             // the wrong FK when the target has two columns to the same type).
-            $inverseForeignKeyColumn = self::resolveInverseForeignKeyColumnFromOrmModel($initiatingEntity, $lazyloadAttributeInstance);
+            $inverseForeignKeyColumn = static::resolveInverseForeignKeyColumnFromOrmModel($initiatingEntity, $lazyloadAttributeInstance);
             if ($inverseForeignKeyColumn !== null && $baseEntityReflectionClass->hasProperty($inverseForeignKeyColumn)) {
                 $baseModelAlias = $baseRepoEntityOrEntitySetClassName::getBaseModelAlias();
                 $queryBuilder->andWhere("$baseModelAlias.$inverseForeignKeyColumn = :foreign_key_id")
@@ -581,7 +581,7 @@ abstract class DBEntitySet extends DatabaseRepoEntitySet
         LazyLoad &$lazyloadAttributeInstance
     ): ?EntitySet
     {
-        $queryBuilder = self::getQueryBuilderForLazyload(static::class, $initiatingEntity, $lazyloadAttributeInstance);
+        $queryBuilder = static::getQueryBuilderForLazyload(static::class, $initiatingEntity, $lazyloadAttributeInstance);
         return $this->find($queryBuilder, $lazyloadAttributeInstance->useCache);
     }
 }

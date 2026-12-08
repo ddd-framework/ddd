@@ -50,6 +50,10 @@ When `DBEntitySet::find()` executes, `applyQueryOptions()` applies in this order
 4. **orderBy** -> `ORDER BY` clauses
 5. **select** -> `partial SELECT` with property hiding for unselected fields
 
+A set repository (`DB{EntityName}s`) may override `applyQueryOptions()` and `applyQueryOptionsForCount()` (public
+static, take the query builder by reference): call `parent::` and add its own clauses; `find()` and the count call the
+override (since v3.63.2; before, `self::` skipped it). Keep both in step, or the count and the list disagree.
+
 For single entities (`DBEntity::find()`), only **select** is applied from default QueryOptions; the properties that
 were not selected are hidden from the output, as in a list.
 

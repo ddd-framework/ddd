@@ -651,7 +651,7 @@ abstract class DatabaseRepoEntity extends RepoEntity
             $badRequestException->validationErrors = $validationResults;
             throw $badRequestException;
         }
-        if (self::$applyRightsRestrictions && !self::canUpdateOrDeleteBasedOnRoles()) {
+        if (self::$applyRightsRestrictions && !static::canUpdateOrDeleteBasedOnRoles()) {
             return $entity;
         }
         $updatedChildProperties = $this->updateDependentEntities($entity, $depth, false);
@@ -1090,7 +1090,7 @@ abstract class DatabaseRepoEntity extends RepoEntity
             $baseOrmModelAlias = (static::BASE_ORM_MODEL)::MODEL_ALIAS;
             // we apply delete rights on query
             if (self::$applyRightsRestrictions) {
-                if (!self::canUpdateOrDeleteBasedOnRoles()) {
+                if (!static::canUpdateOrDeleteBasedOnRoles()) {
                     return false;
                 }
                 $deleteRightsQueryBuilder = static::createQueryBuilder(true);
@@ -1100,7 +1100,7 @@ abstract class DatabaseRepoEntity extends RepoEntity
             }
 
             if (!isset($queryBuilder)) {
-                $queryBuilder = self::createQueryBuilder(true);
+                $queryBuilder = static::createQueryBuilder(true);
             }
             $queryBuilder->andWhere($baseOrmModelAlias . '.id = :find_id')->setParameter('find_id', $entity->id);
 
