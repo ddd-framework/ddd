@@ -1,60 +1,63 @@
-# Knowledge check 3.63.1
+# Knowledge check 3.63.2
 
-Version: 3.63.1
-Since: v3.63.0
+Version: 3.63.2
+Since: v3.63.1
 
 ## Changelog entries
 
-- **Fixed:** `FilesystemObjectStorage::putObject()` and `putObjectFromFile()` write to a temporary file next to the
-  target and rename it into place; a reader during a write no longer gets part of the object. No action needed. —
-  CHANGELOG Unreleased; `ddd-service-specialist` › Object Storage › "Adapters" (the filesystem driver's write by
-  rename and the `.part` key a listing may show); method documentation of the two new protected helpers.
+- **Fixed:** `DBEntitySet::find()` and its count call `applyQueryOptions()` / `applyQueryOptionsForCount()` through
+  `static::`; a set repository's override is now called. — CHANGELOG Unreleased; `ddd-query-options-specialist` ›
+  "Database Application Flow" (a set repository may override both, calls `parent::`, keeps both in step).
+- **Fixed:** the other static hooks of the base repositories are called through `static::` as well:
+  `DatabaseRepoEntity::canUpdateOrDeleteBasedOnRoles()` in `update()` / `delete()`, `createQueryBuilder()` in
+  `delete()`, and in `DBEntitySet` `getBaseModel()`, `getBaseModelAlias()`, `getQueryBuilderForLazyload()`,
+  `resolveInverseForeignKeyColumnFromOrmModel()`. — CHANGELOG Unreleased; `ddd-entity-specialist` › Security
+  Attributes › `#[RolesRequiredForUpdate]` (the roles check is overridable and the override is called).
 
 ## New symbols
 
-- None public. `FilesystemObjectStorage::createTemporaryFilePathNextTo()` and `moveTemporaryFileInPlace()` are
-  protected override points (documented in the class); `ddd-knowledge-check` counts 0 new symbols.
+- None. Both fixes change only how existing methods are called; `ddd-knowledge-check` counts 0 new symbols.
 
 Removed symbols: none.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change; read `git show 6061661` (driver, test, changelog) and the
-  whole `FilesystemObjectStorage` against the skill `ddd-service-specialist` › Object Storage.
-- Rename over an existing target: `rename()` replaces it in one step on POSIX (same directory, so the same file
-  system); the new test holds a reader open on the old file across a replace and reads it whole. Windows is out of
-  scope (the driver is for tests and development).
-- Failure paths: a failed `file_put_contents()` / `copy()` and a failed `rename()` each unlink the `.part`; the test
-  checks no `.part` is left after a replace. Only a process killed between write and rename leaves one.
-- File mode: a new object gets `0666 & ~umask` as before (`file_put_contents()` and `copy()` both create with the
-  default mode). A replaced object is a new inode now: a mode or owner set on the old file by hand is not kept (checked:
-  `0600` became `0644` under umask 022), and a hard link to it keeps the old content. Before, the truncate kept both.
-- Name length: the temporary name adds 18 characters (`.` + 12 hex + `.part`), so a last key segment above 237
-  bytes now fails with "cannot write" where it worked before (checked with a 240-character name). No temporary file
-  is left behind.
-- Listing: `listObjects()` skips only `.multipart/`, so a running write shows its `<key>.<random>.part` key with the
-  size written so far. Already true for `writeStreamToFile()` (`putObjectFromStream()`, `uploadPartFromStream()`) and
-  `completeMultipartUpload()`, which wrote through `.part` files before this change; now noted in the skill.
-- Not changed by the fix: `putObjectIfAbsent()` still writes in place after `fopen('xb')` (a reader may see the new
-  file growing), and a client writing to a presigned `file://` URL writes in place.
-- Conventions checked: `declare(strict_types=1)`, both helpers `protected` with documentation, no `private` / `final`,
-  descriptive names; the test sits in the existing `FilesystemObjectStorageTest` (one class per file).
-- Skills new or updated, their `description` triggers: `ddd-service-specialist` › Object Storage › "Adapters" gains
-  one line (write by rename, `.part` keys in a listing). The description already names "storing files or adding a
-  storage driver"; no new trigger needed. README and `AGENTS.md` name no write semantics of the driver: no change.
+- Checked by: a fresh session that did not build `df128a1`; read the commit (two call sites, source test, changelog)
+  and searched the base repositories for the same flaw.
+- Mechanism: `self::method()` is a forwarding call, so `static::` constants inside the base implementation still
+  resolve to the called repository (why `BASE_ENTITY_SET_CLASS` worked and the flaw stayed hidden); only the method
+  lookup is pinned to the declaring class, so a subclass override is skipped.
+- Same flaw found and fixed in this pass (commit `4700b96`): `DatabaseRepoEntity` `update()` and `delete()` call
+  `canUpdateOrDeleteBasedOnRoles()` (public static), `delete()` built its fallback query builder with
+  `self::createQueryBuilder()` while the rights path two lines above used `static::`; `DBEntitySet::applyQueryOptions()`
+  passed `self::getBaseModel()` to orderBy / select, `moveExpandOrderingsBehindListOrderings()` used
+  `self::getBaseModelAlias()`, `getQueryBuilderForLazyload()` called `self::resolveInverseForeignKeyColumnFromOrmModel()`
+  and `lazyload()` called `self::getQueryBuilderForLazyload()`. No repository in Core or the modules overrides any of
+  them, so nothing changes for them; an application's override now runs. `DBEntity::lazyload()` calls
+  `DBEntitySet::getQueryBuilderForLazyload()` by name, so a single-entity lazy load still uses the base helper.
+- Left as is: `DatabaseRepoEntity::update()` calls `self::extractBool()` (a pure value helper, no hook); every other
+  `self::` in the repository base classes reads a static property (`$applyRightsRestrictions`, the mapping state, the
+  ORM instance allocation), which is shared state on purpose.
+- Behaviour: an override of `canUpdateOrDeleteBasedOnRoles()` now takes effect on writes; the changelog asks such
+  repositories to check it. Rights methods (`applyReadRightsQuery` and the three others) were already called through
+  `static::` and are unchanged.
+- Tests: `DBEntitySetLateStaticQueryOptionsTest` (three source tests, one per group of call sites); unit suite green;
+  integration suite green on MariaDB and PostgreSQL (the query and write paths run through the changed call sites).
+- Skills: no skill said an override of `applyQueryOptions()` on a set repository has no effect or offered a
+  workaround (checked `ddd-query-options-specialist`, `ddd-entity-specialist`, `ddd-rights-specialist`,
+  `ddd-service-specialist`). Added: the override point in `ddd-query-options-specialist`, the overridable roles check
+  in `ddd-entity-specialist`. Descriptions unchanged: both already name custom queries / rights in repositories.
+  `ddd-rights-specialist` names `canUpdateOrDeleteBasedOnRoles()` without the override question: no change.
+- Conventions checked: `declare(strict_types=1)`, no `private` / `final`, one class per file, descriptive names.
 - Public repository checked: no application names, people or local paths in the diff.
-- Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "Can a reader of the filesystem object store see a half-written thumbnail?" → `ddd-service-specialist`, Object
-     Storage › Adapters: no, puts write a `.part` and rename it into place.
-  2. "Why does `listObjects()` on a local store show a key ending in `.part`?" → same section: a write in progress
-     (or a process killed mid-write).
+- Trigger questions (a fresh session picks the right skill):
+  1. "My `DBOrders::applyQueryOptions()` override never runs, why?" → `ddd-query-options-specialist`, Database
+     Application Flow: it runs since 3.63.2; call `parent::` and override the count too.
+  2. "Can a repository replace the `#[RolesRequiredForUpdate]` check?" → `ddd-entity-specialist`, Security
+     Attributes: override `canUpdateOrDeleteBasedOnRoles()`; `update()` and `delete()` call it.
 
 ## Open points
 
-- Not blocking: `writeStreamToFile()` builds its temporary name inline instead of calling
-  `createTemporaryFilePathNextTo()`, so an override of the helper does not reach stream uploads; the multipart
-  completion uses `.<uploadId>.part`. A follow-up can route both through the helper.
-- Not blocking: `listObjects()` could skip `*.part` keys; left as is, since the s3 driver has no such keys and the
-  filesystem driver serves tests and development.
-- Not blocking: a replace drops a hand-set mode or owner of the target and fails for a last key segment above 237
-  bytes; acceptable for a test and development driver.
+- Not blocking: `DBEntity::lazyload()` calls `DBEntitySet::getQueryBuilderForLazyload()` by class name, so a
+  single-entity lazy load ignores an override of that helper in a set repository. Changing it would need a decision
+  on which set repository to ask; left as is.
