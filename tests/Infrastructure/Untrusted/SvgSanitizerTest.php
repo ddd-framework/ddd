@@ -49,6 +49,8 @@ class SvgSanitizerTest extends TestCase
             'no svg root' => ['<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>'],
             'svg root outside the SVG namespace' => ['<svg><rect/></svg>'],
             'not well-formed' => ['<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>'],
+            'entities in a utf-16 document' => ["\xFF\xFE" . mb_convert_encoding('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE svg [<!ENTITY a "aaaa">]><svg xmlns="http://www.w3.org/2000/svg"><text>&a;</text></svg>', 'UTF-16LE', 'UTF-8')],
+            'nesting deeper than the parser allows' => ['<svg xmlns="http://www.w3.org/2000/svg">' . str_repeat('<g>', 5000) . str_repeat('</g>', 5000) . '</svg>'],
         ];
     }
 
@@ -85,6 +87,15 @@ class SvgSanitizerTest extends TestCase
             'javascript link' => [$svgOpen . '<a href="javascript:alert(1)"><rect width="1" height="1"/></a><rect fill="javascript:alert(2)"/></svg>', ['javascript', 'alert']],
             'xml base' => ['<svg xmlns="http://www.w3.org/2000/svg" xml:base="http://127.0.0.1:9/"><use href="#a"/></svg>', ['127.0.0.1', 'xml:base']],
             'feImage' => [$svgOpen . '<filter id="f"><feImage href="http://127.0.0.1:9/x.png"/></filter></svg>', ['feimage', '127.0.0.1']],
+            'xlink prefix bound to no namespace' => ['<svg xmlns="http://www.w3.org/2000/svg"><image xlink:href="http://127.0.0.1:9/x.png" width="1" height="1"/></svg>', ['xlink:href', '127.0.0.1']],
+            'css image-set with a string url' => [$svgOpen . '<style>rect{fill:#000;background-image:image-set("http://127.0.0.1:9/a.png" 1x)}</style><rect style="background:-webkit-image-set(\'http://127.0.0.1:9/b.png\' 1x)" width="1" height="1"/></svg>', ['image-set', '127.0.0.1']],
+            'css src function' => [$svgOpen . '<style>@font-face{font-family:x;src:src("http://127.0.0.1:9/f.woff")}</style></svg>', ['src(', '127.0.0.1']],
+            'presentation attribute with image-set' => [$svgOpen . '<rect fill="image-set(&quot;http://127.0.0.1:9/c.png&quot; 1x)" width="1" height="1"/></svg>', ['image-set', '127.0.0.1']],
+            'css url in odd forms' => [$svgOpen . '<style>a{fill:uRl(http://127.0.0.1:9/a)}</style><style>b{fill:/*x*/url( "http://127.0.0.1:9/b" )}</style><style><![CDATA[@import "http://127.0.0.1:9/c.css";]]></style><style>d{fill:url("#ok)") url(http://127.0.0.1:9/d)}</style></svg>', ['127.0.0.1', '@import']],
+            'animate and set rewriting href' => [$svgOpen . '<a><animate attributeName="href" values="javascript:alert(1)"/><text>x</text></a><image><set attributeName="href" to="http://127.0.0.1:9/x.png"/></image></svg>', ['animate', '<set', 'javascript', '127.0.0.1']],
+            'href with whitespace and character references' => [$svgOpen . '<use xlink:href=" &#x0A;http://127.0.0.1:9/x#a"/><use href="&#104;ttp://127.0.0.1:9/y#b"/></svg>', ['127.0.0.1']],
+            'use and image with an svg data url' => [$svgOpen . '<use href="data:image/svg+xml,%3Csvg%3E%3C/svg%3E#a"/><image href="data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><image href="http://127.0.0.1:9/n"/></svg>') . '"/></svg>', ['data:']],
+            'utf-16 document' => [mb_convert_encoding('<?xml version="1.0" encoding="UTF-16"?><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><image href="http://127.0.0.1:9/x"/></svg>', 'UTF-16', 'UTF-8'), ['<script', '127.0.0.1']],
         ];
     }
 

@@ -99,7 +99,7 @@ class SvgRasterizer
             if (file_put_contents($svgPath, $sanitizedSvg) === false) {
                 throw new InternalErrorException('The SVG cannot be written to the working directory.');
             }
-            $rendererArguments = static::buildRendererArguments($rasterizerBinary, $svgPath, $pngPath, $maxEdgePixels, $sanitizedSvg);
+            $rendererArguments = static::buildRendererArguments($rasterizerBinary, $svgPath, $pngPath, $maxEdgePixels);
             $process = IsolatedProcess::create(
                 $rasterizerBinary,
                 $rendererArguments,
@@ -193,11 +193,10 @@ class SvgRasterizer
      * @param string $svgPath
      * @param string $pngPath
      * @param int $maxEdgePixels
-     * @param string $sanitizedSvg
      * @return string[]
      * @throws InternalErrorException
      */
-    protected static function buildRendererArguments(string $rasterizerBinary, string $svgPath, string $pngPath, int $maxEdgePixels, string $sanitizedSvg): array
+    protected static function buildRendererArguments(string $rasterizerBinary, string $svgPath, string $pngPath, int $maxEdgePixels): array
     {
         $renderer = static::findRendererOfBinary($rasterizerBinary);
         if ($renderer === static::RENDERER_RSVG_CONVERT) {
@@ -205,34 +204,11 @@ class SvgRasterizer
             return ['--format', 'png', '--width', (string)$maxEdgePixels, '--height', (string)$maxEdgePixels, '--keep-aspect-ratio', '--output', $pngPath, $svgPath];
         }
         if ($renderer === static::RENDERER_RESVG) {
-            // resvg scales by one edge: the longer one of the picture
-            $edgeOption = static::isWiderThanTall($sanitizedSvg) ? '--width' : '--height';
-            return [$edgeOption, (string)$maxEdgePixels, $svgPath, $pngPath];
+            // both edges: resvg fits the picture into the box, aspect kept. One edge alone scales the other by the
+            // picture's own width / height, so a 1 x 5000 picture asked for 4096 wide allocates gigabytes
+            return ['--width', (string)$maxEdgePixels, '--height', (string)$maxEdgePixels, $svgPath, $pngPath];
         }
         throw new InternalErrorException("{$rasterizerBinary} is neither rsvg-convert nor resvg");
-    }
-
-    /**
-     * @param string $sanitizedSvg
-     * @return bool from the root's viewBox, else its width and height; true when neither tells
-     */
-    protected static function isWiderThanTall(string $sanitizedSvg): bool
-    {
-        try {
-            $rootElement = SafeXml::loadXml($sanitizedSvg)->documentElement;
-        } catch (UntrustedContentException) {
-            return true;
-        }
-        if ($rootElement === null) {
-            return true;
-        }
-        $viewBoxNumbers = preg_split('/[\s,]+/', trim($rootElement->getAttribute('viewBox')));
-        if (is_array($viewBoxNumbers) && count($viewBoxNumbers) === 4 && is_numeric($viewBoxNumbers[2]) && is_numeric($viewBoxNumbers[3])) {
-            return (float)$viewBoxNumbers[2] >= (float)$viewBoxNumbers[3];
-        }
-        $width = (float)$rootElement->getAttribute('width');
-        $height = (float)$rootElement->getAttribute('height');
-        return $width <= 0 || $height <= 0 || $width >= $height;
     }
 
     /**

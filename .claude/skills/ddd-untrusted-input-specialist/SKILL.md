@@ -85,10 +85,12 @@ by librsvg's `rsvg-convert` (or `resvg`), never by ImageMagick.
   Elements: allow-list `ALLOWED_ELEMENTS` (shapes, text, gradients, patterns, masks, filters without `feImage`,
   `image`, `style`), `<a>` unwrapped, everything else removed with its children (script, `foreignObject`, XInclude,
   editor namespaces); comments and processing instructions removed. Attributes: no `on*`, no `xml:base`, only the
-  null / xlink / xml namespaces; `href` / `xlink:href` only `#fragment`, on `<image>` also a base64
+  null / xlink / xml namespaces (a prefix bound to no namespace, `xlink:href` without `xmlns:xlink`, is removed: an
+  HTML page would follow it); `href` / `xlink:href` only `#fragment`, on `<image>` also a base64
   `data:image/(png|jpeg|gif|webp)` whose bytes ARE that format; no other `javascript:` / `vbscript:` / `data:`; every
-  `url(…)` local. `<style>` / `style=""`: no `@import`, no `expression(`, no CSS escape (`\40import`), local `url()`
-  only. A final `isFreeOfActiveContent()` check. `sanitizeOrNull()` answers null instead of throwing.
+  `url(…)` local. `<style>` / `style=""`: no `@import`, no `expression(`, no CSS escape (`\40import`), no function
+  that takes a URL as a plain string (`STRING_URL_CSS_FUNCTIONS`: `image-set(`, `image(`, `src(`, `cross-fade(`, also
+  in presentation attributes), local `url()` only. A final `isFreeOfActiveContent()` check. `sanitizeOrNull()` answers null instead of throwing.
 - Optional extra pass: `enshrined/svg-sanitize` is only suggested (GPL-2.0-or-later, Core is MIT); when installed
   (`isEnshrinedSanitizerAvailable()`) it runs over the already cleaned copy, never over the raw bytes.
 - `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` — sanitise, write the clean copy into a

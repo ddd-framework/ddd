@@ -8,6 +8,7 @@ use DDD\Infrastructure\Untrusted\RasterImageDecoder;
 use DDD\Infrastructure\Untrusted\SvgRasterizer;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Process\ExecutableFinder;
 
 class SvgRasterizerTest extends TestCase
 {
@@ -76,6 +77,37 @@ class SvgRasterizerTest extends TestCase
             $this->assertFalse($acceptedConnection, 'The renderer connected to ' . $socketAddress);
         } finally {
             fclose($listeningSocket);
+        }
+    }
+
+    public function testEveryRendererFitsAPictureWhoseSizeContradictsItsViewBoxIntoTheBound(): void
+    {
+        // 1 x 5000 by its width and height, wide by its viewBox: scaled by one edge it would ask for gigabytes
+        $contradictingSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="5000" viewBox="0 0 5000 1">'
+            . '<rect width="5000" height="1" fill="#0a0"/></svg>';
+        $executableFinder = new ExecutableFinder();
+        $testedRendererCount = 0;
+        foreach (SvgRasterizer::RENDERERS_IN_ORDER as $rendererName) {
+            if ($executableFinder->find($rendererName) === null) {
+                continue;
+            }
+            $testedRendererCount++;
+            $rendererRasterizer = new class extends SvgRasterizer {
+                public static string $rendererName = '';
+
+                protected static function getConfiguredBinaryPath(): ?string
+                {
+                    return static::$rendererName;
+                }
+            };
+            $rendererRasterizer::$rendererName = $rendererName;
+            $rasterizedSvg = $rendererRasterizer::rasterizeToPngOrThrow($contradictingSvg, 64);
+            $this->assertSame($rendererName, basename($rasterizedSvg->rasterizerBinary));
+            $this->assertLessThanOrEqual(64, $rasterizedSvg->rasterImageInfo->width, $rendererName);
+            $this->assertLessThanOrEqual(64, $rasterizedSvg->rasterImageInfo->height, $rendererName);
+        }
+        if ($testedRendererCount === 0) {
+            $this->markTestSkipped('No SVG renderer installed (rsvg-convert, resvg)');
         }
     }
 

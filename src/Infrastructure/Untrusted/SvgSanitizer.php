@@ -23,7 +23,9 @@ use enshrined\svgSanitize\Sanitizer;
  * - attributes: no `on*` handler, no `xml:base`, only the null, xlink and xml namespaces; `href` / `xlink:href` only
  *   as a local `#fragment`, on `<image>` also as `data:image/(png|jpeg|gif|webp);base64,…` whose bytes are that
  *   raster format; no other value with `javascript:`, `vbscript:` or `data:`; every `url(…)` only `#fragment`;
- * - `<style>` and `style=""`: no `@import`, no `expression(`, every `url(…)` local;
+ * - attributes with a prefix bound to no namespace (`xlink:href` without `xmlns:xlink`) are removed;
+ * - `<style>` and `style=""`: no `@import`, no `expression(`, no string-URL function (`image-set(`, `src(`, …),
+ *   every `url(…)` local;
  * - when the optional package `enshrined/svg-sanitize` is installed, its allow-list runs as an extra pass over the
  *   already cleaned document (never over the raw bytes), and the result is parsed and checked again.
  *
@@ -68,6 +70,12 @@ class SvgSanitizer
 
     /** @var string `data:` URLs of raster pictures allowed in `<image href>` (the bytes are checked as well) */
     public const string RASTER_DATA_URL_PATTERN = '#^data:image/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=\s]+)$#i';
+
+    /**
+     * @var string[] CSS functions that take a URL as a plain string (no `url(…)`), so the local-`url()` check cannot see
+     *      it: `image-set("https://…" 1x)` makes a browser fetch (lower-cased, whitespace removed)
+     */
+    public const array STRING_URL_CSS_FUNCTIONS = ['image-set(', 'image(', 'src(', 'cross-fade('];
 
     /** @var string[] Markers no sanitised SVG may contain (lower-cased) */
     public const array ACTIVE_CONTENT_MARKERS = ['<!doctype', '<!entity', '<?xml-stylesheet', '<script', '<foreignobject', '<iframe', '<embed', '<object', 'javascript:', 'vbscript:', '@import', 'expression('];
@@ -312,6 +320,11 @@ class SvgSanitizer
         if ($attributeNamespace !== null && $attributeNamespace !== static::XLINK_NAMESPACE) {
             return true;
         }
+        // a prefix bound to no namespace (`xlink:href` without `xmlns:xlink`): libxml keeps it as a plain attribute
+        // named `xlink:href`, an HTML parser (SVG inline in a page) binds it to xlink and follows it
+        if (str_contains($attributeName, ':')) {
+            return true;
+        }
         $attributeValue = (string)$attribute->value;
         if ($attributeName === 'href') {
             return !static::isAllowedReference($element, $attributeValue);
@@ -323,7 +336,9 @@ class SvgSanitizer
         if ($attributeName === 'style') {
             return !static::isSafeStyleText($attributeValue);
         }
-        return static::containsScriptOrDataUrl($attributeValue) || !static::usesOnlyLocalUrls(static::compactLower($attributeValue));
+        return static::containsScriptOrDataUrl($attributeValue)
+            || static::containsStringUrlCssFunction(static::compactLower($attributeValue))
+            || !static::usesOnlyLocalUrls(static::compactLower($attributeValue));
     }
 
     /**
@@ -369,10 +384,26 @@ class SvgSanitizer
         if (str_contains($compactStyle, '\\')) {
             return false;
         }
-        if (str_contains($compactStyle, '@import') || str_contains($compactStyle, 'expression(') || static::containsScriptOrDataUrl($compactStyle)) {
+        if (str_contains($compactStyle, '@import') || str_contains($compactStyle, 'expression(') || static::containsScriptOrDataUrl($compactStyle)
+            || static::containsStringUrlCssFunction($compactStyle)
+        ) {
             return false;
         }
         return static::usesOnlyLocalUrls($compactStyle);
+    }
+
+    /**
+     * @param string $compactLowerValue
+     * @return bool Whether a CSS function of {@see STRING_URL_CSS_FUNCTIONS} is used
+     */
+    protected static function containsStringUrlCssFunction(string $compactLowerValue): bool
+    {
+        foreach (static::STRING_URL_CSS_FUNCTIONS as $stringUrlCssFunction) {
+            if (str_contains($compactLowerValue, $stringUrlCssFunction)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

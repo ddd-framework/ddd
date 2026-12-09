@@ -15,6 +15,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   the reasons apart, `findUnavailabilityReason()` says why rendering is off. Settings `Common.SvgRasterizer.*`
   (`binaryPath`, `timeoutSeconds`, `addressSpaceBytes`, `maxSvgBytes`, `maxEdgePixels`, `maxPngBytes`).
   `enshrined/svg-sanitize` is only suggested (GPL-2.0-or-later): when installed it runs as an extra pass.
+  The sanitiser also removes an attribute whose prefix is bound to no namespace (`xlink:href` without `xmlns:xlink`,
+  which an HTML page binds and follows) and CSS functions that take a URL as a plain string (`image-set(`, `image(`,
+  `src(`, `cross-fade(`; `SvgSanitizer::STRING_URL_CSS_FUNCTIONS`) in `<style>`, `style=""` and presentation attributes.
 - **Changed (`app:untrusted-input:check-runtime`):** reports `svg-rasterizer`: SAFE when a renderer draws a probe,
   UNAVAILABLE (new status, does not fail the check; `UntrustedInputRuntimeChecks::isSafe()` accepts it,
   `hasUnavailableCapabilities()` tells) when none is installed, BROKEN (exit 1) when one is installed but renders no
