@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.64.0
 
 - **Added (`DDD\Infrastructure\Untrusted\SvgSanitizer`, `SvgRasterizer`, `RasterizedSvg`):** an SVG from outside
   (a website's logo) can be rendered to PNG for a model to look at, without ImageMagick (its policy keeps denying the
