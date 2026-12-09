@@ -33,6 +33,10 @@ use Symfony\Component\HttpFoundation\IpUtils;
  *         'resolve' => [(string)parse_url($url, PHP_URL_HOST) => $publicIps[0]],
  *     ]);
  *
+ * The order of the returned addresses is the resolver's (not guaranteed). A fetch of a URL from outside goes through
+ * {@see \DDD\Infrastructure\Services\GuardedHttpFetchService}, which tries the checked addresses IPv4 first and moves
+ * to the next one only when a connect fails before any answer.
+ *
  * The check resolves the host to ALL its IPs and rejects private / loopback / link-local / reserved ranges
  * (`FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE` and Symfony's private subnets), plus a
  * literal-IP fast path (an IP host is checked directly, no DNS). Scheme is restricted to http/https.

@@ -2,6 +2,24 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Fixed (`GuardedHttpFetchService`):** a fetch no longer fails when the one address it pinned is unreachable while
+  the host has others. The checked addresses of a hop are tried IPv4 first (stable within a family;
+  `GuardedHttpFetchService::orderConnectCandidateIps()`), at most `MAX_CONNECT_ATTEMPTS` (3); the next one only after
+  a failed connect before any answer (refused, network or host unreachable, connect timeout). Once an address
+  connects nothing is retried (a 500 or a TLS error stays final); every address tried passed the guard, each attempt
+  is pinned to its own address, redirects are guarded again as before. `$timeoutSeconds` stays the budget of one hop,
+  all attempts included: while further addresses remain, a connect gets a share of the remaining budget. The result is
+  unchanged (`REASON_FETCH_FAILED`, `REASON_TIMEOUT` when the last attempt timed out); the cause (phase, address
+  family, curl error code, every attempt) goes to the log, a warning when no address connected. Added:
+  `DDD\Infrastructure\Untrusted\GuardedHttpConnectFailedException` (internal to the fetcher), the protected
+  `fetchHopTryingConnectCandidates()`, `findGuardedConnectCandidateIps()`, `waitForResponseHeaders()`,
+  `findWhetherResponseIsConnected()`, `logConnectFailures()`, `getFetchLogger()`; `fetchHop()` takes two optional
+  arguments (connect timeout, total duration) and throws `GuardedHttpConnectFailedException` for a failed connect.
+  No action needed; a subclass that overrides `fetchHop()` keeps working, but its own connect failures are then not
+  retried.
+
 ## 3.64.0
 
 - **Added (`DDD\Infrastructure\Untrusted\SvgSanitizer`, `SvgRasterizer`, `RasterizedSvg`):** an SVG from outside

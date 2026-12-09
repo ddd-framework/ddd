@@ -38,7 +38,7 @@ dimensions).
 | Need | Use | Never |
 |---|---|---|
 | decode an image | `RasterImageDecoder::readBlob($bytes)` / `readFirstFrameOfFile($path)`; `probe($bytes)` → `RasterImageInfo` (width, height, mimeType from the bytes); `detectFormat()` / `isAllowed()`; encode with `setOutputFormat($imagick, 'jpg')` (upper-case coder name) | `new Imagick()` + `readImageBlob()` (the magic bytes pick the coder: PostScript runs Ghostscript) |
-| fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `refusalReason`) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
+| fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `refusalReason`); the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
 | parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` / `createReader()` | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()` |
 | a path from a request | `ContainedPath::resolveExistingFile($root, $relative, ['svg'])` / `resolveNewFile()` | `file_get_contents($root . $requestDto->path)` |
 | run a converter / scanner | `IsolatedProcess::create($binary, $arguments, $workingDirectory, $timeout)` + `createWorkingDirectory()` / `removeWorkingDirectory()` | `exec()`, `shell_exec()`, `Process::fromShellCommandline()`, foreign names on a command line |
@@ -49,6 +49,34 @@ dimensions).
 | clean an SVG (to serve inline or render) | `SvgSanitizer::sanitize($svgBytes)` (throws `UntrustedContentException`) / `sanitizeOrNull()` | a regex over the SVG, `strip_tags()`, ImageMagick's SVG coder |
 | render an SVG to PNG (a logo a model looks at) | `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` (`pngBytes`, `rasterImageInfo`); `rasterizeToPngOrThrow()`; `findUnavailabilityReason()` | `Imagick` with `setFormat('SVG')`, `rsvg-convert` on raw bytes, `resvg`, Inkscape or a browser on the server |
 | a name people read (file, folder, drive, connection, path) | refuse a new name: `UnsafeNameCharacters::findUnsafeNameCharactersReason($name)` (null = fine; reason code `UnsafeNameCharacters::REASON_CODE`); show a name or a line of names: `UnsafeNameCharacters::escapeUnsafeNameCharacters($line)` | a raw name on a consent card, a refusal or a list (`Invoice\u{202E}fdp.exe` reads `Invoiceexe.pdf`) |
+
+### Foreign URLs (`GuardedHttpFetchService`)
+
+`fetch($url, $maxBytes, $timeoutSeconds, $maxRedirects, $allowedContentTypes, $requestHeaders)` (container service)
+answers a `GuardedHttpFetchResult`; it never throws for a foreign URL.
+
+- **Guard per hop:** http/https only, every A / AAAA address of the host public (`PublicUrlGuard::resolvePublicIps()`);
+  one private address refuses the host (`REASON_BLOCKED`). Redirects are followed by hand (`max_redirects` 0): each
+  target is guarded again and pinned again.
+- **Pinned connect, several addresses:** the checked addresses are tried IPv4 first, resolver order within a family
+  (`GuardedHttpFetchService::orderConnectCandidateIps()`), at most `GuardedHttpFetchService::MAX_CONNECT_ATTEMPTS` (3) per hop; each attempt is
+  pinned to its one address (`resolve`). The next address is tried only after a failed connect before any answer:
+  refused, network or host unreachable, or a connect timeout (curl errors 7 and 28 in the connect phase,
+  `GuardedHttpFetchService::CONNECT_FAILURE_MESSAGE_PATTERN`; the timeouts among them
+  `GuardedHttpFetchService::CONNECT_TIMEOUT_MESSAGE_PATTERN`). Once an address connects nothing is retried: a 500, a TLS error, a timeout
+  while waiting for the answer stay final. An address that resolves to a private range is never tried.
+- **Time:** `$timeoutSeconds` is the budget of one hop, all attempts included. While further addresses remain, a
+  connect gets its share of the remaining budget (a dead address leaves time for the next); a connected request may
+  wait the whole budget. A further address is tried only while `GuardedHttpFetchService::MIN_CONNECT_ATTEMPT_SECONDS` remain. The connect
+  timeout needs curl's `connect_time` (the default client); another client only falls back on the error messages.
+- **Cause:** a failed connect is a `GuardedHttpConnectFailedException` inside the fetcher (`pinnedIp`,
+  `isConnectTimeout`, `getPhase()`, `getAddressFamily()`, `getCurlErrorCode()`); it never reaches the caller. The result
+  keeps `REASON_FETCH_FAILED` (refused, unreachable) or `REASON_TIMEOUT` (the last attempt timed out); the log gets
+  the phase, address family, curl error code and every attempt: a warning when no address connected, info when a
+  later one did (`logConnectFailures()`, logger from `getFetchLogger()`).
+- **Seams for tests:** `resolvePublicIps()`, `classifyHost()`, `createHttpClient()` (a `MockHttpClient`; a
+  `MockResponse` with `'error' => 'Failed to connect to … : Connection refused'` is a failed connect),
+  `getFetchLogger()`.
 
 ### Names people read (`UnsafeNameCharacters`)
 

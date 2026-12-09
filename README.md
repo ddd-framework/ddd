@@ -662,7 +662,8 @@ Patterns are shell globs over the symbol; an entry without a reason is refused.
 
 Bytes and strings the server did not produce are never executed or interpreted as code. Core ships the helpers
 (`DDD\Infrastructure\Untrusted`): `RasterImageDecoder` (fixed-format Imagick decode of JPEG/PNG/GIF/WebP/HEIC only),
-`GuardedHttpFetchService` (public-address guard per hop, pinned connect, byte and time caps), `SafeXml`,
+`GuardedHttpFetchService` (public-address guard per hop, pinned connect, the next checked address after a failed
+connect, byte and time caps), `SafeXml`,
 `ContainedPath`, `IsolatedProcess`, `ArchiveInspector`, `UntrustedContentResponseDto` (attachment, `nosniff`,
 `CSP: sandbox`), `UnsafeNameCharacters` (refuses a new name with a control, text-direction or invisible character,
 reason code `NAME_UNSAFE_CHARACTERS`, and writes such characters as `<U+202E>` on lines people read),
