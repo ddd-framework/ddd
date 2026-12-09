@@ -99,6 +99,7 @@
         "async-aws/s3": "^2.0"
     },
     "suggest": {
-        "async-aws/s3": "Needed by the s3 object storage driver (S3CompatibleObjectStorage: AWS S3, Hetzner Object Storage, MinIO, Cloudflare R2)"
+        "async-aws/s3": "Needed by the s3 object storage driver (S3CompatibleObjectStorage: AWS S3, Hetzner Object Storage, MinIO, Cloudflare R2)",
+        "enshrined/svg-sanitize": "Optional extra allow-list pass of SvgSanitizer (GPL-2.0-or-later; Core's own pass works without it)"
     }
 }

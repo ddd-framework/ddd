@@ -1,6 +1,6 @@
 ---
 name: ddd-untrusted-input-specialist
-description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from ever being executed or interpreted as code. Covers the 8-point rule and the DDD Infrastructure Untrusted helpers: RasterImageDecoder (pinned Imagick decode), GuardedHttpFetchService (SSRF-safe fetch, re-checked redirects), SafeXml, ContainedPath (path traversal), IsolatedProcess (stripped env, timeout), ArchiveInspector (zip bombs), UntrustedContentResponseDto with nosniff and CSP sandbox, ExcelDocument text cells (formula injection), Datafilter sanitizeHtml, UnsafeNameCharacters (bidi-spoofed names); the sink scan UntrustedSinkScanTestCase with its allowlist, behaviour tests, the ImageMagick allow-list policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
+description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run or interpreted as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder (pinned Imagick decode), GuardedHttpFetchService (SSRF-safe fetch, re-checked redirects), SafeXml, ContainedPath (path traversal), IsolatedProcess, ArchiveInspector (zip bombs), UntrustedContentResponseDto (nosniff, CSP sandbox), ExcelDocument text cells (formula injection), Datafilter sanitizeHtml, UnsafeNameCharacters (bidi-spoofed names), SvgSanitizer, SvgRasterizer (SVG to PNG); the sink scan UntrustedSinkScanTestCase with its allowlist, behaviour tests, the ImageMagick allow-list policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -46,6 +46,8 @@ dimensions).
 | serve foreign bytes | `new UntrustedContentResponseDto($bytes, $serverType, $fileName, $inlineWanted)` or `UntrustedContentHeaders::applyToResponse()` | the stored client type as Content-Type, a raw file name in `Content-Disposition` |
 | a spreadsheet export | `ExcelDocument::fromArray()` / `addSheetFromData()`; own sheets: `ExcelDocument::writeCellValue()`, `createXlsxWriter()` | `$sheet->setCellValue()` / `fromArray()` with user strings |
 | HTML printed raw | `Datafilter::sanitizeHtml($html)` | `sanitizeInput()` for output (it decodes entities back into tags) |
+| clean an SVG (to serve inline or render) | `SvgSanitizer::sanitize($svgBytes)` (throws `UntrustedContentException`) / `sanitizeOrNull()` | a regex over the SVG, `strip_tags()`, ImageMagick's SVG coder |
+| render an SVG to PNG (a logo a model looks at) | `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` (`pngBytes`, `rasterImageInfo`); `rasterizeToPngOrThrow()`; `findUnavailabilityReason()` | `Imagick` with `setFormat('SVG')`, `rsvg-convert` on raw bytes, Inkscape or a browser on the server |
 | a name people read (file, folder, drive, connection, path) | refuse a new name: `UnsafeNameCharacters::findUnsafeNameCharactersReason($name)` (null = fine; reason code `UnsafeNameCharacters::REASON_CODE`); show a name or a line of names: `UnsafeNameCharacters::escapeUnsafeNameCharacters($line)` | a raw name on a consent card, a refusal or a list (`Invoice\u{202E}fdp.exe` reads `Invoiceexe.pdf`) |
 
 ### Names people read (`UnsafeNameCharacters`)
@@ -71,6 +73,36 @@ model, a name of joiners only shows blank. `UnsafeNameCharacters` (pure, static)
 The drive packages' `DriveNode` keeps the same rule byte-identically (a parity fixture in Core's tests,
 `tests/Infrastructure/Untrusted/Fixtures/unsafe-name-characters-parity.json`, holds its inputs and results); a package
 that shows or creates names without the drive packages uses `UnsafeNameCharacters`.
+
+### SVG: clean and render (`SvgSanitizer`, `SvgRasterizer`)
+
+ImageMagick's policy denies the SVG coder on purpose; an SVG from outside is cleaned by Core's own sanitiser and drawn
+by librsvg's `rsvg-convert` (or `resvg`), never by ImageMagick.
+
+- `SvgSanitizer::sanitize($svgBytes, $maxSvgBytes = DEFAULT_MAX_SVG_BYTES): string` — `.svgz` (gzip magic) inflated
+  in 1 KB steps with a cap (`inflateIfGzipped()`, no decompression bomb); a plain `<!DOCTYPE svg PUBLIC …>` dropped,
+  any DOCTYPE with an internal subset or `<!ENTITY` refused; parsed through `SafeXml`; root `<svg>` in the SVG namespace.
+  Elements: allow-list `ALLOWED_ELEMENTS` (shapes, text, gradients, patterns, masks, filters without `feImage`,
+  `image`, `style`), `<a>` unwrapped, everything else removed with its children (script, `foreignObject`, XInclude,
+  editor namespaces); comments and processing instructions removed. Attributes: no `on*`, no `xml:base`, only the
+  null / xlink / xml namespaces; `href` / `xlink:href` only `#fragment`, on `<image>` also a base64
+  `data:image/(png|jpeg|gif|webp)` whose bytes ARE that format; no other `javascript:` / `vbscript:` / `data:`; every
+  `url(…)` local. `<style>` / `style=""`: no `@import`, no `expression(`, no CSS escape (`\40import`), local `url()`
+  only. A final `isFreeOfActiveContent()` check. `sanitizeOrNull()` answers null instead of throwing.
+- Optional extra pass: `enshrined/svg-sanitize` is only suggested (GPL-2.0-or-later, Core is MIT); when installed
+  (`isEnshrinedSanitizerAvailable()`) it runs over the already cleaned copy, never over the raw bytes.
+- `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` — sanitise, write the clean copy into a
+  fresh private working directory, render with `IsolatedProcess` (time limit `timeoutSeconds`, address space
+  `addressSpaceBytes` where `prlimit` exists, stripped environment), read the PNG back only up to `maxPngBytes`, check
+  it with `RasterImageDecoder::probe()` (PNG, both edges within the bound). The picture is fitted into a square of
+  `$maxEdgePixels` (aspect kept). null = refused, no renderer, or failed; `rasterizeToPngOrThrow()` throws
+  `UntrustedContentException` (the SVG) or `InternalErrorException` (the renderer); an edge below 1 or above the
+  setting `maxEdgePixels` is an `InvalidArgumentException`. `RasterizedSvg`: `pngBytes`, `rasterImageInfo`
+  (`RasterImageInfo`), `rasterizerBinary`; raw binary, never serialised.
+- Renderer: setting `Common.SvgRasterizer.binaryPath` (a config key, no env variable; the tool is told by its file
+  name, `findRendererOfBinary()`), else `rsvg-convert`, then `resvg` on the PATH (`findRasterizerBinary()`).
+  `findUnavailabilityReason()`: null when a renderer is there, else why (with the install hint `INSTALL_HINT`).
+  Hosts install `librsvg2-bin` (Debian / Ubuntu; `librsvg` on Alpine and Homebrew).
 
 Errors: refused content throws `UntrustedContentException` (a 400); a refused image format throws
 `UnsupportedImageFormatException` (an `ImagickException`, so existing "could not decode" handling keeps working).
@@ -116,7 +148,11 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   XLSX, the security headers present. Bodies for own tests: `UntrustedInputFixtures::INTERPRETER_BODIES`.
 - **Runtime check** — `php bin/console app:untrusted-input:check-runtime` (`--format=json`) in the image build and
   deploy: ImageMagick must refuse PS/EPS/PDF/SVG/MVG/MSL/TEXT, `gs` must not be on the PATH, PNG/JPEG must work; exit 1
-  otherwise. Health checks call `UntrustedInputRuntimeCheckService::checkRuntime()->isSafe()`.
+  otherwise. It also reports `svg-rasterizer`: SAFE when the renderer draws a probe, UNAVAILABLE (no failure; status
+  `UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE`, `UntrustedInputRuntimeChecks::hasUnavailableCapabilities()`) when
+  none is installed, BROKEN (exit 1) when it is installed but renders no PNG. The probe is
+  `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_BODY`, drawn at
+  `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_EDGE_PIXELS`. Health checks call `UntrustedInputRuntimeCheckService::checkRuntime()->isSafe()`.
 
 ## The ImageMagick policy (second fence)
 
@@ -141,6 +177,11 @@ Ghostscript from images that do not need it (LibreOffice and ClamAV do not).
   purifier built outside `Datafilter` sets `Cache.SerializerPath` the same way.
 - **Redirects**: following them in the HTTP client skips the guard for the new host — the fetcher re-guards each hop.
 - **Route requirement `.+`** on a parameter that reaches a file function = path traversal: contain it.
+- **SVG is code, not a picture:** scripts, handlers, `<use>` / `<image>` / `feImage` / XInclude / `@import` /
+  `url()` / `<?xml-stylesheet?>` reach files and hosts, entities expand. Never hand raw SVG to a renderer or a browser
+  inline: `SvgSanitizer` first, `SvgRasterizer` to draw. A renderer gets the clean copy as a file in its own working
+  directory (a relative reference finds nothing there to include).
+- **`gzdecode()` on an `.svgz`** inflates without bound: `SvgSanitizer::inflateIfGzipped()` stops at the cap.
 - **Model output** is foreign: a URL, markdown image or file path an agent produced goes through the same helpers.
 - **Office files**: macros live in OLE storages (`Macros`, `_VBA_PROJECT_CUR`) and in OOXML parts typed
   `application/vnd.ms-office.vbaProject` — decide by `[Content_Types].xml`, not by an entry name.

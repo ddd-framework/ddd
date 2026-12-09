@@ -184,7 +184,8 @@ with `RasterImageDecoder`, fetch foreign URLs with `GuardedHttpFetchService`, pa
 with `ContainedPath`, run tools as `IsolatedProcess`, inspect archives with `ArchiveInspector`, serve foreign bytes with
 `UntrustedContentResponseDto`, write spreadsheets through `ExcelDocument::writeCellValue()`, print HTML through
 `Datafilter::sanitizeHtml()`, refuse and show names people read (file, folder, drive, connection names) through
-`UnsafeNameCharacters` (`DDD\Infrastructure\Untrusted\…`). Any other raw sink call needs an entry with its
+`UnsafeNameCharacters`, clean and render SVG through `SvgSanitizer` / `SvgRasterizer::rasterizeToPng()` (rsvg-convert, never
+ImageMagick) (`DDD\Infrastructure\Untrusted\…`). Any other raw sink call needs an entry with its
 reason in `config/untrusted-sinks-allowlist.php`; `tests/UntrustedSinkScanTest.php` (`UntrustedSinkScanTestCase`)
 enforces it. Rule, helpers, traps, ImageMagick policy: skill **`ddd-untrusted-input-specialist`** — load it before
 touching any of these call sites.

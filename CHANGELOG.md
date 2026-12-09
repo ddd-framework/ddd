@@ -2,6 +2,25 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- **Added (`DDD\Infrastructure\Untrusted\SvgSanitizer`, `SvgRasterizer`, `RasterizedSvg`):** an SVG from outside
+  (a website's logo) can be rendered to PNG for a model to look at, without ImageMagick (its policy keeps denying the
+  SVG coder). `SvgSanitizer::sanitize($svgBytes)` (or `sanitizeOrNull()`) removes scripts, `on*` handlers,
+  `foreignObject`, XInclude, stylesheet processing instructions, `xml:base`, every `href` / `xlink:href` other than a
+  local `#fragment` or a `data:image/(png|jpeg|gif|webp)` picture on `<image>`, `@import` and every non-local `url()`;
+  a DOCTYPE with entities is refused, `.svgz` is inflated with a cap. `SvgRasterizer::rasterizeToPng($svgBytes,
+  $maxEdgePixels): ?RasterizedSvg` sanitises, renders with `rsvg-convert` (else `resvg`) as an `IsolatedProcess` with
+  a time and memory limit, bounds and checks the PNG (`RasterImageDecoder::probe()`); `rasterizeToPngOrThrow()` tells
+  the reasons apart, `findUnavailabilityReason()` says why rendering is off. Settings `Common.SvgRasterizer.*`
+  (`binaryPath`, `timeoutSeconds`, `addressSpaceBytes`, `maxSvgBytes`, `maxEdgePixels`, `maxPngBytes`).
+  `enshrined/svg-sanitize` is only suggested (GPL-2.0-or-later): when installed it runs as an extra pass.
+- **Changed (`app:untrusted-input:check-runtime`):** reports `svg-rasterizer`: SAFE when a renderer draws a probe,
+  UNAVAILABLE (new status, does not fail the check; `UntrustedInputRuntimeChecks::isSafe()` accepts it,
+  `hasUnavailableCapabilities()` tells) when none is installed, BROKEN (exit 1) when one is installed but renders no
+  PNG. What a host does: to render SVG, install `librsvg2-bin` in the PHP image (`apt-get install librsvg2-bin`;
+  Alpine `librsvg`) and run the check in the image build; nothing to do otherwise.
+
 ## 3.63.2
 
 - **Fixed:** `DBEntitySet::find()` and its count call `applyQueryOptions()` / `applyQueryOptionsForCount()` through `static::`, so a set repository that overrides either method gets its override called (before, `self::` ignored it). No action needed; a repository that overrode one of them and relied on it being skipped now runs its override.
