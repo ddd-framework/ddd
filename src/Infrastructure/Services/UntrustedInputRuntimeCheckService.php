@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Infrastructure\Services;
 
 use DDD\Infrastructure\Untrusted\RasterImageDecoder;
+use DDD\Infrastructure\Untrusted\SvgRasterizer;
 use DDD\Infrastructure\Untrusted\UntrustedInputRuntimeCheck;
 use DDD\Infrastructure\Untrusted\UntrustedInputRuntimeChecks;
 use Imagick;
@@ -15,7 +16,9 @@ use Throwable;
  * Checks the runtime of this process against the untrusted-input rule — the second fence behind the fixed-format
  * decoder: ImageMagick must refuse PostScript, EPS, PDF, SVG, MVG, MSL and TEXT even when a caller forgets to pin
  * the coder (an allow-list `policy.xml`), Ghostscript must not be on the PATH, and the raster coders the application
- * needs must work. Used by `app:untrusted-input:check-runtime` (image build, deploy, CI) and by a host's health check.
+ * needs must work. The optional SVG renderer of {@see SvgRasterizer} is reported too: UNAVAILABLE when not installed
+ * (no failure), BROKEN when installed but it renders no PNG. Used by `app:untrusted-input:check-runtime` (image
+ * build, deploy, CI) and by a host's health check.
  *
  * The probe bodies are harmless (they draw nothing and read no file); on an unsafe runtime they are interpreted once.
  */
@@ -37,6 +40,12 @@ class UntrustedInputRuntimeCheckService extends Service
 
     /** @var string A 3×2 PNG (base64): the raster check needs neither GD nor an encoder to make its input */
     public const string RASTER_PROBE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII=';
+
+    /** @var string A harmless SVG the renderer check draws */
+    public const string SVG_RASTERIZER_PROBE_BODY = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1" width="2" height="1"><rect width="2" height="1" fill="#0a0"/></svg>';
+
+    /** @var int The edge the renderer check asks for */
+    public const int SVG_RASTERIZER_PROBE_EDGE_PIXELS = 16;
 
     /** @var string[] Executables that must not be on the PATH of a process that handles foreign bytes */
     public const array FORBIDDEN_EXECUTABLES = ['gs', 'gsc', 'gsx'];
@@ -67,7 +76,31 @@ class UntrustedInputRuntimeCheckService extends Service
             );
             $untrustedInputRuntimeChecks->add($executableCheck);
         }
+        $svgRasterizerCheck = $this->checkSvgRasterizer();
+        $untrustedInputRuntimeChecks->add($svgRasterizerCheck);
         return $untrustedInputRuntimeChecks;
+    }
+
+    /**
+     * Whether an SVG renderer for {@see SvgRasterizer} is installed and draws a probe to a PNG within the bound.
+     * @return UntrustedInputRuntimeCheck
+     */
+    protected function checkSvgRasterizer(): UntrustedInputRuntimeCheck
+    {
+        $unavailabilityReason = SvgRasterizer::findUnavailabilityReason();
+        if ($unavailabilityReason !== null) {
+            return $this->createCheck('svg-rasterizer', UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, $unavailabilityReason . ' (SVG pictures cannot be rendered; nothing else is affected)');
+        }
+        try {
+            $rasterizedSvg = SvgRasterizer::rasterizeToPngOrThrow(static::SVG_RASTERIZER_PROBE_BODY, static::SVG_RASTERIZER_PROBE_EDGE_PIXELS);
+            return $this->createCheck(
+                'svg-rasterizer',
+                UntrustedInputRuntimeCheck::STATUS_SAFE,
+                sprintf('%s rendered the probe to a %d x %d PNG', $rasterizedSvg->rasterizerBinary, $rasterizedSvg->rasterImageInfo->width, $rasterizedSvg->rasterImageInfo->height)
+            );
+        } catch (Throwable $throwable) {
+            return $this->createCheck('svg-rasterizer', UntrustedInputRuntimeCheck::STATUS_BROKEN, 'The SVG renderer is installed but does not work: ' . substr($throwable->getMessage(), 0, 300));
+        }
     }
 
     /**

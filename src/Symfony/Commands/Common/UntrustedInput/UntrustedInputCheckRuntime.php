@@ -6,6 +6,7 @@ namespace DDD\Symfony\Commands\Common\UntrustedInput;
 
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService;
+use DDD\Infrastructure\Untrusted\SvgRasterizer;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -15,7 +16,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 #[AsCommand(
     name: 'app:untrusted-input:check-runtime',
-    description: 'Checks this runtime against the untrusted-input rule: ImageMagick refuses PS/EPS/PDF/SVG/MVG/MSL/TEXT, no Ghostscript on the PATH, PNG/JPEG work. Exits 1 when anything is unsafe or broken — for the image build, deploys and CI'
+    description: 'Checks this runtime against the untrusted-input rule: ImageMagick refuses PS/EPS/PDF/SVG/MVG/MSL/TEXT, no Ghostscript on the PATH, PNG/JPEG work, and whether the SVG renderer (rsvg-convert / resvg) is installed and works. Exits 1 when anything is unsafe or broken (a missing SVG renderer is reported, not failed) — for the image build, deploys and CI'
 )]
 class UntrustedInputCheckRuntime extends Command
 {
@@ -42,6 +43,9 @@ class UntrustedInputCheckRuntime extends Command
         if (!$untrustedInputRuntimeChecks->isSafe()) {
             $symfonyStyle->error('This runtime interprets foreign bytes or lacks a raster coder (skill ddd-untrusted-input-specialist).');
             return Command::FAILURE;
+        }
+        if ($untrustedInputRuntimeChecks->hasUnavailableCapabilities()) {
+            $symfonyStyle->note('An optional capability is not installed (UNAVAILABLE above). SVG pictures from outside are rendered only with an SVG renderer: ' . SvgRasterizer::INSTALL_HINT . '.');
         }
         $symfonyStyle->success('ImageMagick refuses every interpreter format, no Ghostscript on the PATH, raster coders work.');
         return Command::SUCCESS;

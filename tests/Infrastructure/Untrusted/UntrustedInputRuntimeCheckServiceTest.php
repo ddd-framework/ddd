@@ -21,7 +21,10 @@ class UntrustedInputRuntimeCheckServiceTest extends TestCase
             $this->assertArrayHasKey('imagemagick-reads-' . $coder, $statusesByName);
         }
         $this->assertArrayHasKey('gs-on-path', $statusesByName);
+        $this->assertArrayHasKey('svg-rasterizer', $statusesByName);
+        $this->assertNotSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $statusesByName['svg-rasterizer']);
         $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $statusesByName['raster-decode-and-encode']);
         $this->assertSame(!in_array(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $statusesByName, true) && !in_array(UntrustedInputRuntimeCheck::STATUS_BROKEN, $statusesByName, true), $untrustedInputRuntimeChecks->isSafe());
+        $this->assertSame(in_array(UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, $statusesByName, true), $untrustedInputRuntimeChecks->hasUnavailableCapabilities());
     }
 }

@@ -20,6 +20,9 @@ class UntrustedInputRuntimeCheck extends ValueObject
     /** Something the application needs does not work (a raster coder, the Imagick extension) */
     public const string STATUS_BROKEN = 'BROKEN';
 
+    /** An optional capability is not installed (the SVG renderer): no risk, the feature that needs it stays off */
+    public const string STATUS_UNAVAILABLE = 'UNAVAILABLE';
+
     /** @var string Short name (`imagemagick-reads-postscript`, `ghostscript-on-path`, …) */
     public string $name;
 

@@ -15,15 +15,30 @@ use DDD\Domain\Base\Entities\ObjectSet;
 class UntrustedInputRuntimeChecks extends ObjectSet
 {
     /**
-     * @return bool true when every check is SAFE
+     * @return bool true when every check is SAFE or UNAVAILABLE (an optional capability missing is no risk)
      */
     public function isSafe(): bool
     {
         foreach ($this->getElements() as $untrustedInputRuntimeCheck) {
-            if ($untrustedInputRuntimeCheck->status !== UntrustedInputRuntimeCheck::STATUS_SAFE) {
+            if ($untrustedInputRuntimeCheck->status !== UntrustedInputRuntimeCheck::STATUS_SAFE
+                && $untrustedInputRuntimeCheck->status !== UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE
+            ) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * @return bool true when an optional capability is not installed (a check with status UNAVAILABLE)
+     */
+    public function hasUnavailableCapabilities(): bool
+    {
+        foreach ($this->getElements() as $untrustedInputRuntimeCheck) {
+            if ($untrustedInputRuntimeCheck->status === UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE) {
+                return true;
+            }
+        }
+        return false;
     }
 }
