@@ -5,8 +5,8 @@ Since: v3.63.2
 
 ## Changelog entries
 
-- **Added (`DDD\Infrastructure\Untrusted\SvgSanitizer`, `SvgRasterizer`, `RasterizedSvg`):** an SVG from outside (a website's logo) can be rendered to PNG for a model to look at, without ImageMagick (its policy keeps denying the SVG coder). `SvgSanitizer::sanitize($svgBytes)` (or `sanitizeOrNull()`) removes scripts, `on*` handlers, `foreignObject`, XInclude, stylesheet processing instructions, `xml:base`, every `href` / `xlink:href` other than a local `#fragment` or a `data:image/(png|jpeg|gif|webp)` picture on `<image>`, `@import` and every non-local `url()`; a DOCTYPE with entities is refused, `.svgz` is inflated with a cap. `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` sanitises, renders with `rsvg-convert` (else `resvg`) as an `IsolatedProcess` with a time and memory limit, bounds and checks the PNG (`RasterImageDecoder::probe()`); `rasterizeToPngOrThrow()` tells the reasons apart, `findUnavailabilityReason()` says why rendering is off. Settings `Common.SvgRasterizer.*` (`binaryPath`, `timeoutSeconds`, `addressSpaceBytes`, `maxSvgBytes`, `maxEdgePixels`, `maxPngBytes`). `enshrined/svg-sanitize` is only suggested (GPL-2.0-or-later): when installed it runs as an extra pass. The sanitiser also removes an attribute whose prefix is bound to no namespace (`xlink:href` without `xmlns:xlink`, which an HTML page binds and follows) and CSS functions that take a URL as a plain string (`image-set(`, `image(`, `src(`, `cross-fade(`; `SvgSanitizer::STRING_URL_CSS_FUNCTIONS`) in `<style>`, `style=""` and presentation attributes. — `ddd-untrusted-input-specialist` › Helpers table (clean an SVG, render an SVG to PNG) and › "SVG: clean and render", Traits › "SVG is code"; `ddd-standards` (foreign input row) unchanged; README › untrusted input; AGENTS.md › Untrusted Input
-- **Changed (`app:untrusted-input:check-runtime`):** reports `svg-rasterizer`: SAFE when a renderer draws a probe, UNAVAILABLE (new status, does not fail the check; `UntrustedInputRuntimeChecks::isSafe()` accepts it, `hasUnavailableCapabilities()` tells) when none is installed, BROKEN (exit 1) when one is installed but renders no PNG. What a host does: to render SVG, install `librsvg2-bin` in the PHP image (`apt-get install librsvg2-bin`; Alpine `librsvg`) and run the check in the image build; nothing to do otherwise. — `ddd-untrusted-input-specialist` › Enforcement › Runtime check; README › untrusted input (image build step)
+- **Added (`DDD\Infrastructure\Untrusted\SvgSanitizer`, `SvgRasterizer`, `RasterizedSvg`):** an SVG from outside (a website's logo) can be rendered to PNG for a model to look at, without ImageMagick (its policy keeps denying the SVG coder). `SvgSanitizer::sanitize($svgBytes)` (or `sanitizeOrNull()`) removes scripts, `on*` handlers, `foreignObject`, XInclude, stylesheet processing instructions, `xml:base`, every `href` / `xlink:href` other than a local `#fragment` or a `data:image/(png|jpeg|gif|webp)` picture on `<image>`, `@import` and every non-local `url()`; a DOCTYPE with entities is refused, `.svgz` is inflated with a cap. `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` sanitises, renders with `rsvg-convert` as an `IsolatedProcess` with a time and memory limit (no rendering without `prlimit`: `SvgRasterizer::NO_MEMORY_LIMIT_REASON`; `resvg` is refused even when configured, it reads local files by absolute and `../` paths: `SvgRasterizer::RESVG_REFUSED_REASON`), bounds and checks the PNG (`RasterImageDecoder::probe()`); `rasterizeToPngOrThrow()` tells the reasons apart, `findUnavailabilityReason()` says why rendering is off. Settings `Common.SvgRasterizer.*` (`binaryPath`, `timeoutSeconds`, `addressSpaceBytes`, `maxSvgBytes`, `maxEdgePixels`, `maxPngBytes`). `enshrined/svg-sanitize` is only suggested (GPL-2.0-or-later): when installed it runs as an extra pass. The sanitiser also removes an attribute whose prefix is bound to no namespace (`xlink:href` without `xmlns:xlink`, which an HTML page binds and follows) and CSS functions that take a URL as a plain string (`image-set(`, `image(`, `src(`, `cross-fade(`; `SvgSanitizer::STRING_URL_CSS_FUNCTIONS`) in `<style>`, `style=""` and presentation attributes. — `ddd-untrusted-input-specialist` › Helpers table (clean an SVG, render an SVG to PNG) and › "SVG: clean and render", Traits › "SVG is code"; `ddd-standards` (foreign input row) unchanged; README › untrusted input; AGENTS.md › Untrusted Input
+- **Changed (`app:untrusted-input:check-runtime`):** reports `svg-rasterizer`: SAFE when a renderer draws a probe, UNAVAILABLE (new status, does not fail the check; `UntrustedInputRuntimeChecks::isSafe()` accepts it, `hasUnavailableCapabilities()` tells) when none is installed, BROKEN (exit 1) when one is installed but renders no PNG; UNAVAILABLE also when `prlimit` is missing or `binaryPath` names resvg, with the reason as detail. The probe runs at most once per process for `checkRuntime()` / `isSafe()` (health checks); the command and `checkRuntime(probeSvgRasterizerAgain: true)` probe afresh. `IsolatedProcess::isAddressSpaceLimitAvailable()` tells whether a memory cap exists. What a host does: to render SVG, install `librsvg2-bin` and util-linux (`prlimit`) in the PHP image (`apt-get install librsvg2-bin util-linux`; Alpine `librsvg util-linux`) and run the check in the image build; nothing to do otherwise. — `ddd-untrusted-input-specialist` › Enforcement › Runtime check; README › untrusted input (image build step)
 
 ## New symbols
 
@@ -19,6 +19,7 @@ Since: v3.63.2
 | `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_BODY` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 | `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_EDGE_PIXELS` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 | `UntrustedInputRuntimeChecks::hasUnavailableCapabilities()` | src/Infrastructure/Untrusted/UntrustedInputRuntimeChecks.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `IsolatedProcess::isAddressSpaceLimitAvailable()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
@@ -55,14 +56,29 @@ Since: v3.63.2
   `--keep-aspect-ratio`, now resvg `--width`/`--height`) and checked after (`RasterImageDecoder::probe()`). Huge
   `width`/`height`/viewBox, a 3 MB path, tiny scaled patterns: all under 200 ms at 512. A huge filter region:
   librsvg clamps to the canvas (171 ms); resvg tries to allocate it (419 TB, aborted) — see Open points.
-- Runtime check (`UNAVAILABLE`): additive. `isSafe()` accepts it and the command exits 0 when no renderer is
-  installed, so hosts without a renderer see one extra row and a note, nothing else. Verified in the container:
+- Runtime check (`UNAVAILABLE`): additive. `isSafe()` accepts it and the command exits 0 when rendering is off (no
+  rsvg-convert, no `prlimit`, resvg configured), so hosts without a renderer see one extra row and a note, nothing else. Verified in the container:
   SAFE with rsvg-convert (`16 x 8 PNG`), UNAVAILABLE with both renderers removed. New exit 1 only when a renderer is
   installed but cannot draw the probe (BROKEN), which is the intended signal. A host that reads the `--format=json`
   rows itself and treats every status other than SAFE as a failure must accept UNAVAILABLE (changelog says it).
-- Rasteriser tests in the container: `SvgRasterizerTest` 5/5 green (incl. the no-fetch test and the new both-renderer
-  bound test), `SvgSanitizerTest` 36/36; `UntrustedInputRuntimeCheckServiceTest` needs Imagick (not in the plain
-  image), checked by hand as above. Locally (no renderer) the unit suite is green, the renderer tests skip.
+- Decisions on the three design risks, implemented in this pass (commit `ad87a5d`):
+  1. No memory cap, no rendering: without `prlimit` (`IsolatedProcess::isAddressSpaceLimitAvailable()`)
+     `findUnavailabilityReason()` returns `SvgRasterizer::NO_MEMORY_LIMIT_REASON` and the runtime check shows
+     `svg-rasterizer` UNAVAILABLE with it (verified in the container with `prlimit` moved away), not BROKEN.
+  2. resvg refused entirely (`SvgRasterizer::RESVG_REFUSED_REASON`), also when `binaryPath` names it: tried first with
+     `--resources-dir` set to the empty working directory, resvg 0.45.1 still drew `../secret.png` and
+     `/tmp/abs-secret.png` (only `file://` URLs and names not found failed), so the option is no fence. Auto-detection
+     looks only for rsvg-convert; rsvg-convert drew neither `../`, an absolute path nor `file://`.
+     `testResvgReadsAFileOutsideItsResourcesDirectory` documents the leak (skips once a resvg fences it),
+     `testRsvgConvertReadsNoFileOutsideTheWorkingDirectory` holds the fence we rely on. The earlier resvg edge fix
+     (`1b2173f`) stays harmless: resvg is no longer run.
+  3. The renderer probe runs at most once per process for `checkRuntime()` / `isSafe()` (static memo, a copy handed
+     out); `checkRuntime(probeSvgRasterizerAgain: true)` probes afresh and the command always does
+     (`testTheRendererProbeRunsOncePerProcessUnlessAskedAfresh`).
+- Rasteriser tests in the container (rsvg-convert 2.60.0, resvg 0.45.1, prlimit, no network): `SvgRasterizerTest`
+  9/9 green with no skip (no fetch, bound, no memory cap, resvg refused, resvg leak shown, rsvg-convert fence),
+  `SvgSanitizerTest` 36/36, the memo test green; `UntrustedInputRuntimeCheckServiceTest` needs Imagick (not in the plain
+  image), checked by hand as above. Locally (no renderer, no `prlimit` on macOS) the unit suite is green (1649 tests), the renderer tests skip.
 - Standards (`ddd-standards`): no own token, secret or settings format; settings through `Config::getSetting()` in
   `config/app/Common/SvgRasterizer.php`, no env variable; the renderer runs as `IsolatedProcess`; XML through
   `SafeXml`. `enshrined/svg-sanitize` is suggested only (GPL), never required.
@@ -78,23 +94,19 @@ Since: v3.63.2
   1. "How do I render a website's SVG logo to PNG so the model can look at it?" → `ddd-untrusted-input-specialist`,
      helpers table and "SVG: clean and render": `SvgRasterizer::rasterizeToPng($svgBytes, 1024)`.
   2. "The runtime check says svg-rasterizer UNAVAILABLE — is the image broken?" → `ddd-untrusted-input-specialist`,
-     Enforcement › Runtime check: no, no renderer is installed; install `librsvg2-bin` to render SVG.
+     Enforcement › Runtime check: no, rendering is off and the detail says why (no rsvg-convert, no `prlimit`, resvg
+     configured); install `librsvg2-bin` and util-linux to render SVG.
+  4. "Can I set binaryPath to resvg?" → `ddd-untrusted-input-specialist`, "SVG: clean and render": no, resvg is
+     refused (`SvgRasterizer::RESVG_REFUSED_REASON`); use rsvg-convert.
   3. "Can I serve an uploaded SVG inline after cleaning it?" → `ddd-untrusted-input-specialist`, helpers table and
      rule 3: `SvgSanitizer::sanitize()` cleans it; `UntrustedContentResponseDto` serves only JPEG, PNG, GIF and WebP
      inline, so an SVG goes out as attachment or is rendered to PNG with `SvgRasterizer`.
 
 ## Open points
 
-- Not blocking, design risk: without `prlimit` (macOS, images without util-linux) the renderer has no memory cap,
-  only the time limit. resvg allocates a filter region of the user's choosing (librsvg clamps it to the canvas), so a
-  small SVG can make resvg ask for gigabytes there. Options: refuse resvg (or any renderer) when `prlimit` is missing,
-  or keep rsvg-convert the only renderer in production; the runtime check could report a missing `prlimit` as BROKEN
-  for the renderer. Owner decision.
-- Not blocking: resvg reads local files named by an `href` (absolute or `../`); only the sanitiser stands in front of
-  that. A second fence would be resvg's `--resources-dir` set to the working directory (check whether it also stops
-  absolute paths) or preferring rsvg-convert, which refuses files outside the SVG's directory.
-- Not blocking: a health check that calls `checkRuntime()->isSafe()` now starts the renderer once per call (probe,
-  about 10 ms, up to `timeoutSeconds`). Fine for the image build and deploys; a frequently polled health endpoint
-  might cache the result.
+- Resolved in this pass: no rendering without a memory cap, resvg refused, renderer probe memoised per process (see
+  above).
 - Not blocking: the final `isFreeOfActiveContent()` refuses a whole logo whose text says "javascript:" or "@import"
   (false positive, safe direction).
+- Not blocking: development machines without `prlimit` (macOS) do not render SVG; the renderer tests skip there and
+  run in a Linux container with `librsvg2-bin` and util-linux.
