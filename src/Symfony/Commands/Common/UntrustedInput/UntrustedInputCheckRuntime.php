@@ -16,7 +16,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 #[AsCommand(
     name: 'app:untrusted-input:check-runtime',
-    description: 'Checks this runtime against the untrusted-input rule: ImageMagick refuses PS/EPS/PDF/SVG/MVG/MSL/TEXT, no Ghostscript on the PATH, PNG/JPEG work, and whether the SVG renderer (rsvg-convert / resvg) is installed and works. Exits 1 when anything is unsafe or broken (a missing SVG renderer is reported, not failed) — for the image build, deploys and CI'
+    description: 'Checks this runtime against the untrusted-input rule: ImageMagick refuses PS/EPS/PDF/SVG/MVG/MSL/TEXT, no Ghostscript on the PATH, PNG/JPEG work, and whether the SVG renderer (rsvg-convert under a memory cap) is installed and works, probed afresh. Exits 1 when anything is unsafe or broken (SVG rendering off is reported, not failed) — for the image build, deploys and CI'
 )]
 class UntrustedInputCheckRuntime extends Command
 {
@@ -29,7 +29,7 @@ class UntrustedInputCheckRuntime extends Command
     {
         /** @var UntrustedInputRuntimeCheckService $untrustedInputRuntimeCheckService */
         $untrustedInputRuntimeCheckService = DDDService::instance()->getService(UntrustedInputRuntimeCheckService::class);
-        $untrustedInputRuntimeChecks = $untrustedInputRuntimeCheckService->checkRuntime();
+        $untrustedInputRuntimeChecks = $untrustedInputRuntimeCheckService->checkRuntime(probeSvgRasterizerAgain: true);
         if ($input->getOption('format') === 'json') {
             $output->writeln((string)json_encode($untrustedInputRuntimeChecks->toObject(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
             return $untrustedInputRuntimeChecks->isSafe() ? Command::SUCCESS : Command::FAILURE;
@@ -45,7 +45,7 @@ class UntrustedInputCheckRuntime extends Command
             return Command::FAILURE;
         }
         if ($untrustedInputRuntimeChecks->hasUnavailableCapabilities()) {
-            $symfonyStyle->note('An optional capability is not installed (UNAVAILABLE above). SVG pictures from outside are rendered only with an SVG renderer: ' . SvgRasterizer::INSTALL_HINT . '.');
+            $symfonyStyle->note('An optional capability is off (UNAVAILABLE above, with its reason). SVG pictures from outside are rendered only by rsvg-convert under a memory cap: ' . SvgRasterizer::INSTALL_HINT . '.');
         }
         $symfonyStyle->success('ImageMagick refuses every interpreter format, no Ghostscript on the PATH, raster coders work.');
         return Command::SUCCESS;

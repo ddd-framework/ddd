@@ -16,26 +16,31 @@ use Throwable;
  *
  * 1. {@see SvgSanitizer} first (`.svgz` inflated with a cap, no DOCTYPE entities, no script, no handler, no external
  *    reference, no `@import`, no `foreignObject`, no XInclude, no stylesheet PI);
- * 2. the sanitised copy is written into a fresh private working directory and drawn by `rsvg-convert` (librsvg,
- *    preferred) or `resvg` as an {@see IsolatedProcess}: argument array, stripped environment, time limit, address
- *    space limit; neither tool has network code, and the working directory holds nothing else to include;
+ * 2. the sanitised copy is written into a fresh private working directory and drawn by `rsvg-convert` (librsvg) as
+ *    an {@see IsolatedProcess}: argument array, stripped environment, time limit, address space limit. librsvg loads
+ *    no remote URL and only files below the SVG's own directory, which holds nothing else. Without a memory cap
+ *    (`prlimit` missing) nothing is rendered. `resvg` is refused: it reads local files by absolute and `../` paths,
+ *    and its `--resources-dir` does not fence them;
  * 3. the PNG is read back only up to a size cap and checked with {@see RasterImageDecoder::probe()}: a PNG whose
  *    edges are within the asked bound.
  *
  * Static and stateless; settings `Common.SvgRasterizer.*` (`binaryPath`, `timeoutSeconds`, `addressSpaceBytes`,
  * `maxSvgBytes`, `maxEdgePixels`, `maxPngBytes`). Hosts install `librsvg2-bin` (Debian / Ubuntu) or `librsvg`
- * (Alpine, Homebrew); `app:untrusted-input:check-runtime` reports whether it is present and works.
+ * (Alpine) and `prlimit` (util-linux); `app:untrusted-input:check-runtime` reports whether rendering is on.
  */
 class SvgRasterizer
 {
-    /** @var string librsvg's command line renderer (preferred) */
+    /** @var string librsvg's command line renderer, the only one used */
     public const string RENDERER_RSVG_CONVERT = 'rsvg-convert';
 
-    /** @var string resvg's command line renderer */
+    /** @var string resvg's command line renderer: recognised in `binaryPath` only to refuse it ({@see RESVG_REFUSED_REASON}) */
     public const string RENDERER_RESVG = 'resvg';
 
-    /** @var string[] Renderers looked up on the PATH when `binaryPath` is not set, in order */
-    public const array RENDERERS_IN_ORDER = [self::RENDERER_RSVG_CONVERT, self::RENDERER_RESVG];
+    /** @var string Why resvg is not used */
+    public const string RESVG_REFUSED_REASON = 'resvg is refused: it reads local files named by absolute and ../ paths, and --resources-dir does not fence them; use rsvg-convert (librsvg2-bin)';
+
+    /** @var string Why nothing is rendered without a memory cap */
+    public const string NO_MEMORY_LIMIT_REASON = 'no memory limit available for the renderer (prlimit missing): install util-linux (prlimit) in the PHP image';
 
     /** @var string Config path of the settings */
     public const string SETTINGS_CONFIG_PATH = 'Common.SvgRasterizer';
@@ -53,11 +58,11 @@ class SvgRasterizer
     public const int DEFAULT_MAX_PNG_BYTES = 33554432;
 
     /** @var string What a host installs to get a renderer */
-    public const string INSTALL_HINT = 'install librsvg2-bin (Debian / Ubuntu; librsvg on Alpine and Homebrew) in the PHP image, or resvg, or set Common.SvgRasterizer.binaryPath';
+    public const string INSTALL_HINT = 'install librsvg2-bin (Debian / Ubuntu; librsvg on Alpine) and util-linux (prlimit) in the PHP image, or set Common.SvgRasterizer.binaryPath to rsvg-convert';
 
     /**
-     * Sanitises and renders the SVG; null when the SVG cannot be made safe, no renderer is installed, or rendering
-     * fails or yields no PNG within the bounds. {@see rasterizeToPngOrThrow()} tells the reasons apart.
+     * Sanitises and renders the SVG; null when the SVG cannot be made safe, rendering is off
+     * ({@see findUnavailabilityReason()}), or rendering fails or yields no PNG within the bounds. {@see rasterizeToPngOrThrow()} tells the reasons apart.
      *
      * @param string $svgBytes the SVG or `.svgz` from outside
      * @param int $maxEdgePixels the longer edge of the PNG (the picture is fitted into a square of this size, aspect kept)
@@ -78,7 +83,8 @@ class SvgRasterizer
      * @param int $maxEdgePixels
      * @return RasterizedSvg
      * @throws UntrustedContentException the SVG is refused (too large, not parsable, active content left)
-     * @throws InternalErrorException no renderer, or the renderer failed, timed out or wrote no PNG within the bounds
+     * @throws InternalErrorException rendering is off (no renderer, resvg configured, no memory cap), or the renderer
+     *         failed, timed out or wrote no PNG within the bounds
      * @throws InvalidArgumentException $maxEdgePixels out of range
      */
     public static function rasterizeToPngOrThrow(string $svgBytes, int $maxEdgePixels): RasterizedSvg
@@ -87,9 +93,10 @@ class SvgRasterizer
         if ($maxEdgePixels < 1 || $maxEdgePixels > $maxEdgePixelsAllowed) {
             throw new InvalidArgumentException(sprintf('maxEdgePixels must be between 1 and %d.', $maxEdgePixelsAllowed));
         }
+        $unavailabilityReason = static::findUnavailabilityReason();
         $rasterizerBinary = static::findRasterizerBinary();
-        if ($rasterizerBinary === null) {
-            throw new InternalErrorException((string)static::findUnavailabilityReason());
+        if ($unavailabilityReason !== null || $rasterizerBinary === null) {
+            throw new InternalErrorException($unavailabilityReason ?? 'No SVG renderer: ' . static::INSTALL_HINT);
         }
         $sanitizedSvg = SvgSanitizer::sanitize($svgBytes, static::readIntSetting('maxSvgBytes', SvgSanitizer::DEFAULT_MAX_SVG_BYTES));
         $workingDirectory = IsolatedProcess::createWorkingDirectory('svg-rasterize');
@@ -123,38 +130,44 @@ class SvgRasterizer
     }
 
     /**
-     * @return string|null why SVGs cannot be rendered here (no renderer installed, the configured one unknown or not
-     *         executable); null when a renderer is present
+     * @return string|null why SVGs cannot be rendered here: no rsvg-convert installed, the configured binary not
+     *         rsvg-convert or not executable, resvg configured ({@see RESVG_REFUSED_REASON}), or no memory cap for the
+     *         renderer ({@see NO_MEMORY_LIMIT_REASON}); null when rendering is on
      */
     public static function findUnavailabilityReason(): ?string
     {
         $configuredBinary = static::getConfiguredBinaryPath();
         if ($configuredBinary !== null) {
-            if (static::findRendererOfBinary($configuredBinary) === null) {
-                return "Common.SvgRasterizer.binaryPath \"{$configuredBinary}\" names neither rsvg-convert nor resvg";
+            $configuredRenderer = static::findRendererOfBinary($configuredBinary);
+            if ($configuredRenderer === static::RENDERER_RESVG) {
+                return static::RESVG_REFUSED_REASON;
+            }
+            if ($configuredRenderer === null) {
+                return "Common.SvgRasterizer.binaryPath \"{$configuredBinary}\" does not name rsvg-convert";
             }
             try {
                 IsolatedProcess::resolveBinary($configuredBinary);
-                return null;
             } catch (InternalErrorException $internalErrorException) {
                 return 'The configured SVG renderer is not usable (' . $internalErrorException->getMessage() . '): ' . static::INSTALL_HINT;
             }
+        } elseif (static::findRasterizerBinary() === null) {
+            return 'No SVG renderer (rsvg-convert) is installed: ' . static::INSTALL_HINT;
         }
-        if (static::findRasterizerBinary() !== null) {
-            return null;
+        if (!static::isRendererMemoryLimitAvailable()) {
+            return static::NO_MEMORY_LIMIT_REASON;
         }
-        return 'No SVG renderer (rsvg-convert, resvg) is installed: ' . static::INSTALL_HINT;
+        return null;
     }
 
     /**
-     * @return string|null absolute path of the renderer used: the setting `binaryPath`, else the first of
-     *         {@see RENDERERS_IN_ORDER} on the PATH; null when there is none
+     * @return string|null absolute path of rsvg-convert: the setting `binaryPath` when it names rsvg-convert, else
+     *         rsvg-convert on the PATH; null when there is none (resvg is never returned)
      */
     public static function findRasterizerBinary(): ?string
     {
         $configuredBinary = static::getConfiguredBinaryPath();
         if ($configuredBinary !== null) {
-            if (static::findRendererOfBinary($configuredBinary) === null) {
+            if (static::findRendererOfBinary($configuredBinary) !== static::RENDERER_RSVG_CONVERT) {
                 return null;
             }
             try {
@@ -163,14 +176,7 @@ class SvgRasterizer
                 return null;
             }
         }
-        $executableFinder = new ExecutableFinder();
-        foreach (static::RENDERERS_IN_ORDER as $rendererName) {
-            $rendererPath = $executableFinder->find($rendererName);
-            if ($rendererPath !== null) {
-                return $rendererPath;
-            }
-        }
-        return null;
+        return (new ExecutableFinder())->find(static::RENDERER_RSVG_CONVERT);
     }
 
     /**
@@ -180,12 +186,20 @@ class SvgRasterizer
     public static function findRendererOfBinary(string $binaryPath): ?string
     {
         $binaryName = basename($binaryPath);
-        foreach (static::RENDERERS_IN_ORDER as $rendererName) {
+        foreach ([static::RENDERER_RSVG_CONVERT, static::RENDERER_RESVG] as $rendererName) {
             if ($binaryName === $rendererName) {
                 return $rendererName;
             }
         }
         return null;
+    }
+
+    /**
+     * @return bool Whether the renderer can run under a memory cap; without one nothing is rendered
+     */
+    protected static function isRendererMemoryLimitAvailable(): bool
+    {
+        return IsolatedProcess::isAddressSpaceLimitAvailable();
     }
 
     /**
@@ -198,17 +212,11 @@ class SvgRasterizer
      */
     protected static function buildRendererArguments(string $rasterizerBinary, string $svgPath, string $pngPath, int $maxEdgePixels): array
     {
-        $renderer = static::findRendererOfBinary($rasterizerBinary);
-        if ($renderer === static::RENDERER_RSVG_CONVERT) {
+        if (static::findRendererOfBinary($rasterizerBinary) === static::RENDERER_RSVG_CONVERT) {
             // fit into a square of the bound, aspect kept; no --unlimited (librsvg's own XML limits stay on)
             return ['--format', 'png', '--width', (string)$maxEdgePixels, '--height', (string)$maxEdgePixels, '--keep-aspect-ratio', '--output', $pngPath, $svgPath];
         }
-        if ($renderer === static::RENDERER_RESVG) {
-            // both edges: resvg fits the picture into the box, aspect kept. One edge alone scales the other by the
-            // picture's own width / height, so a 1 x 5000 picture asked for 4096 wide allocates gigabytes
-            return ['--width', (string)$maxEdgePixels, '--height', (string)$maxEdgePixels, $svgPath, $pngPath];
-        }
-        throw new InternalErrorException("{$rasterizerBinary} is neither rsvg-convert nor resvg");
+        throw new InternalErrorException("{$rasterizerBinary} is not rsvg-convert");
     }
 
     /**

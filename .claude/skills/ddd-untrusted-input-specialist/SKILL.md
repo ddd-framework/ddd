@@ -47,7 +47,7 @@ dimensions).
 | a spreadsheet export | `ExcelDocument::fromArray()` / `addSheetFromData()`; own sheets: `ExcelDocument::writeCellValue()`, `createXlsxWriter()` | `$sheet->setCellValue()` / `fromArray()` with user strings |
 | HTML printed raw | `Datafilter::sanitizeHtml($html)` | `sanitizeInput()` for output (it decodes entities back into tags) |
 | clean an SVG (to serve inline or render) | `SvgSanitizer::sanitize($svgBytes)` (throws `UntrustedContentException`) / `sanitizeOrNull()` | a regex over the SVG, `strip_tags()`, ImageMagick's SVG coder |
-| render an SVG to PNG (a logo a model looks at) | `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` (`pngBytes`, `rasterImageInfo`); `rasterizeToPngOrThrow()`; `findUnavailabilityReason()` | `Imagick` with `setFormat('SVG')`, `rsvg-convert` on raw bytes, Inkscape or a browser on the server |
+| render an SVG to PNG (a logo a model looks at) | `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` (`pngBytes`, `rasterImageInfo`); `rasterizeToPngOrThrow()`; `findUnavailabilityReason()` | `Imagick` with `setFormat('SVG')`, `rsvg-convert` on raw bytes, `resvg`, Inkscape or a browser on the server |
 | a name people read (file, folder, drive, connection, path) | refuse a new name: `UnsafeNameCharacters::findUnsafeNameCharactersReason($name)` (null = fine; reason code `UnsafeNameCharacters::REASON_CODE`); show a name or a line of names: `UnsafeNameCharacters::escapeUnsafeNameCharacters($line)` | a raw name on a consent card, a refusal or a list (`Invoice\u{202E}fdp.exe` reads `Invoiceexe.pdf`) |
 
 ### Names people read (`UnsafeNameCharacters`)
@@ -77,7 +77,7 @@ that shows or creates names without the drive packages uses `UnsafeNameCharacter
 ### SVG: clean and render (`SvgSanitizer`, `SvgRasterizer`)
 
 ImageMagick's policy denies the SVG coder on purpose; an SVG from outside is cleaned by Core's own sanitiser and drawn
-by librsvg's `rsvg-convert` (or `resvg`), never by ImageMagick.
+by librsvg's `rsvg-convert` under a memory cap, never by ImageMagick and never by `resvg`.
 
 - `SvgSanitizer::sanitize($svgBytes, $maxSvgBytes = DEFAULT_MAX_SVG_BYTES): string` — `.svgz` (gzip magic) inflated
   in 1 KB steps with a cap (`inflateIfGzipped()`, no decompression bomb); a plain `<!DOCTYPE svg PUBLIC …>` dropped,
@@ -95,16 +95,22 @@ by librsvg's `rsvg-convert` (or `resvg`), never by ImageMagick.
   (`isEnshrinedSanitizerAvailable()`) it runs over the already cleaned copy, never over the raw bytes.
 - `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` — sanitise, write the clean copy into a
   fresh private working directory, render with `IsolatedProcess` (time limit `timeoutSeconds`, address space
-  `addressSpaceBytes` where `prlimit` exists, stripped environment), read the PNG back only up to `maxPngBytes`, check
+  `addressSpaceBytes` through `prlimit`, stripped environment), read the PNG back only up to `maxPngBytes`, check
   it with `RasterImageDecoder::probe()` (PNG, both edges within the bound). The picture is fitted into a square of
-  `$maxEdgePixels` (aspect kept). null = refused, no renderer, or failed; `rasterizeToPngOrThrow()` throws
+  `$maxEdgePixels` (aspect kept). null = refused, rendering off, or failed; `rasterizeToPngOrThrow()` throws
   `UntrustedContentException` (the SVG) or `InternalErrorException` (the renderer); an edge below 1 or above the
   setting `maxEdgePixels` is an `InvalidArgumentException`. `RasterizedSvg`: `pngBytes`, `rasterImageInfo`
   (`RasterImageInfo`), `rasterizerBinary`; raw binary, never serialised.
-- Renderer: setting `Common.SvgRasterizer.binaryPath` (a config key, no env variable; the tool is told by its file
-  name, `findRendererOfBinary()`), else `rsvg-convert`, then `resvg` on the PATH (`findRasterizerBinary()`).
-  `findUnavailabilityReason()`: null when a renderer is there, else why (with the install hint `INSTALL_HINT`).
-  Hosts install `librsvg2-bin` (Debian / Ubuntu; `librsvg` on Alpine and Homebrew).
+- Renderer: only `rsvg-convert` — the setting `Common.SvgRasterizer.binaryPath` (a config key, no env variable; the
+  tool is told by its file name, `findRendererOfBinary()`), else `rsvg-convert` on the PATH (`findRasterizerBinary()`).
+  librsvg loads no remote URL and no file outside the SVG's own directory (the working directory holds only the
+  clean copy). `resvg` is refused even when configured (`SvgRasterizer::RESVG_REFUSED_REASON`): it reads local files
+  by absolute and `../` paths, and `--resources-dir` does not fence them.
+- No memory cap, no rendering: without `prlimit` (`IsolatedProcess::isAddressSpaceLimitAvailable()`) nothing is
+  rendered (`SvgRasterizer::NO_MEMORY_LIMIT_REASON`) — macOS development machines included.
+- `findUnavailabilityReason()`: null when rendering is on, else why (no rsvg-convert, resvg configured, binary not
+  executable, no memory cap; with the install hint `INSTALL_HINT`). Hosts install `librsvg2-bin` (Debian / Ubuntu;
+  `librsvg` on Alpine) and `prlimit` (util-linux).
 
 Errors: refused content throws `UntrustedContentException` (a 400); a refused image format throws
 `UnsupportedImageFormatException` (an `ImagickException`, so existing "could not decode" handling keeps working).
@@ -152,9 +158,12 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   deploy: ImageMagick must refuse PS/EPS/PDF/SVG/MVG/MSL/TEXT, `gs` must not be on the PATH, PNG/JPEG must work; exit 1
   otherwise. It also reports `svg-rasterizer`: SAFE when the renderer draws a probe, UNAVAILABLE (no failure; status
   `UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE`, `UntrustedInputRuntimeChecks::hasUnavailableCapabilities()`) when
-  none is installed, BROKEN (exit 1) when it is installed but renders no PNG. The probe is
+  rendering is off — the detail is `findUnavailabilityReason()` (no rsvg-convert, resvg configured, no `prlimit`) —,
+  BROKEN (exit 1) when it is on but renders no PNG. The probe is
   `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_BODY`, drawn at
-  `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_EDGE_PIXELS`. Health checks call `UntrustedInputRuntimeCheckService::checkRuntime()->isSafe()`.
+  `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_EDGE_PIXELS`. Health checks call
+  `UntrustedInputRuntimeCheckService::checkRuntime()->isSafe()`: the renderer probe runs at most once per process
+  (static memo); `checkRuntime(probeSvgRasterizerAgain: true)` probes afresh, which the command always does.
 
 ## The ImageMagick policy (second fence)
 

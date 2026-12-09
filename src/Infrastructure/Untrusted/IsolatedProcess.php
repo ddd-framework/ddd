@@ -98,6 +98,15 @@ class IsolatedProcess
     }
 
     /**
+     * @return bool Whether {@see create()} can cap the address space of the child (`prlimit` installed); a caller
+     *         that must not run a tool without a memory cap refuses when false
+     */
+    public static function isAddressSpaceLimitAvailable(): bool
+    {
+        return static::buildAddressSpacePrefix(1) !== [];
+    }
+
+    /**
      * @param int $addressSpaceBytes
      * @return string[] `prlimit --as=<bytes> --`, empty when not installed
      */

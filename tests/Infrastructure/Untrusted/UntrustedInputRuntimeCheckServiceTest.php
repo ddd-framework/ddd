@@ -27,4 +27,35 @@ class UntrustedInputRuntimeCheckServiceTest extends TestCase
         $this->assertSame(!in_array(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $statusesByName, true) && !in_array(UntrustedInputRuntimeCheck::STATUS_BROKEN, $statusesByName, true), $untrustedInputRuntimeChecks->isSafe());
         $this->assertSame(in_array(UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, $statusesByName, true), $untrustedInputRuntimeChecks->hasUnavailableCapabilities());
     }
+
+    public function testTheRendererProbeRunsOncePerProcessUnlessAskedAfresh(): void
+    {
+        $countingService = new class extends UntrustedInputRuntimeCheckService {
+            public static int $probeCount = 0;
+
+            public static function forgetMemoizedProbe(): void
+            {
+                static::$memoizedSvgRasterizerCheck = null;
+            }
+
+            protected function checkSvgRasterizer(): UntrustedInputRuntimeCheck
+            {
+                static::$probeCount++;
+                return $this->createCheck('svg-rasterizer', UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, 'probe ' . static::$probeCount);
+            }
+        };
+        $countingService::forgetMemoizedProbe();
+        try {
+            $countingService->checkRuntime();
+            $secondChecks = $countingService->checkRuntime();
+            $this->assertTrue($secondChecks->isSafe() || $secondChecks->hasUnavailableCapabilities());
+            $this->assertSame(1, $countingService::$probeCount);
+            $countingService->checkRuntime(probeSvgRasterizerAgain: true);
+            $this->assertSame(2, $countingService::$probeCount);
+            $countingService->checkRuntime();
+            $this->assertSame(2, $countingService::$probeCount);
+        } finally {
+            $countingService::forgetMemoizedProbe();
+        }
+    }
 }

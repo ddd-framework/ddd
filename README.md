@@ -667,7 +667,7 @@ Bytes and strings the server did not produce are never executed or interpreted a
 `CSP: sandbox`), `UnsafeNameCharacters` (refuses a new name with a control, text-direction or invisible character,
 reason code `NAME_UNSAFE_CHARACTERS`, and writes such characters as `<U+202E>` on lines people read),
 `SvgSanitizer` (inert SVG: no script, handler, external reference, `@import`, `foreignObject`, entity; `.svgz` with a
-cap) and `SvgRasterizer` (SVG to PNG by `rsvg-convert` or `resvg` as an isolated process, the PNG checked),
+cap) and `SvgRasterizer` (SVG to PNG by `rsvg-convert` as an isolated process under a memory cap, the PNG checked),
 `ExcelDocument::writeCellValue()` and `Datafilter::sanitizeHtml()` (its HTMLPurifier definition
 cache lives in `htmlpurifier` below the kernel cache directory, else the temp directory —
 `Datafilter::findWritablePurifierSerializerPath()` — so a read-only `vendor/` in an image is fine).
@@ -685,7 +685,8 @@ What an application does:
 3. Ship an ImageMagick allow-list `policy.xml`, remove Ghostscript, and run `php bin/console
    app:untrusted-input:check-runtime` in the image build (exit 1 when ImageMagick reads PS/PDF/SVG/MVG or `gs` is on
    the PATH). PDF pages and text need poppler (`pdftoppm`, `pdftotext`), OCR needs `tesseract`, SVG pictures need
-   `librsvg2-bin` (`rsvg-convert`; the check reports `svg-rasterizer` UNAVAILABLE without it and does not fail).
+   `librsvg2-bin` (`rsvg-convert`) and `prlimit` (util-linux); the check reports `svg-rasterizer` UNAVAILABLE without
+   them and does not fail.
 
 Details: skill `ddd-untrusted-input-specialist`; changes per version: `CHANGELOG.md`.
 

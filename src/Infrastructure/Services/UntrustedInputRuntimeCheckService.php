@@ -16,8 +16,9 @@ use Throwable;
  * Checks the runtime of this process against the untrusted-input rule — the second fence behind the fixed-format
  * decoder: ImageMagick must refuse PostScript, EPS, PDF, SVG, MVG, MSL and TEXT even when a caller forgets to pin
  * the coder (an allow-list `policy.xml`), Ghostscript must not be on the PATH, and the raster coders the application
- * needs must work. The optional SVG renderer of {@see SvgRasterizer} is reported too: UNAVAILABLE when not installed
- * (no failure), BROKEN when installed but it renders no PNG. Used by `app:untrusted-input:check-runtime` (image
+ * needs must work. The optional SVG renderer of {@see SvgRasterizer} is reported too: UNAVAILABLE when rendering is
+ * off (no rsvg-convert, resvg configured, no memory cap; no failure), BROKEN when it is on but renders no PNG. The
+ * renderer probe runs at most once per process (memo) unless a fresh probe is asked for. Used by `app:untrusted-input:check-runtime` (image
  * build, deploy, CI) and by a host's health check.
  *
  * The probe bodies are harmless (they draw nothing and read no file); on an unsafe runtime they are interpreted once.
@@ -47,13 +48,18 @@ class UntrustedInputRuntimeCheckService extends Service
     /** @var int The edge the renderer check asks for */
     public const int SVG_RASTERIZER_PROBE_EDGE_PIXELS = 16;
 
+    /** @var UntrustedInputRuntimeCheck|null The renderer probe of this process (health checks start the renderer once) */
+    protected static ?UntrustedInputRuntimeCheck $memoizedSvgRasterizerCheck = null;
+
     /** @var string[] Executables that must not be on the PATH of a process that handles foreign bytes */
     public const array FORBIDDEN_EXECUTABLES = ['gs', 'gsc', 'gsx'];
 
     /**
+     * @param bool $probeSvgRasterizerAgain true: run the SVG renderer probe afresh (the command does); false: reuse
+     *        the probe result of this process when there is one
      * @return UntrustedInputRuntimeChecks
      */
-    public function checkRuntime(): UntrustedInputRuntimeChecks
+    public function checkRuntime(bool $probeSvgRasterizerAgain = false): UntrustedInputRuntimeChecks
     {
         $untrustedInputRuntimeChecks = new UntrustedInputRuntimeChecks();
         if (!extension_loaded('imagick')) {
@@ -76,20 +82,37 @@ class UntrustedInputRuntimeCheckService extends Service
             );
             $untrustedInputRuntimeChecks->add($executableCheck);
         }
-        $svgRasterizerCheck = $this->checkSvgRasterizer();
+        $svgRasterizerCheck = $this->findSvgRasterizerCheck($probeSvgRasterizerAgain);
         $untrustedInputRuntimeChecks->add($svgRasterizerCheck);
         return $untrustedInputRuntimeChecks;
     }
 
     /**
-     * Whether an SVG renderer for {@see SvgRasterizer} is installed and draws a probe to a PNG within the bound.
+     * The renderer check of this process: probed once, then reused until a fresh probe is asked for.
+     * @param bool $probeAgain
+     * @return UntrustedInputRuntimeCheck a copy (the memo itself is never handed out)
+     */
+    protected function findSvgRasterizerCheck(bool $probeAgain): UntrustedInputRuntimeCheck
+    {
+        if ($probeAgain || static::$memoizedSvgRasterizerCheck === null) {
+            static::$memoizedSvgRasterizerCheck = $this->checkSvgRasterizer();
+        }
+        return $this->createCheck(
+            static::$memoizedSvgRasterizerCheck->name,
+            static::$memoizedSvgRasterizerCheck->status,
+            static::$memoizedSvgRasterizerCheck->detail
+        );
+    }
+
+    /**
+     * Whether an SVG renderer for {@see SvgRasterizer} is usable and draws a probe to a PNG within the bound.
      * @return UntrustedInputRuntimeCheck
      */
     protected function checkSvgRasterizer(): UntrustedInputRuntimeCheck
     {
         $unavailabilityReason = SvgRasterizer::findUnavailabilityReason();
         if ($unavailabilityReason !== null) {
-            return $this->createCheck('svg-rasterizer', UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, $unavailabilityReason . ' (SVG pictures cannot be rendered; nothing else is affected)');
+            return $this->createCheck('svg-rasterizer', UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, $unavailabilityReason . ' (SVG pictures are not rendered; nothing else is affected)');
         }
         try {
             $rasterizedSvg = SvgRasterizer::rasterizeToPngOrThrow(static::SVG_RASTERIZER_PROBE_BODY, static::SVG_RASTERIZER_PROBE_EDGE_PIXELS);
