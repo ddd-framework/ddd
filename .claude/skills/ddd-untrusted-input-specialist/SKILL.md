@@ -74,7 +74,7 @@ answers a `GuardedHttpFetchResult`; it never throws for a foreign URL.
   keeps `REASON_FETCH_FAILED` (refused, unreachable) or `REASON_TIMEOUT` (the last attempt timed out); the log gets
   the phase, address family, curl error code and every attempt: a warning when no address connected, info when a
   later one did (`logConnectFailures()`, logger from `getFetchLogger()`). URLs in the log, also inside curl's
-  messages, lose user info, query and fragment (`GuardedHttpFetchService::redactUrlForLog()`, `redactUrlsInLogText()`):
+  messages, lose user info, query and fragment (`GuardedHttpFetchService::redactUrlForLog()`, `GuardedHttpFetchService::redactUrlsInLogText()`):
   a signed link's token never reaches the log.
 - **Subclasses:** `fetchHop()` keeps its 3.64.0 signature; the attempt's connect timeout and total time are the
   protected `$hopConnectTimeoutSeconds` / `$hopMaxDurationSeconds`. The guard of a hop is
