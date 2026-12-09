@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 3.64.1
 
 - **Fixed (`GuardedHttpFetchService`):** a fetch no longer fails when the one address it pinned is unreachable while
   the host has others. The checked addresses of a hop are tried IPv4 first (stable within a family;
