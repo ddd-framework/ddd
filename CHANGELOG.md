@@ -15,10 +15,15 @@ Notes on what applications must do after an upgrade. Every release is described 
   family, curl error code, every attempt) goes to the log, a warning when no address connected. Added:
   `DDD\Infrastructure\Untrusted\GuardedHttpConnectFailedException` (internal to the fetcher), the protected
   `fetchHopTryingConnectCandidates()`, `findGuardedConnectCandidateIps()`, `waitForResponseHeaders()`,
-  `findWhetherResponseIsConnected()`, `logConnectFailures()`, `getFetchLogger()`; `fetchHop()` takes two optional
-  arguments (connect timeout, total duration) and throws `GuardedHttpConnectFailedException` for a failed connect.
-  No action needed; a subclass that overrides `fetchHop()` keeps working, but its own connect failures are then not
-  retried.
+  `findWhetherResponseIsConnected()`, `logConnectFailures()`, `getFetchLogger()`, the protected
+  `$hopConnectTimeoutSeconds` / `$hopMaxDurationSeconds` (the attempt's connect timeout and total time, read by
+  `fetchHop()`, whose signature is unchanged) and `GuardedHttpFetchService::redactUrlForLog()` /
+  `redactUrlsInLogText()`: the log shows a URL without user info, query and fragment (`?[REDACTED]`), also inside
+  the transport messages. `fetchHop()` throws `GuardedHttpConnectFailedException` for a failed connect.
+  No action needed; a subclass that overrides `fetchHop()` keeps working (an override that does not call the parent
+  makes no connect fallback). `fetch()` now asks `findGuardedConnectCandidateIps()`, no longer
+  `findGuardedPublicIp()`: a subclass that narrowed the guard in `findGuardedPublicIp()` moves that check to
+  `findGuardedConnectCandidateIps()`.
 
 ## 3.64.0
 

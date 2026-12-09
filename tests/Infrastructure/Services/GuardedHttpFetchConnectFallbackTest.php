@@ -7,6 +7,7 @@ namespace DDD\Tests\Infrastructure\Services;
 use DDD\Infrastructure\Services\GuardedHttpFetchService;
 use DDD\Infrastructure\Untrusted\GuardedHttpConnectFailedException;
 use DDD\Infrastructure\Untrusted\GuardedHttpFetchResult;
+use DDD\Tests\Infrastructure\Services\Fixtures\LegacyFetchHopOverridingGuardedHttpFetchService;
 use DDD\Tests\Infrastructure\Services\Fixtures\ScriptedGuardedHttpFetchService;
 use DDD\Tests\Infrastructure\Services\Fixtures\StubDnsPublicUrlGuard;
 use PHPUnit\Framework\TestCase;
@@ -175,6 +176,49 @@ class GuardedHttpFetchConnectFallbackTest extends TestCase
 
         $this->assertSame(GuardedHttpFetchResult::REASON_FETCH_FAILED, $guardedHttpFetchResult->refusalReason);
         $this->assertSame([self::FIRST_IPV4], $scriptedGuardedHttpFetchService->pinnedIps);
+    }
+
+    public function testLogCarriesNoQueryOrUserInfoOfTheUrl(): void
+    {
+        $signedUrl = 'https://reader:hunter2@example.com/files/report.pdf?token=s3cr3tT0ken&sig=abc#part';
+        StubDnsPublicUrlGuard::$resolvedIps = [self::FIRST_IPV4, self::SECOND_IPV4];
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            new MockResponse('', ['error' => sprintf('Failed to connect to example.com port 443 (%s) after 3 ms: Connection refused for "%s".', self::FIRST_IPV4, $signedUrl)]),
+            new MockResponse('', ['error' => sprintf('Failed to connect to example.com port 443 (%s) after 3 ms: Connection refused for "%s".', self::SECOND_IPV4, $signedUrl)]),
+        ]);
+
+        $scriptedGuardedHttpFetchService->fetch($signedUrl);
+
+        $loggedContext = $scriptedGuardedHttpFetchService->contextRecordingLogger->loggedContexts[0];
+        $loggedText = json_encode($loggedContext, JSON_UNESCAPED_SLASHES);
+        $this->assertSame('https://example.com/files/report.pdf?[REDACTED]', $loggedContext['url']);
+        $this->assertStringNotContainsString('s3cr3tT0ken', $loggedText);
+        $this->assertStringNotContainsString('sig=abc', $loggedText);
+        $this->assertStringNotContainsString('hunter2', $loggedText);
+        $this->assertCount(2, $loggedContext['attempts']);
+        $this->assertStringContainsString('Connection refused', $loggedContext['attempts'][0]);
+    }
+
+    public function testRedactUrlForLogKeepsHostPortAndPath(): void
+    {
+        $this->assertSame('http://[2606:4700::1111]:8080/a/b', GuardedHttpFetchService::redactUrlForLog('http://[2606:4700::1111]:8080/a/b'));
+        $this->assertSame('https://example.com?[REDACTED]', GuardedHttpFetchService::redactUrlForLog('https://example.com?key=1'));
+        $this->assertSame('[URL]', GuardedHttpFetchService::redactUrlForLog('not a url'));
+    }
+
+    public function testOverrideOfFetchHopWithTheOldSignatureIsStillCalledAndFallsBack(): void
+    {
+        StubDnsPublicUrlGuard::$resolvedIps = [self::FIRST_IPV4, self::SECOND_IPV4];
+        $legacyFetchHopOverridingGuardedHttpFetchService = new LegacyFetchHopOverridingGuardedHttpFetchService([
+            $this->createConnectFailureResponse(self::FIRST_IPV4, 'Connection refused'),
+            new MockResponse('hello', ['http_code' => 200]),
+        ]);
+
+        $guardedHttpFetchResult = $legacyFetchHopOverridingGuardedHttpFetchService->fetch('https://example.com/');
+
+        $this->assertTrue($guardedHttpFetchResult->isSuccessful());
+        $this->assertSame(2, $legacyFetchHopOverridingGuardedHttpFetchService->fetchHopCallCount);
+        $this->assertSame([self::FIRST_IPV4, self::SECOND_IPV4], $legacyFetchHopOverridingGuardedHttpFetchService->pinnedIps);
     }
 
     /**

@@ -48,6 +48,12 @@ class GuardedHttpFetchService extends Service
     /** Of those, the ones that are a connect timeout */
     public const string CONNECT_TIMEOUT_MESSAGE_PATTERN = '/timed out|timeout was reached/i';
 
+    /** How long the connect of the current attempt may take (set around each {@see self::fetchHop()}; null: its timeout) */
+    protected ?float $hopConnectTimeoutSeconds = null;
+
+    /** Total time of the current attempt's request (set around each {@see self::fetchHop()}; null: its timeout) */
+    protected ?float $hopMaxDurationSeconds = null;
+
     /**
      * GET of a URL from outside.
      *
@@ -125,6 +131,8 @@ class GuardedHttpFetchService extends Service
             $attemptsLeft = count($attemptIps) - $attemptIndex;
             // a dead address must leave time for the next ones: its connect gets a share of the budget
             $connectTimeoutSeconds = $attemptsLeft > 1 ? max(static::MIN_CONNECT_ATTEMPT_SECONDS, $remainingSeconds / $attemptsLeft) : $remainingSeconds;
+            $this->hopConnectTimeoutSeconds = $connectTimeoutSeconds;
+            $this->hopMaxDurationSeconds = $remainingSeconds;
             try {
                 $redirectTarget = $this->fetchHop(
                     $httpClient,
@@ -134,9 +142,7 @@ class GuardedHttpFetchService extends Service
                     $maxBytes,
                     min($timeoutSeconds, $remainingSeconds),
                     $allowedContentTypes,
-                    $requestHeaders,
-                    $connectTimeoutSeconds,
-                    $remainingSeconds
+                    $requestHeaders
                 );
                 if ($connectFailures !== []) {
                     $this->logConnectFailures($url, $connectFailures, $attemptIp);
@@ -144,6 +150,9 @@ class GuardedHttpFetchService extends Service
                 return $redirectTarget;
             } catch (GuardedHttpConnectFailedException $guardedHttpConnectFailedException) {
                 $connectFailures[] = $guardedHttpConnectFailedException;
+            } finally {
+                $this->hopConnectTimeoutSeconds = null;
+                $this->hopMaxDurationSeconds = null;
             }
         }
         $lastConnectFailure = $connectFailures[count($connectFailures) - 1];
@@ -155,7 +164,9 @@ class GuardedHttpFetchService extends Service
     }
 
     /**
-     * One hop: request pinned to the checked address, redirects off.
+     * One hop: request pinned to the checked address, redirects off. The connect timeout and the total time of the
+     * attempt come from {@see self::$hopConnectTimeoutSeconds} and {@see self::$hopMaxDurationSeconds} (null:
+     * `$timeoutSeconds`), so the signature is the one of 3.64.0 and an override of it keeps working.
      *
      * @param HttpClientInterface $httpClient
      * @param GuardedHttpFetchResult $guardedHttpFetchResult filled in place
@@ -165,8 +176,6 @@ class GuardedHttpFetchService extends Service
      * @param float $timeoutSeconds
      * @param string[] $allowedContentTypes
      * @param string[] $requestHeaders
-     * @param float|null $connectTimeoutSeconds how long the connect may take (null: `$timeoutSeconds`)
-     * @param float|null $maxDurationSeconds total time of the request (null: `$timeoutSeconds`)
      * @return string|null the next hop's URL for a redirect, else null (result final)
      * @throws GuardedHttpConnectFailedException the connect failed before any answer came (the caller may try the
      *                                           next checked address)
@@ -179,10 +188,10 @@ class GuardedHttpFetchService extends Service
         int $maxBytes,
         float $timeoutSeconds,
         array $allowedContentTypes,
-        array $requestHeaders,
-        ?float $connectTimeoutSeconds = null,
-        ?float $maxDurationSeconds = null
+        array $requestHeaders
     ): ?string {
+        $connectTimeoutSeconds = $this->hopConnectTimeoutSeconds;
+        $maxDurationSeconds = $this->hopMaxDurationSeconds;
         $headers = array_merge(['User-Agent' => static::DEFAULT_USER_AGENT], $requestHeaders);
         try {
             $response = $httpClient->request('GET', $url, [
@@ -314,10 +323,10 @@ class GuardedHttpFetchService extends Service
         $lastConnectFailure = $connectFailures[count($connectFailures) - 1];
         $attemptDescriptions = [];
         foreach ($connectFailures as $connectFailure) {
-            $attemptDescriptions[] = $connectFailure->getMessage();
+            $attemptDescriptions[] = static::redactUrlsInLogText($connectFailure->getMessage());
         }
         $context = [
-            'url' => $url,
+            'url' => static::redactUrlForLog($url),
             'phase' => $lastConnectFailure->getPhase(),
             'addressFamily' => $lastConnectFailure->getAddressFamily(),
             'curlErrorCode' => $lastConnectFailure->getCurlErrorCode(),
@@ -331,6 +340,40 @@ class GuardedHttpFetchService extends Service
             return;
         }
         $logger?->warning('Guarded fetch could not connect to any checked address', $context);
+    }
+
+    /**
+     * A URL as the log may show it: scheme, host, port and path; user info, query and fragment (signed links, tokens)
+     * are dropped.
+     *
+     * @param string $url
+     * @return string
+     */
+    public static function redactUrlForLog(string $url): string
+    {
+        $urlParts = parse_url($url);
+        if ($urlParts === false || !isset($urlParts['host'])) {
+            return '[URL]';
+        }
+        $host = str_contains($urlParts['host'], ':') && !str_starts_with($urlParts['host'], '[') ? '[' . $urlParts['host'] . ']' : $urlParts['host'];
+        return ($urlParts['scheme'] ?? 'http') . '://' . $host . (isset($urlParts['port']) ? ':' . $urlParts['port'] : '')
+            . ($urlParts['path'] ?? '') . (isset($urlParts['query']) || isset($urlParts['fragment']) ? '?[REDACTED]' : '');
+    }
+
+    /**
+     * A transport message as the log may show it: every http(s) URL in it through {@see self::redactUrlForLog()}
+     * (curl's messages end with the request URL).
+     *
+     * @param string $text
+     * @return string
+     */
+    public static function redactUrlsInLogText(string $text): string
+    {
+        return (string)preg_replace_callback(
+            '#https?://[^\s"\'<>]+#i',
+            static fn(array $matches): string => static::redactUrlForLog($matches[0]),
+            $text
+        );
     }
 
     /**
