@@ -77,7 +77,7 @@ The framework distinguishes two serialization contexts:
 | Context | Triggered by | What's hidden |
 |---------|-------------|---------------|
 | **User serialization** | `toJSON()` for API responses | Properties marked `#[HideProperty]` |
-| **Persistence serialization** | DB persistence (`toObject(forPersistence: true)` — the DEFAULT) | Properties marked `#[DontPersistProperty]` (and `#[DatabaseColumn(ignoreProperty: true)]`) |
+| **Persistence serialization** | DB persistence (`toObject(forPersistence: true)` — the DEFAULT) | Properties marked `#[DontPersistProperty]` (the serializer does not read `#[DatabaseColumn(ignoreProperty: true)]`; such a property has no model field and is never written) |
 
 `forPersistence` **defaults to `true`** (persistence context) and drops `#[DontPersistProperty]` fields. Pass `forPersistence: false` for user/API context — the response boundary (`RestResponseDto::getContent()`, `RestResponseDto.php:36-41`) does exactly this, which is the ONLY reason a `#[DontPersistProperty]` field reaches an API response. NOTE: `#[HidePropertyOnSystemSerialization]` is a SEPARATE mechanism consulted ONLY by PHP `__serialize()` (cache/session), NOT by `forPersistence` and NOT the DB.
 
@@ -190,6 +190,12 @@ public ?int $totalRunningTimeInSeconds;  // computed at read time, never written
 ```
 
 NOT a synonym for `#[HidePropertyOnSystemSerialization]` — they are unrelated attributes read at different points. `#[DontPersistProperty]` is the DB-persistence exclusion (selected via `forPersistence`, `SerializerTrait.php:1179`); `#[HidePropertyOnSystemSerialization]` is consulted only by `__serialize()` (`:662`).
+
+On an entity's own property the DB write does not go through the serializer: `DBEntity::mapToRepository()` maps every
+property the generated model has. A `#[DontPersistProperty]` property of a type with an SQL type (`string`, `int`, …)
+therefore keeps its column and is written; one of a type without (`array`) is an ignored column with no model field
+(`ddd-entity-specialist` › "A property of a type without SQL type"). Inside a `ValueObject` stored as JSON the
+attribute drops the property from the stored JSON.
 
 ### `#[SerializeInToonFormat]` -- Compact tabular emission
 See **TOON Section** below.

@@ -599,9 +599,9 @@ MD;
         // end — i.e. exactly the two real continuations `<base>_<prop>_rights` and `<base>.relation`. It must
         // NOT include `_` in the negated class (that would stop us rewriting the `<base>_<prop>` aliases this fix
         // depends on). Without this guard a base alias that is a strict PREFIX of a sibling model alias (e.g.
-        // base `AIConversation` vs `AIConversationMessage`) would corrupt the longer token mid-string. Unreachable
-        // today (a rights subquery only references its own base-derived aliases; the sibling model FQN lives in the
-        // separately-assembled FROM, never regex'd), but cheap defence for a DDD-core edit that runs for every entity.
+        // base `AIConversation` vs `AIConversationMessage`) would corrupt the longer token mid-string. The outer FROM
+        // is assembled separately and never regex'd, but a rights WHERE may embed its own subquery with a model FQN
+        // (Pattern 3), and a join target may be a model FQN: both pass through the rename (see the backslash guard).
         // Left-edge guard: a `.` before the base alias makes it a FIELD of another alias (`user_site.site_id` with
         // base `site`), never the alias itself; renaming it pointed the field at a column that does not exist.
         // A backslash on either side makes it a namespace segment of a model class named in a rights subquery

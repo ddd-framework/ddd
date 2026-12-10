@@ -1,63 +1,72 @@
-# Knowledge check 4.0.1
+# Knowledge check 4.0.2
 
-Version: 4.0.1
-Since: v4.0.0
+Version: 4.0.2
+Since: v4.0.1
 
 ## Changelog entries
 
-- fix(database): a former driver env (`DB_<SCOPE>_CONNECTION_DRIVER`, no longer read since 4.0.0) that differs from the setting `Base.Database.scopes.<SCOPE>.driver` stops the connection with a `DatabaseConfigurationException` naming both (`EntityManagerFactory::LEGACY_DRIVER_ENV_NAME_FORMAT`). A PostgreSQL app that kept `pdo_pgsql` in the env and not in the setting connected as MariaDB (the package default) and failed later with a driver error. A former value equal to the setting is harmless (old and new names side by side during a rollout). Host steps: none; a host that sees the message sets the driver in `config/app/Base/Database.php` (a stage file per stage). The migration guide also names test kernels that blank `DB_.*_HOST`: the pattern must match `PLATFORM_DB_.*_HOST`. — `ddd-composer-update-version` › `references/ddd-4.0-migration.md` › 4 "Traps" (driver default, rollout side by side, test-kernel host pattern); `ddd-database-schema-diff-specialist` › "Setting up a new PostgreSQL database" step 1 (driver setting `pdo_pgsql`, the former env check, added in this pass); README › "Settings, secrets and stages" (added in this pass)
-- fix(auth): signing a token without `Common.Auth.jwtHashMethod` (no package default; `JWT_HASH_METHOD` is no longer read since 4.0.0) throws an `InternalErrorException` naming the setting instead of the library's own error. The migration guide names it and `Base.QueryOptions.expandOnParentElements` (was `QUERY_OPTIONS_EXPAND_ON_PARENT_ELEMENTS`). — `ddd-composer-update-version` › `references/ddd-4.0-migration.md` › 4 "Traps" (settings with no package default); `ddd-standards` › `references/signed-tokens.md` › "Why" (no default: signing throws naming the setting, reading answers false, purpose tokens unaffected; added in this pass)
+- fix(query-options): the rename of a read-rights base alias inside an expand's rights subquery leaves a segment of a namespaced class name alone (`ExpandOptions::getRightsBaseAliasPattern()`: a backslash on either side is no alias). A base alias equal to a namespace segment (alias `Catalog`, a Pattern 3 subquery `FROM App\Domain\Catalog\Repo\…Model g`) was renamed inside the class name, and Doctrine failed with an undefined class on `expand=catalog`. Host steps: none. — `ddd-rights-specialist` › "Expand System Interaction" › "How the merge actually works" (the rename note below the
+  three merge steps); code comment at the pattern's use in `ExpandOptions` corrected in this pass
+- fix(database): `#[DatabaseColumn(ignoreProperty: true)]` and `#[DontPersistProperty]` on a property of a builtin type without SQL type (`public array $items = []`) make it an ignored column (no column, no model property, no DDL) instead of stopping model generation of the whole application with "no SQL TYPE allocation"; the attributes are read before the type lookup. A persisted `array` property still throws, with a hint to the two attributes. A `#[DatabaseVirtualColumn]` on such a property needs a declared `sqlType` and says so. A `#[DontPersistProperty]` property of a type with an SQL type keeps its column. Such an ignored `array` property is no filter or orderBy property either (`FiltersDefinitions`; a `#[DontPersistProperty]` one was listed and an `orderBy` on it was silently dropped). Host steps: none. — `ddd-entity-specialist` › "A property of a type
+  without SQL type (`array`)" (below the `#[DatabaseColumn]` options table; write, load, filter behaviour added in this
+  pass); `ddd-serializer-specialist` › `#[DontPersistProperty]` (entity property vs ValueObject JSON, added in this
+  pass)
 
 ## New symbols
 
-| Symbol | Declared in | Knowledge |
-|---|---|---|
-| `EntityManagerFactory::LEGACY_DRIVER_ENV_NAME_FORMAT` | src/Domain/Base/Repo/DB/Doctrine/EntityManagerFactory.php | .claude/skills/ddd-composer-update-version/references/ddd-4.0-migration.md |
+None: no public symbol is new since v4.0.1.
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build `da956f3` or `affad8e`; read the `## Unreleased` entries, the diff
-  since `v4.0.0`, AGENTS.md › "Release Rules", `ddd-composer-update-version` › Step 5a, `ddd-4.0-migration.md`,
-  `ddd-standards` › `references/signed-tokens.md` and `references/settings-and-secrets.md`.
-- Driver check, verified in code (`EntityManagerFactory::assertScopeIsConfigured()`):
-  - a former value equal to the setting never fails (strict string comparison after the host and driver checks;
-    `testAFormerDriverEnvThatMatchesTheSettingIsHarmless`);
-  - an empty former value is ignored (`(string)(Config::getEnv(…) ?? '') !== ''`; no own test, read from code);
-  - every connection path passes it: `create()` (so `getInstance()`, its reconnects and `createQueryBuilder()`) and
-    `getDialect()` without an instance; `rebuildOnSameConnection()` reuses a connection `create()` checked;
-    `PostgresLockService` runs on a dialect `create()` or `getDialect()` resolved; `app:db:copy-to-postgres` takes its
-    target from `getInstance()` / `getDialect()` and its source from fixed `pdo_mysql` parameters
-    (`PLATFORM_DB_COPY_SOURCE_*`, no scope). `isScopeConfigured()` does not run the check (it answers whether host
-    and driver exist); `app:db:read` then connects through `getInstance()` and fails there with the message;
-  - the message names the setting `Base.Database.scopes.<SCOPE>.driver` and the env line `DB_<SCOPE>_CONNECTION_DRIVER=<value>`.
-  - The comparison is exact: a former `PDO_PGSQL` beside the setting `pdo_pgsql` also stops (stricter, harmless).
-- Signing without algorithm, verified in code: `JWTPayload::createJWTFromParameters()` without a purpose throws
-  `InternalErrorException` naming `Common.Auth.jwtHashMethod` (`testSigningWithoutAnAlgorithmNamesTheSetting`); a
-  purpose token keeps its fixed algorithm. Reading never throws: `JWTPayload::getParametersFromJWT()` builds the
-  `Key` inside its `try` and answers `false` (firebase/jwt refuses an empty algorithm with an
-  `InvalidArgumentException`, caught as `Throwable`); `AuthService::validateJwt()` catches `Exception` and answers
-  `false`; the refresh exchange and `TokenAuthenticator` then refuse with `UnauthorizedException` (401). Only the
-  minting endpoints (`getRefreshTokenForAccountId()`, `getAccessTokenForAccountBasedOnRefreshToken()`) surface the
-  `InternalErrorException`, which is the intent.
-- Old names not read: `DB_<SCOPE>_CONNECTION_DRIVER` is read only by the new check; `JWT_HASH_METHOD` and
-  `QUERY_OPTIONS_EXPAND_ON_PARENT_ELEMENTS` appear in no code path (only in the exception text of `JWTPayload`).
-  `Base.QueryOptions.expandOnParentElements` exists with default `false` (`config/app/Base/QueryOptions.php`).
-- Standards: no own token or HMAC format, no secret per feature; the driver remains a setting, not an env variable.
-- Skills new or updated, their `description` triggers: no new skill. `ddd-composer-update-version` (migration
-  guide, three new traps; description already triggers on "moving an app" and the knowledge gate);
-  `ddd-database-schema-diff-specialist` ("set up a new PostgreSQL database" already in its description, step 1 now
-  names the driver setting, `PLATFORM_DB_<SCOPE>_DIRECT_HOST` and the former env check); `ddd-standards` ›
-  `references/signed-tokens.md` (no default for the algorithm). Descriptions unchanged, within the limits.
-- References and READMEs updated: `ddd-4.0-migration.md` › 4; `references/signed-tokens.md`; README › "Settings,
-  secrets and stages" (the former driver env check). `ddd-service-specialist` does not describe scope
-  configuration (no change needed).
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): nothing renamed or
-  removed; no doc claims a former env is silently ignored for the driver. Packages that link here: none affected
-  (no current module checkout reads `DB_<SCOPE>_CONNECTION_DRIVER` or `JWT_HASH_METHOD`).
+- Checked by: a fresh session that did not build `df586af`, `a04bee6` or `c3051e6`; read the `## Unreleased`
+  entries, the diff since `v4.0.1`, `ddd-composer-update-version` › Step 5a, `ddd-rights-specialist`,
+  `ddd-entity-specialist`, `ddd-serializer-specialist`, `ddd-query-options-specialist`.
+- Alias pattern, verified in code and by a side-by-side run of the old and new pattern over 23 strings: the alias at
+  the start of a string, after `(`, after a comma, inside DQL functions (`LOWER(…)`, `COALESCE(x.a, …)`,
+  `JSON_EXTRACT(…)`), after an operator, after whitespace or a newline, `MEMBER OF`, and the derived aliases
+  (`Catalog_owner_rights`) are renamed as before; `other.Catalog`, `CatalogGroup`, `user_Catalog` stay as before. The
+  only differences are strings with a backslash next to the alias: a namespace segment (first, middle, last, with or
+  without a leading `\`) and a backslash inside a string literal (`'Catalog\_%'`, a LIKE escape) — neither is an
+  alias, so not renaming them is right. DQL has no other use of `\`. The pattern is applied to the rights WHERE, each
+  join target (an association path or a model FQN), each join alias and each join condition; the outer FROM is never
+  regex'd. A class without namespace whose name equals the alias would still be renamed (as before; not reachable,
+  models are namespaced).
+- Ignored column, verified consumer by consumer: model code (`DatabaseModel::getDoctrineModelCode()` skips
+  `ignoreProperty`; test), MariaDB SQL (`DatabaseColumn::getSql()` returns null, also for the `ADD COLUMN` form;
+  test), PostgreSQL DDL (`PostgresDdlRenderer` skips; test), schema diff (`canonicaliseTargetColumns()` skips, so no
+  ADD and the ADD/MODIFY lookups by name never meet it), Postgres copy (`CopyToPostgresService` checks
+  `ignoreProperty` on both column lists), the default index (gated on `!ignoreProperty`; the early return also sets
+  `hasIndex = false`), persistence (`DBEntity::mapPropertyToRepository()` returns when the model has no such
+  property, so no INSERT or UPDATE names it; `mapToEntity()` never sets it), serializer (keeps it in API output, by
+  design). Filter definitions: an `ignoreProperty` array was left out, a `#[DontPersistProperty]` array was listed
+  (filter refused as `json` kind, `orderBy` silently dropped by `isValidDatabaseExpression()`, and named in the filter
+  documentation) — fixed in `fix(query-options)`, with a test.
+- `#[DontPersistProperty]` on a scalar: the new branch fires only for a builtin type missing from
+  `DatabaseColumn::SQL_TYPE_ALLOCATION` (int, float, bool, string are in it), so such a property keeps its column and
+  the schema diff proposes no drop; pinned by a new test. Note found on the way: that column is also written by
+  `update()` (the entity write does not read the attribute) — pre-existing behaviour, now stated in
+  `ddd-entity-specialist` and `ddd-serializer-specialist`.
+- Error message, verified: "… no SQL TYPE allocation is present for this type; mark it
+  #[DatabaseColumn(ignoreProperty: true)] or #[DontPersistProperty] if it is not persisted, or type it as a
+  ValueObject to store it as JSON" (full text now asserted). A `#[DatabaseVirtualColumn]` on an ignored array without
+  `sqlType` names `#[DatabaseColumn(ignoreProperty: true, sqlType: …)]`.
+- Prod compile gate: no Symfony attribute, constraint, kernel, bundle or DI file is touched. `DatabaseColumn` is a
+  framework property attribute whose constructor is unchanged; the change acts at model generation
+  (`app:generate-doctrine-models-for-entities`, run by every app's `post-update-cmd`), where an app's existing
+  entities take the unchanged path. Not required.
+- Standards: no own token, HMAC, secret or env setting.
+- Skills new or updated, their `description` triggers: no new skill; `ddd-rights-specialist`, `ddd-entity-specialist`,
+  `ddd-serializer-specialist` updated in their bodies; descriptions unchanged (rights already triggers on "debugging
+  … unrestricted expand results", entity on "creating or modifying entities and their persistence", serializer on
+  "excluding fields from persistence"), within the limits.
+- References and READMEs updated: none needed (README lists `#[DontPersistProperty]` in one line, still true).
+- Stale knowledge removed: the `ExpandOptions` comment that called a model FQN in the rename "unreachable"; the
+  serializer skill's claim that persistence serialization drops `#[DatabaseColumn(ignoreProperty: true)]`. Nothing
+  renamed or removed; no package links to the changed sections.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "After the Core 4 update our PostgreSQL app says the scope DEFAULT would connect with pdo_mysql but the
-     environment still sets DB_DEFAULT_CONNECTION_DRIVER=pdo_pgsql." → `ddd-composer-update-version` ›
-     `ddd-4.0-migration.md` › Traps; `ddd-database-schema-diff-specialist` › "Setting up a new PostgreSQL database".
-  2. "Can we keep DB_DEFAULT_CONNECTION_DRIVER during the rollout?" → `ddd-4.0-migration.md` (equal value harmless).
-  3. "Login token creation fails with 'No JWT signing algorithm' after the update." → `ddd-composer-update-version`
-     › `ddd-4.0-migration.md` › Traps; `ddd-standards` › `signed-tokens.md`.
+  1. "`expand=catalog` fails with 'Class App\Domain\_rights1_…\Repo\DBCatalogGrantModel does not exist' since we
+     added a grant subquery to the rights." → `ddd-rights-specialist` › "Expand System Interaction" (alias rename).
+  2. "Model generation stops with 'no SQL TYPE allocation is present for this type' on `public array $tags`." →
+     `ddd-entity-specialist` › "A property of a type without SQL type".
+  3. "Is a `#[DontPersistProperty] public ?string $x` property still a column, and is it written?" →
+     `ddd-entity-specialist` (same section), `ddd-serializer-specialist` › `#[DontPersistProperty]`.

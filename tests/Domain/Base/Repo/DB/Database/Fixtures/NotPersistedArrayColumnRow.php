@@ -17,7 +17,7 @@ class NotPersistedArrayColumnRow extends Entity
     #[DontPersistProperty]
     public array $items = [];
 
-    /** @var string|null A note shown in the API and not written by updates; a string keeps its column */
+    /** @var string|null A note; #[DontPersistProperty] on a string keeps its column */
     #[DontPersistProperty]
     public ?string $note = null;
 }

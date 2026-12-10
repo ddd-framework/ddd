@@ -829,8 +829,12 @@ make it an ignored column, checked before the type lookup (model generation, `ap
 persisted `array` property stops model generation with "no SQL TYPE allocation is present for this type" (store
 structured data as a `ValueObject`, a JSON column). A `#[DatabaseVirtualColumn]` on such an ignored property needs
 the column type declared: `#[DatabaseColumn(ignoreProperty: true, sqlType: DatabaseColumn::SQL_TYPE_JSON)]`. A
-`#[DontPersistProperty]` property of a type that has an SQL type (`string`, `int`, …) keeps its column as before; only
-`ignoreProperty: true` removes it.
+`#[DontPersistProperty]` property of a type that has an SQL type (`string`, `int`, …) keeps its column as before and is
+written by `update()` like any column (`DBEntity` maps every property the model has; `#[DontPersistProperty]` drops a
+property only where an object is serialized for persistence: a `ValueObject` stored as JSON); only
+`ignoreProperty: true` removes it. The ignored `array` property is serialized in API output like any property, never
+written by `update()` (the model has no field for it), never loaded from the row, and is no filter or `orderBy`
+property.
 
 ### Virtual (generated) columns
 
