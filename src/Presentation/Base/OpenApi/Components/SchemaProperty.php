@@ -63,6 +63,13 @@ class SchemaProperty
     /** @var string[]|null */
     public ?array $oneOf = null;
 
+    /**
+     * `[{$ref: …}]` of a required object property whose value may be null: OpenAPI 3.0 ignores every sibling of a
+     * `$ref`, so its `nullable` is only read beside an `allOf` that wraps the reference
+     * ({@see self::isRequiredAndMayBeNull()})
+     */
+    public ?array $allOf = null;
+
     public array|object|null $items = null;
 
     protected Schema $schema;
@@ -447,6 +454,10 @@ class SchemaProperty
                             $this->items = $exposedSchemaProperty->items;
                             $this->oneOf = $exposedSchemaProperty->oneOf;
                             $this->ref = $exposedSchemaProperty->ref;
+                            $this->allOf = $exposedSchemaProperty->allOf;
+                            if ($this->allOf !== null) {
+                                $this->nullable = true;
+                            }
                             if ($this->ref !== null) {
                                 $this->description = null;
                                 $this->type = null;
@@ -464,6 +475,10 @@ class SchemaProperty
                             $this->oneOf[] = [
                                 '$ref' => $schemaRefForClass
                             ];
+                        } // a required property that may be null: the reference wrapped in allOf, so nullable is read
+                        elseif ($this->isRequiredAndMayBeNull($schemaClassReflectionProperty, $required)) {
+                            $this->type = null;
+                            $this->allOf = [['$ref' => $schemaRefForClass]];
                         } // in standard type case we have normal $ref
                         else {
                             // since all other properties are ignored if $ref is ued, we null them
@@ -516,12 +531,38 @@ class SchemaProperty
     }
 
     /**
-     * @return array The type part of this property's schema (type, format, enum, items, oneOf or $ref), for a oneOf
+     * Whether a property is documented as `allOf: [{$ref}], nullable: true` instead of a plain `$ref`: it is required
+     * (always present on the wire), its declared type allows null, and it carries no `#[NotNull]`. Every other object
+     * property keeps the plain `$ref`.
+     *
+     * @param ReflectionProperty $reflectionProperty
+     * @param bool $required Whether the property is required in its schema (`#[Required]`, `#[NotNull]` or a required
+     *                       parameter attribute)
+     * @return bool
+     */
+    protected function isRequiredAndMayBeNull(ReflectionProperty $reflectionProperty, bool $required): bool
+    {
+        if (!$required || $this->nullable !== true) {
+            return false;
+        }
+        $reflectionType = $reflectionProperty->getType();
+        if ($reflectionType === null || !$reflectionType->allowsNull()) {
+            return false;
+        }
+        return !$reflectionProperty->getAttributes(NotNull::class, ReflectionAttribute::IS_INSTANCEOF);
+    }
+
+    /**
+     * @return array The type part of this property's schema (type, format, enum, items, oneOf, $ref or allOf with
+     *               nullable), for a oneOf
      */
     public function getSchemaFragment(): array
     {
         if ($this->ref !== null) {
             return ['$ref' => $this->ref];
+        }
+        if ($this->allOf !== null) {
+            return ['allOf' => $this->allOf, 'nullable' => true];
         }
         return array_filter([
             'type' => $this->type,

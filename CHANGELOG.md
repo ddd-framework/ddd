@@ -2,6 +2,16 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- fix(openapi): an object property that is required (`#[Required]` or a required `#[Parameter]`), whose declared type
+  allows null (`?SomeObject`) and that carries no `#[NotNull]` is documented as `allOf: [{$ref: …}], nullable: true`
+  with its description, instead of a `$ref` whose `nullable` sibling OpenAPI 3.0 ignores
+  (`SchemaProperty::isRequiredAndMayBeNull()`). Generated clients now type such a property as `SomeObject | null` and
+  accept a real `null`; before they typed it non-null and rejected it. Every other object property keeps the plain
+  `$ref` (optional ones, `#[NotNull]` ones, non-nullable ones); scalars, union types (`oneOf`) and array items are
+  unchanged. Host steps: regenerate clients; a client that guarded such a property as never null now sees `| null`.
+
 ## 4.0.2
 
 - fix(query-options): the rename of a read-rights base alias inside an expand's rights subquery leaves a segment of a
