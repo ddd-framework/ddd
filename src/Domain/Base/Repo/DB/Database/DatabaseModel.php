@@ -378,6 +378,13 @@ class DatabaseModel extends ValueObject
                     $databaseModel->indexes->add($virtualSearchReferencecolumnDBIndex);
                 }
                 if ($virtualColumnAttributes = $reflectionProperty->getAttributes(DatabaseVirtualColumn::class, ReflectionAttribute::IS_INSTANCEOF)) {
+                    if (($databaseColumn->sqlType ?? null) === null) {
+                        // an ignored property of a type without SQL allocation (e.g. `array`) has no column type
+                        throw new InternalErrorException(
+                            'DatabaseVirtualColumn on ' . $reflectionProperty->getName() . ' in ' . $entityReflectionClass->getName()
+                            . ' needs a column type: declare #[DatabaseColumn(ignoreProperty: true, sqlType: …)] on the property'
+                        );
+                    }
                     foreach ($virtualColumnAttributes as $virtualColumnAttribute) {
                         /** @var DatabaseVirtualColumn $virtualColumnAttributeInstance */
                         $virtualColumnAttributeInstance = $virtualColumnAttribute->newInstance();

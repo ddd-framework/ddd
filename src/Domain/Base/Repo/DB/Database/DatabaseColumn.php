@@ -25,6 +25,7 @@ use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Reflection\ReflectionClass;
 use DDD\Infrastructure\Reflection\ReflectionProperty;
+use DDD\Infrastructure\Traits\Serializer\Attributes\DontPersistProperty;
 use ReflectionAttribute;
 use ReflectionNamedType;
 use ReflectionUnionType;
@@ -408,13 +409,18 @@ class DatabaseColumn extends ValueObject
         $databaseColum->phpType = $type->getName();
         $databaseColum->isBuildinType = $type->isBuiltin();
 
+        if ($databaseColum->isBuildinType && !isset(self::SQL_TYPE_ALLOCATION[$type->getName()])) {
+            // A builtin type without SQL allocation (e.g. `array`) is stored nowhere. A property that is not persisted
+            // anyway (#[DatabaseColumn(ignoreProperty: true)] or #[DontPersistProperty]) becomes an ignored column
+            // (no column, no model property, no DDL) before the allocation check, not an error. A declared sqlType is
+            // taken as the column type, so a #[DatabaseVirtualColumn] on such an ignored property knows its type.
+            return static::createIgnoredColumnForTypeWithoutSqlAllocation(
+                $databaseColum,
+                $reflectionClass,
+                $reflectionProperty
+            );
+        }
         if ($databaseColum->isBuildinType) {
-            if (!isset(self::SQL_TYPE_ALLOCATION[$type->getName()])) {
-                throw new InternalErrorException(
-                    'DatabaseColumn ' . $reflectionProperty->getName() . ' in ' . $reflectionClass->getName() . ' is defined ' . $type->getName(
-                    ) . ' but no SQL TYPE allocation is present for this type'
-                );
-            }
             $databaseColum->sqlType = self::SQL_TYPE_ALLOCATION[$type->getName()];
             if ($reflectionProperty->getDefaultValue() !== null) {
                 // a property preserved on omission must stay uninitialized on the model until something sets it —
@@ -574,6 +580,44 @@ class DatabaseColumn extends ValueObject
         }
 
         return $databaseColum;
+    }
+
+    /**
+     * The column of a property whose builtin PHP type has no SQL allocation (e.g. `array`): an ignored column when the
+     * property is not persisted (`#[DatabaseColumn(ignoreProperty: true)]` or `#[DontPersistProperty]`), with the
+     * declared `sqlType` if there is one (needed only by a `#[DatabaseVirtualColumn]` on the property). A persisted
+     * property of such a type cannot be stored and throws.
+     *
+     * @param DatabaseColumn $databaseColumn the column built so far (name, phpType, isBuildinType)
+     * @param ReflectionClass $reflectionClass the entity class
+     * @param ReflectionProperty $reflectionProperty the property
+     * @return DatabaseColumn the ignored column
+     * @throws InternalErrorException when the property is persisted
+     */
+    protected static function createIgnoredColumnForTypeWithoutSqlAllocation(
+        DatabaseColumn $databaseColumn,
+        ReflectionClass $reflectionClass,
+        ReflectionProperty $reflectionProperty
+    ): DatabaseColumn {
+        /** @var DatabaseColumn|null $columnAttributeInstance */
+        $columnAttributeInstance = $reflectionProperty->getAttributeInstance(
+            DatabaseColumn::class,
+            ReflectionAttribute::IS_INSTANCEOF
+        );
+        $isIgnoredByColumnAttribute = $columnAttributeInstance !== null && $columnAttributeInstance->ignoreProperty;
+        $isNotPersisted = $reflectionProperty->hasAttribute(DontPersistProperty::class);
+        if (!$isIgnoredByColumnAttribute && !$isNotPersisted) {
+            throw new InternalErrorException(
+                'DatabaseColumn ' . $reflectionProperty->getName() . ' in ' . $reflectionClass->getName()
+                . ' is defined ' . $databaseColumn->phpType . ' but no SQL TYPE allocation is present for this type;'
+                . ' mark it #[DatabaseColumn(ignoreProperty: true)] or #[DontPersistProperty] if it is not persisted,'
+                . ' or type it as a ValueObject to store it as JSON'
+            );
+        }
+        $databaseColumn->ignoreProperty = true;
+        $databaseColumn->hasIndex = false;
+        $databaseColumn->sqlType = $columnAttributeInstance?->sqlType;
+        return $databaseColumn;
     }
 
     /**

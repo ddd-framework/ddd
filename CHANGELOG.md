@@ -9,6 +9,12 @@ Notes on what applications must do after an upgrade. Every release is described 
   A base alias equal to a namespace segment (alias `Catalog`, a Pattern 3 subquery `FROM
   App\Domain\Catalog\Repo\…Model g`) was renamed inside the class name, and Doctrine failed with an undefined class
   on `expand=catalog`. Host steps: none.
+- fix(database): `#[DatabaseColumn(ignoreProperty: true)]` and `#[DontPersistProperty]` on a property of a builtin
+  type without SQL type (`public array $items = []`) make it an ignored column (no column, no model property, no DDL)
+  instead of stopping model generation of the whole application with "no SQL TYPE allocation"; the attributes are read
+  before the type lookup. A persisted `array` property still throws, with a hint to the two attributes. A
+  `#[DatabaseVirtualColumn]` on such a property needs a declared `sqlType` and says so. A `#[DontPersistProperty]`
+  property of a type with an SQL type keeps its column. Host steps: none.
 
 ## 4.0.1
 

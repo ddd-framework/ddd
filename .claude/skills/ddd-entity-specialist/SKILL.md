@@ -813,7 +813,7 @@ search-in-repo orchestration → **`ddd-service-specialist` → "Vector / semant
 
 | Option | Effect |
 |---|---|
-| `ignoreProperty: true` | property is not persisted (no column) |
+| `ignoreProperty: true` | property is not persisted (no column, no model property, no DDL, left out of the schema diff) |
 | `sqlType: SQL_TYPE_*` | force the SQL type instead of deriving from the PHP type |
 | `allowsNull` | nullability (default `true`) — but prefer `#[NotNull]`, see Critical Rules |
 | `varCharLength` (default 255) / `isUnsigned` / `hasAutoIncrement` | VARCHAR length / INT modifiers |
@@ -822,6 +822,15 @@ search-in-repo orchestration → **`ddd-service-specialist` → "Vector / semant
 | `collation:` (`COLLATION_*`) | per-column `CHARACTER SET … COLLATE …` |
 | `isMergableJSONColumn: true` | JSON column upserted via `JSON_MERGE_PATCH` |
 | `onUpdateAction:` | custom `ON DUPLICATE KEY UPDATE` expression (e.g. counter increment) |
+
+**A property of a type without SQL type (`array`).** A builtin type the generator has no SQL type for (`array`) can
+only be on an entity when it is not persisted: `#[DatabaseColumn(ignoreProperty: true)]` or `#[DontPersistProperty]`
+make it an ignored column, checked before the type lookup (model generation, `app:entity:show-sql`, schema diff). A
+persisted `array` property stops model generation with "no SQL TYPE allocation is present for this type" (store
+structured data as a `ValueObject`, a JSON column). A `#[DatabaseVirtualColumn]` on such an ignored property needs
+the column type declared: `#[DatabaseColumn(ignoreProperty: true, sqlType: DatabaseColumn::SQL_TYPE_JSON)]`. A
+`#[DontPersistProperty]` property of a type that has an SQL type (`string`, `int`, …) keeps its column as before; only
+`ignoreProperty: true` removes it.
 
 ### Virtual (generated) columns
 
