@@ -70,6 +70,21 @@ class SchemaNullableReferenceTest extends TestCase
         $this->assertSame(['$ref' => $this->valueObjectRef], $record);
     }
 
+    public function testARequiredNullablePropertyOfAClassExposedAsAReferenceWrapsItInAllOf(): void
+    {
+        $properties = $this->buildSerializedProperties();
+        $settlement = $properties['settlement'];
+        $this->assertSame([['$ref' => $this->valueObjectRef]], $settlement['allOf']);
+        $this->assertTrue($settlement['nullable']);
+        $this->assertSame('The settlement, exposed as its inner object, null while none was given', $settlement['description']);
+        $this->assertArrayNotHasKey('$ref', $settlement);
+        $this->assertArrayNotHasKey('type', $settlement);
+
+        $optionalSettlement = $properties['optionalSettlement'];
+        $this->assertSame($this->valueObjectRef, $optionalSettlement['$ref']);
+        $this->assertArrayNotHasKey('allOf', $optionalSettlement);
+    }
+
     public function testARequiredNullableScalarIsUnchanged(): void
     {
         $remark = $this->buildSerializedProperties()['remark'];

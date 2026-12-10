@@ -458,7 +458,12 @@ class SchemaProperty
                             if ($this->allOf !== null) {
                                 $this->nullable = true;
                             }
-                            if ($this->ref !== null) {
+                            // the exposed property is a plain reference, this property may be null: wrapped as below
+                            if ($this->ref !== null && $this->isRequiredAndMayBeNull($schemaClassReflectionProperty, $required)) {
+                                $this->allOf = [['$ref' => $this->ref]];
+                                $this->ref = null;
+                                $this->type = null;
+                            } elseif ($this->ref !== null) {
                                 $this->description = null;
                                 $this->type = null;
                             }
@@ -533,7 +538,9 @@ class SchemaProperty
     /**
      * Whether a property is documented as `allOf: [{$ref}], nullable: true` instead of a plain `$ref`: it is required
      * (always present on the wire), its declared type allows null, and it carries no `#[NotNull]`. Every other object
-     * property keeps the plain `$ref`.
+     * property keeps the plain `$ref`, among them a required request parameter (`#[Parameter(in: Parameter::BODY,
+     * required: true)]`): {@see \DDD\Presentation\Base\Dtos\RequestDto::setPropertiesFromRequest()} refuses a `null`
+     * for it as missing (400), so the request schema must not offer one.
      *
      * @param ReflectionProperty $reflectionProperty
      * @param bool $required Whether the property is required in its schema (`#[Required]`, `#[NotNull]` or a required
@@ -548,6 +555,13 @@ class SchemaProperty
         $reflectionType = $reflectionProperty->getType();
         if ($reflectionType === null || !$reflectionType->allowsNull()) {
             return false;
+        }
+        foreach ($reflectionProperty->getAttributes(Parameter::class, ReflectionAttribute::IS_INSTANCEOF) as $parameterAttribute) {
+            /** @var Parameter $parameterAttributeInstance */
+            $parameterAttributeInstance = $parameterAttribute->newInstance();
+            if ($parameterAttributeInstance->in !== Parameter::RESPONSE && $parameterAttributeInstance->isRequired()) {
+                return false;
+            }
         }
         return !$reflectionProperty->getAttributes(NotNull::class, ReflectionAttribute::IS_INSTANCEOF);
     }

@@ -10,7 +10,11 @@ Notes on what applications must do after an upgrade. Every release is described 
   (`SchemaProperty::isRequiredAndMayBeNull()`). Generated clients now type such a property as `SomeObject | null` and
   accept a real `null`; before they typed it non-null and rejected it. Every other object property keeps the plain
   `$ref` (optional ones, `#[NotNull]` ones, non-nullable ones); scalars, union types (`oneOf`) and array items are
-  unchanged. Host steps: regenerate clients; a client that guarded such a property as never null now sees `| null`.
+  unchanged. A required request parameter (`#[Parameter(in: Parameter::BODY, required: true)] public ?SomeObject`)
+  keeps the plain `$ref`: `RequestDto::setPropertiesFromRequest()` refuses a `null` for it as missing (400), so the
+  request schema offers none. A required nullable property whose class is exposed as an object
+  (`#[ExposePropertyInsteadOfClass]`) is wrapped the same way. Host steps: regenerate clients; a client that guarded
+  such a property as never null now sees `| null`.
 
 ## 4.0.2
 

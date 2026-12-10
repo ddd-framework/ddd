@@ -31,6 +31,13 @@ class NullableReferenceProbeResponseDto extends RestResponseDto
     #[Required]
     public NullableReferenceProbeValueObject $record;
 
+    /** @var NullableReferenceExposingProbeValueObject|null The settlement, exposed as its inner object, null while none was given */
+    #[Required]
+    public ?NullableReferenceExposingProbeValueObject $settlement = null;
+
+    /** @var NullableReferenceExposingProbeValueObject|null The optional settlement, exposed as its inner object */
+    public ?NullableReferenceExposingProbeValueObject $optionalSettlement = null;
+
     /** @var string|null A required scalar that may be null */
     #[Required]
     public ?string $remark = null;
