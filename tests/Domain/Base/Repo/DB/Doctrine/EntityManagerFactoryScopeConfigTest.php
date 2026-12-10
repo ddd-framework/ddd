@@ -92,4 +92,24 @@ class EntityManagerFactoryScopeConfigTest extends TestCase
         $this->expectExceptionMessage('Base.Database.scopes.' . self::SCOPE . '.driver');
         EntityManagerFactory::getDialect(self::SCOPE);
     }
+
+    public function testAFormerDriverEnvThatDiffersFromTheSettingStopsTheConnection(): void
+    {
+        $this->setEnvironmentVariable('PLATFORM_DB_' . self::SCOPE . '_HOST', '127.0.0.1');
+        Config::overrideSettingForTest('Base.Database.scopes.' . self::SCOPE . '.driver', 'pdo_mysql');
+        $this->setEnvironmentVariable('DB_' . self::SCOPE . '_CONNECTION_DRIVER', 'pdo_pgsql');
+
+        $this->expectException(DatabaseConfigurationException::class);
+        $this->expectExceptionMessage('DB_' . self::SCOPE . '_CONNECTION_DRIVER=pdo_pgsql');
+        EntityManagerFactory::getDialect(self::SCOPE);
+    }
+
+    public function testAFormerDriverEnvThatMatchesTheSettingIsHarmless(): void
+    {
+        $this->setEnvironmentVariable('PLATFORM_DB_' . self::SCOPE . '_HOST', '127.0.0.1');
+        Config::overrideSettingForTest('Base.Database.scopes.' . self::SCOPE . '.driver', 'pdo_pgsql');
+        $this->setEnvironmentVariable('DB_' . self::SCOPE . '_CONNECTION_DRIVER', 'pdo_pgsql');
+
+        self::assertTrue(EntityManagerFactory::getDialect(self::SCOPE)->capabilities()->isPostgres(), 'old and new names side by side during a rollout');
+    }
 }

@@ -2,6 +2,16 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- fix(database): a former driver env (`DB_<SCOPE>_CONNECTION_DRIVER`, no longer read since 4.0.0) that differs from
+  the setting `Base.Database.scopes.<SCOPE>.driver` stops the connection with a `DatabaseConfigurationException` naming
+  both (`EntityManagerFactory::LEGACY_DRIVER_ENV_NAME_FORMAT`). A PostgreSQL app that kept `pdo_pgsql` in the env and
+  not in the setting connected as MariaDB (the package default) and failed later with a driver error. A former value
+  equal to the setting is harmless (old and new names side by side during a rollout). Host steps: none; a host that
+  sees the message sets the driver in `config/app/Base/Database.php` (a stage file per stage). The migration guide also
+  names test kernels that blank `DB_.*_HOST`: the pattern must match `PLATFORM_DB_.*_HOST`.
+
 ## 4.0.0
 
 **BREAKING: major release 4.0.0.** Every env variable Core reads has a new name, and no setting is read from the

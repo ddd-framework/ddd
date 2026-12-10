@@ -43,6 +43,14 @@ Carry these VALUES over unchanged; only the name changes:
 
 ## 4. Traps
 
+- **PostgreSQL apps: the driver default is `pdo_mysql`.** `DB_<SCOPE>_CONNECTION_DRIVER` is no longer read; an app
+  that set `pdo_pgsql` there and not in `Base.Database.scopes.<SCOPE>.driver` would connect as MariaDB. Since 4.0.1 a
+  former driver env that differs from the setting stops the connection with a message naming both
+  (`EntityManagerFactory::LEGACY_DRIVER_ENV_NAME_FORMAT`); a matching one is harmless, so old and new names can stand
+  side by side during a rollout. Set the driver per stage before the deploy.
+- **Test kernels that blank database hosts by pattern:** a pattern like `DB_.*_HOST` no longer matches
+  `PLATFORM_DB_<SCOPE>_HOST`, and unit tests would see the real host again. Match `PLATFORM_DB_.*_HOST` (and the
+  `_DIRECT_HOST` / `_PORT` names where the kernel blanks them).
 - **An empty value is no value.** `PLATFORM_DB_DEFAULT_HOST=` runs as if the key were missing; there is no fallback to
   the old name.
 - **Dropped without successor:** `ES_LOGS_*` (URL and credentials → `PLATFORM_LOGGING_QUERY_URL` / `_USER` / `_TOKEN`,

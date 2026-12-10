@@ -161,6 +161,13 @@ class EntityManagerFactory
     }
 
     /**
+     * @var string The env name of a scope's driver before Core 4 (`DB_<SCOPE>_CONNECTION_DRIVER`): no longer read; a value
+     *      that differs from the configured driver stops the connection ({@see assertScopeIsConfigured()}), so a host that
+     *      kept its driver in the env never connects with the default driver by surprise
+     */
+    public const string LEGACY_DRIVER_ENV_NAME_FORMAT = 'DB_%s_CONNECTION_DRIVER';
+
+    /**
      * The connection of a scope: driver and charset are settings (`Base.Database.scopes.<SCOPE>.driver` / `.charset`),
      * host, port, database and server version platform values, user and password secrets
      * (`PLATFORM_DB_<SCOPE>_*`, {@see self::getEnvName()}).
@@ -293,6 +300,20 @@ class EntityManagerFactory
                 'The database scope %s has no driver: set the setting Base.Database.scopes.%s.driver.',
                 $scope,
                 $scope
+            ));
+        }
+        $legacyDriverEnvName = sprintf(self::LEGACY_DRIVER_ENV_NAME_FORMAT, $scope);
+        $legacyDriver = (string)(Config::getEnv($legacyDriverEnvName) ?? '');
+        if ($legacyDriver !== '' && $legacyDriver !== (string)$configSettings['connectionParams']['driver']) {
+            throw new DatabaseConfigurationException(sprintf(
+                'The database scope %s would connect with %s (the setting Base.Database.scopes.%s.driver), but the '
+                . 'environment still sets %s=%s, which Core 4 no longer reads: set the driver in the setting (a stage '
+                . 'file per stage), or remove the env line.',
+                $scope,
+                (string)$configSettings['connectionParams']['driver'],
+                $scope,
+                $legacyDriverEnvName,
+                $legacyDriver
             ));
         }
     }
