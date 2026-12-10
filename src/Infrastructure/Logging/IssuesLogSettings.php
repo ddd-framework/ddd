@@ -20,8 +20,10 @@ use Throwable;
  */
 class IssuesLogSettings extends ValueObject
 {
-    public const string ENV_RELEASE = 'ISSUES_RELEASE';
-    public const string ENV_WORKSPACE = 'ISSUES_WORKSPACE';
+    /** The deployed application's release id: `service.version` */
+    public const string ENV_RELEASE = 'APP_RELEASE';
+    /** The workspace the lines belong to: `service.workspace` */
+    public const string ENV_WORKSPACE = 'PLATFORM_LOGGING_WORKSPACE';
 
     /** The release a development client reports; its maps come from the build output, never cached */
     public const string DEFAULT_SOURCE_MAPS_DEVELOPMENT_RELEASE = 'dev';
@@ -152,7 +154,7 @@ class IssuesLogSettings extends ValueObject
             includeQueryString: static::boolSetting('includeQueryString', false),
             maxEventBytes: (int)(static::stringSetting('maxEventBytes') ?? self::DEFAULT_MAX_EVENT_BYTES),
             serviceName: static::stringSetting('serviceName'),
-            release: self::stringEnv(self::ENV_RELEASE) ?? self::stringEnv('APP_VERSION'),
+            release: self::stringEnv(self::ENV_RELEASE),
             workspace: self::stringEnv(self::ENV_WORKSPACE) ?? self::detectWorkspaceName() ?? self::stringEnv('APP_STAGE'),
             sanitizeNumberMinDigits: (int)(static::stringSetting('sanitizeNumberMinDigits')
                 ?? self::DEFAULT_SANITIZE_NUMBER_MIN_DIGITS),

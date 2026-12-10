@@ -239,6 +239,31 @@
         },
         {
             "version": "4.0.0",
+            "kind": "envVar",
+            "old": "ISSUES_RELEASE",
+            "new": "APP_RELEASE",
+            "note": "the deployed application's release id; APP_VERSION is no longer read as its fallback"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "ISSUES_WORKSPACE",
+            "new": "PLATFORM_LOGGING_WORKSPACE"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_PRODUCTION_HOSTS",
+            "new": "PLATFORM_DB_PRODUCTION_HOSTS"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_PRODUCTION_PORTS",
+            "new": "PLATFORM_DB_PRODUCTION_PORTS"
+        },
+        {
+            "version": "4.0.0",
             "kind": "configKey",
             "old": "Base.Database.schemaDiffIgnoredTables",
             "new": "Base.Repo.database.schemaDiffIgnoredTables",

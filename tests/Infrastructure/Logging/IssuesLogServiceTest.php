@@ -280,15 +280,19 @@ class IssuesLogServiceTest extends TestCase
      */
     public function testThePlatformValuesComeFromTheProcessEnvironmentAndSettingsNot(): void
     {
-        putenv('ISSUES_RELEASE=2026.1');
-        putenv('ISSUES_WORKSPACE=preview');
+        putenv('APP_RELEASE=2026.1');
+        putenv('PLATFORM_LOGGING_WORKSPACE=preview');
+        putenv('APP_VERSION=1.0.0');
+        putenv('ISSUES_RELEASE=former');
         putenv('ISSUES_LOG_TARGET=file');
         putenv('ISSUES_CAPTURE_ENABLED=0');
         try {
             $settings = IssuesLogSettings::fromEnvironment('/var/log/app/issues');
         } finally {
+            putenv('APP_RELEASE');
+            putenv('PLATFORM_LOGGING_WORKSPACE');
+            putenv('APP_VERSION');
             putenv('ISSUES_RELEASE');
-            putenv('ISSUES_WORKSPACE');
             putenv('ISSUES_LOG_TARGET');
             putenv('ISSUES_CAPTURE_ENABLED');
         }
@@ -298,6 +302,21 @@ class IssuesLogServiceTest extends TestCase
         $this->assertNull($settings->target);
         $this->assertTrue($settings->captureEnabled);
         $this->assertSame('/var/log/app/issues', $settings->path);
+    }
+
+    /** One name per value: the release is APP_RELEASE only, never a former name or APP_VERSION */
+    public function testTheReleaseHasNoFallbackName(): void
+    {
+        putenv('APP_VERSION=1.0.0');
+        putenv('ISSUES_RELEASE=former');
+        try {
+            $settings = IssuesLogSettings::fromEnvironment('/var/log/app/issues');
+        } finally {
+            putenv('APP_VERSION');
+            putenv('ISSUES_RELEASE');
+        }
+
+        $this->assertNull($settings->release);
     }
 
     public function testAFailedMessageIsLoggedAsTheHandlersOwnErrorAndOnlyOnce(): void

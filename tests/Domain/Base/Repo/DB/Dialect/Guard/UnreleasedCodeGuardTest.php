@@ -29,7 +29,7 @@ class FakeInstalledPackageInfo implements InstalledPackageInfo
 /**
  * §6 build step 2 guard fixtures: dev + listed host → boot error; path install with a tagged version + listed
  * IP:port → error (path install always wins over the version string); empty allowlist → error (fails closed);
- * tagged → boots; `-RC1` + listed host → boots. The allowlist comes from DB_PRODUCTION_HOSTS / DB_PRODUCTION_PORTS
+ * tagged → boots; `-RC1` + listed host → boots. The allowlist comes from PLATFORM_DB_PRODUCTION_HOSTS / PLATFORM_DB_PRODUCTION_PORTS
  * in the environment ($_ENV, as Symfony's Dotenv fills it), never from the package.
  */
 class UnreleasedCodeGuardTest extends TestCase
@@ -42,11 +42,11 @@ class UnreleasedCodeGuardTest extends TestCase
 
     protected function setUp(): void
     {
-        foreach (['DB_PRODUCTION_HOSTS', 'DB_PRODUCTION_PORTS'] as $environmentName) {
+        foreach (['PLATFORM_DB_PRODUCTION_HOSTS', 'PLATFORM_DB_PRODUCTION_PORTS'] as $environmentName) {
             $this->environmentBefore[$environmentName] = $_ENV[$environmentName] ?? null;
         }
-        $_ENV['DB_PRODUCTION_HOSTS'] = 'db.production.example, replica.production.example';
-        $_ENV['DB_PRODUCTION_PORTS'] = '16033,13306';
+        $_ENV['PLATFORM_DB_PRODUCTION_HOSTS'] = 'db.production.example, replica.production.example';
+        $_ENV['PLATFORM_DB_PRODUCTION_PORTS'] = '16033,13306';
     }
 
     protected function tearDown(): void
@@ -62,7 +62,7 @@ class UnreleasedCodeGuardTest extends TestCase
 
     public function testThePackageShipsNoProductionHostWithoutTheEnvironment(): void
     {
-        unset($_ENV['DB_PRODUCTION_HOSTS'], $_ENV['DB_PRODUCTION_PORTS']);
+        unset($_ENV['PLATFORM_DB_PRODUCTION_HOSTS'], $_ENV['PLATFORM_DB_PRODUCTION_PORTS']);
 
         $this->expectException(UnreleasedCodeProductionGuardException::class);
         $this->expectExceptionMessageMatches('/allowlist is empty/');

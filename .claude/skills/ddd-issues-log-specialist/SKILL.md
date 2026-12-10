@@ -64,8 +64,8 @@ and the secrets (env only, one name each):
 | `PLATFORM_LOGGING_QUERY_USER` / `PLATFORM_LOGGING_QUERY_TOKEN` | secret | user + token = basic auth, token alone = bearer (a token with a space, e.g. `ApiKey …`, is sent as given) |
 | `PLATFORM_LOGGING_ALERT_WEBHOOK_URL` | secret | Slack-compatible webhook; unset = no alerts |
 | `PLATFORM_LOGGING_SENTRY_DSN` | secret | target of `app:issues:forward-sentry` |
-| `ISSUES_RELEASE` | platform | `service.version` (fallback `APP_VERSION`) |
-| `ISSUES_WORKSPACE` | platform | `service.workspace` (fallback: the dev workspace of the checkout path, else `APP_STAGE`) |
+| `APP_RELEASE` | platform | `service.version`: the deployed application's release id (no fallback) |
+| `PLATFORM_LOGGING_WORKSPACE` | platform | `service.workspace` (fallback: the dev workspace of the checkout path, else `APP_STAGE`) |
 
 ```php
 // config/app/Common/Issues.php

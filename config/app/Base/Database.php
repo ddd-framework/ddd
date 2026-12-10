@@ -9,7 +9,7 @@ declare(strict_types=1);
  * NOT here: where a scope's server runs (PLATFORM_DB_<SCOPE>_HOST, _PORT, _DATABASE, _SERVER_VERSION,
  * PLATFORM_DB_<SCOPE>_DIRECT_HOST / _DIRECT_PORT) is platform, the credentials (PLATFORM_DB_<SCOPE>_USER / _PASSWORD) are
  * secrets; all are environment variables. So are the guards of a deployment: PLATFORM_DB_SCHEMA_WRITES_DISABLED,
- * PLATFORM_DB_COPY_TARGET_ALLOW_PATTERN, DB_PRODUCTION_HOSTS / _PORTS. Table names, excluded tables and the tables the
+ * PLATFORM_DB_COPY_TARGET_ALLOW_PATTERN, PLATFORM_DB_PRODUCTION_HOSTS / _PORTS. Table names, excluded tables and the tables the
  * schema diff leaves alone: `Base.Repo.database`.
  */
 return [

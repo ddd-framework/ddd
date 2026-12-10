@@ -21,7 +21,7 @@ platform; if it differs only between stages, it is a setting in a stage file.
 1. **Shape:** `<DOMAIN>[_<FEATURE>][_<PROVIDER>][_<MODE>]_<KIND>` (`PLATFORM_DB_DEFAULT_HOST`,
    `PLATFORM_LOGGING_QUERY_TOKEN`, `APP_SECURITY_JWT_SIGNING_KEY`). A key stands at its purpose, never at the issuer of
    the value or the route it takes to the process.
-2. **Two domains for the framework:** `APP_` is the application itself (`APP_PUBLIC_URL`, `APP_STAGE`), `APP_SECURITY_`
+2. **Two domains for the framework:** `APP_` is the application itself (`APP_PUBLIC_URL`, `APP_RELEASE`, `APP_STAGE`), `APP_SECURITY_`
    its own key material (signing keys, hash keys, encryption passwords); `PLATFORM_` is what several domains stand on
    (databases `PLATFORM_DB_`, caches `PLATFORM_CACHE_`, logging `PLATFORM_LOGGING_`, object storage
    `PLATFORM_STORAGE_`).
@@ -45,6 +45,12 @@ A placeholder in a documented name (`PLATFORM_DB_<SCOPE>_HOST`, `PLATFORM_CACHE_
 `ObjectStorageSettings::getEnvName()`. A list in one variable is
 comma-separated: `PLATFORM_CACHE_<GROUP>_HOSTS=sentinel-a:26379,sentinel-b:26379` (each entry `host:port`, blanks
 around entries are ignored).
+
+**A platform value over a committed default.** Where a value is platform but a committed default makes sense, the env
+variable wins and the committed key is the default: an object store's `PLATFORM_STORAGE_<STORE>_URL` / `_REGION` /
+`_BUCKET` / `_DIR` / `_<OPTION>` over its keys in `Common.ObjectStorage.stores.<store>`, a cache group's
+`PLATFORM_CACHE_<GROUP>_NAMESPACE` over its committed `namespace`. This is the one place env and config meet; it is
+never a fallback between two names, and a setting is never read this way.
 
 **An empty env value is no value.** Readers treat `KEY=` like a missing key: a renamed key left empty runs as if it
 were not set (a scope without host is not configured, a store without credentials is not configured). There is no

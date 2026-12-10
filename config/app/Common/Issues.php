@@ -11,7 +11,7 @@ declare(strict_types=1);
  * Keys are the settings' property names; a value per stage goes into a stage file. Never in here (environment only):
  * the backend's URL PLATFORM_LOGGING_QUERY_URL (platform), the secrets PLATFORM_LOGGING_QUERY_USER,
  * PLATFORM_LOGGING_QUERY_TOKEN, PLATFORM_LOGGING_ALERT_WEBHOOK_URL, PLATFORM_LOGGING_SENTRY_DSN, and the platform values
- * ISSUES_RELEASE, ISSUES_WORKSPACE.
+ * APP_RELEASE, PLATFORM_LOGGING_WORKSPACE.
  *
  * Example (commented):
  *

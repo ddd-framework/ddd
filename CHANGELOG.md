@@ -20,11 +20,14 @@ environment any more. Old names are not read beside the new ones: no alias, no f
   | `DB_COPY_SOURCE_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_NAME` | `PLATFORM_DB_COPY_SOURCE_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_DATABASE` |
   | `DB_COPY_TARGET_ALLOW_PATTERN` | `PLATFORM_DB_COPY_TARGET_ALLOW_PATTERN` |
   | `APP_SCHEMA_WRITES_DISABLED` | `PLATFORM_DB_SCHEMA_WRITES_DISABLED` |
+  | `DB_PRODUCTION_HOSTS` / `DB_PRODUCTION_PORTS` | `PLATFORM_DB_PRODUCTION_HOSTS` / `PLATFORM_DB_PRODUCTION_PORTS` |
   | `CACHE_<GROUP>_HOST` / `_PORT` / `_DATABASE` / `_PASSWORD` / `_NAMESPACE` | `PLATFORM_CACHE_<GROUP>_HOST` / `_PORT` / `_DATABASE` / `_PASSWORD` / `_NAMESPACE` |
   | `CACHE_<GROUP>_SENTINELS` | `PLATFORM_CACHE_<GROUP>_HOSTS` (comma-separated `host:port`) |
   | `ISSUES_QUERY_URL` / `ISSUES_QUERY_USER` / `ISSUES_QUERY_TOKEN` | `PLATFORM_LOGGING_QUERY_URL` / `PLATFORM_LOGGING_QUERY_USER` / `PLATFORM_LOGGING_QUERY_TOKEN` |
   | `ISSUES_SENTRY_DSN` | `PLATFORM_LOGGING_SENTRY_DSN` |
   | `ISSUES_ALERT_WEBHOOK` | `PLATFORM_LOGGING_ALERT_WEBHOOK_URL` |
+  | `ISSUES_WORKSPACE` | `PLATFORM_LOGGING_WORKSPACE` |
+  | `ISSUES_RELEASE` | `APP_RELEASE` (the deployed application's release id) |
   | `OBJECT_STORAGE_<STORE>_ENDPOINT` / `_REGION` / `_BUCKET` / `_ACCESS_KEY` / `_SECRET_KEY` / `_PATH` | `PLATFORM_STORAGE_<STORE>_URL` / `_REGION` / `_BUCKET` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` / `_DIR` |
   | `OBJECT_STORAGE_<STORE>_<OPTION>` (a driver option) | `PLATFORM_STORAGE_<STORE>_<OPTION>` |
   | `JWT_HASH_KEY` | `APP_SECURITY_JWT_SIGNING_KEY` |
@@ -36,9 +39,9 @@ environment any more. Old names are not read beside the new ones: no alias, no f
 
   Dropped without a successor: `ES_LOGS_HOST` / `_PORT` / `_SCHEME` / `_USER` / `_PASSWORD` / `_INDEX` / `_INDEX_DEV`
   (the URL and credentials are `PLATFORM_LOGGING_QUERY_*`, the index patterns the settings `querySelector` /
-  `querySelectorDevelopment`), `SENTRY_DSN` (use `PLATFORM_LOGGING_SENTRY_DSN`). Unchanged: `APP_NAME`, `APP_ENV`,
-  `APP_DEBUG`, `APP_STAGE`, `APP_VERSION`, `APP_CACHE_DIR`, `APP_LOG_DIR`, `ISSUES_RELEASE`, `ISSUES_WORKSPACE`,
-  `DB_PRODUCTION_HOSTS` / `DB_PRODUCTION_PORTS`.
+  `querySelectorDevelopment`), `SENTRY_DSN` (use `PLATFORM_LOGGING_SENTRY_DSN`), `APP_VERSION` as the fallback of the
+  release in the issues log (set `APP_RELEASE`). Unchanged: `APP_NAME`, `APP_ENV`, `APP_DEBUG`, `APP_STAGE`,
+  `APP_CACHE_DIR`, `APP_LOG_DIR`.
 - **Settings are no longer read from the environment.** Every env variable of a setting deprecated in 3.60.0 is gone:
   `HTTP_CLIENT_*`, `CACHE_<GROUP>_CACHE_GROUP` / `_TTL` / `_DIRECTORY` / `_TIERS`, `AUTH_JWT_HASH_TOKEN_TYPE_JWT`,
   `JWT_HASH_METHOD`, `AUTH_PASSWORD_HASH_METHOD`, `AUTH_*_TOKEN_TTL` / `_SHORT_TTL`, `AUTH_SESSION_*`,
@@ -82,7 +85,7 @@ environment any more. Old names are not read beside the new ones: no alias, no f
   `Config::LEGACY_ENV_SETTING_DEPRECATED_SINCE`, the second parameter `$legacyEnvName` of `Config::getSetting()` (a
   call with two arguments fails); `JWTPayload::ENV_HASH_METHOD`; `DDDService::MEMORY_RELEASE_STEP_PERCENT_ENV_NAME`;
   `WorkersSettings::ENV_PREFIX` / `getEnvName()`; the `ENV_*` constants of `IssuesLogSettings` (but `ENV_RELEASE`,
-  `ENV_WORKSPACE`) and of `IssuesRegistrySettings` (but `ENV_QUERY_URL`, `ENV_QUERY_USER`, `ENV_QUERY_TOKEN`,
+  `ENV_WORKSPACE`, which now hold `APP_RELEASE` / `PLATFORM_LOGGING_WORKSPACE`) and of `IssuesRegistrySettings` (but `ENV_QUERY_URL`, `ENV_QUERY_USER`, `ENV_QUERY_TOKEN`,
   `ENV_ALERT_WEBHOOK`, `ENV_SENTRY_DSN`, which now hold the new names); `Cache::CACHE_SETTING_NAMES_BY_ENV_INDEX`;
   `HttpClientService::LEGACY_ENV_NAMES_BY_HEADER` (now `HEADER_NAMES`); `ObjectStorageSettings::DEPRECATED_ENV_SETTINGS`
   (now `SETTINGS_WITHOUT_ENV`). Constants that keep their name hold the new env names (`JWTPayload::ENV_HASH_KEY`,

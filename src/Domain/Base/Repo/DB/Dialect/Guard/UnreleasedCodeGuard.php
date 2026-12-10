@@ -7,8 +7,8 @@ namespace DDD\Domain\Base\Repo\DB\Dialect\Guard;
 /**
  * §6 build step 2: when the installed `mgamadeus/ddd` is `dev-*` or a path install, refuse a connection whose
  * host or port matches the production allowlist — a developer workspace or CI job running a feature branch must
- * never reach a production database. The allowlist is configuration, not code: `DB_PRODUCTION_HOSTS` /
- * `DB_PRODUCTION_PORTS` (comma-separated) in the app's environment — a public framework package names no
+ * never reach a production database. The allowlist is configuration, not code: `PLATFORM_DB_PRODUCTION_HOSTS` /
+ * `PLATFORM_DB_PRODUCTION_PORTS` (comma-separated) in the app's environment — a public framework package names no
  * deployment's hosts. A tagged release (`X.Y.Z` or `X.Y.Z-RC<n>`) always boots: the guard only exists for code that
  * was never reviewed/released.
  *
@@ -19,8 +19,8 @@ class UnreleasedCodeGuard
 {
     /**
      * @param array<string, mixed> $connectionParams Resolved DBAL params (post `$dialect->connectionParams()`)
-     * @param string[]|null $productionHosts Test-only override; null resolves `DB_PRODUCTION_HOSTS`
-     * @param int[]|null $productionPorts Test-only override; null resolves `DB_PRODUCTION_PORTS`
+     * @param string[]|null $productionHosts Test-only override; null resolves `PLATFORM_DB_PRODUCTION_HOSTS`
+     * @param int[]|null $productionPorts Test-only override; null resolves `PLATFORM_DB_PRODUCTION_PORTS`
      */
     public static function assertAllowed(
         array $connectionParams,
@@ -38,7 +38,7 @@ class UnreleasedCodeGuard
         if ($hosts === [] && $ports === []) {
             throw new UnreleasedCodeProductionGuardException(
                 'Production host/port allowlist is empty: an unreleased mgamadeus/ddd install (dev-* or path) '
-                . 'refuses every DB connection until DB_PRODUCTION_HOSTS/DB_PRODUCTION_PORTS are configured in its '
+                . 'refuses every DB connection until PLATFORM_DB_PRODUCTION_HOSTS/PLATFORM_DB_PRODUCTION_PORTS are configured in its '
                 . 'environment (fails closed).'
             );
         }
@@ -70,13 +70,13 @@ class UnreleasedCodeGuard
     /** @return string[] */
     protected static function productionHosts(): array
     {
-        return array_values(array_unique(self::envList('DB_PRODUCTION_HOSTS')));
+        return array_values(array_unique(self::envList('PLATFORM_DB_PRODUCTION_HOSTS')));
     }
 
     /** @return int[] */
     protected static function productionPorts(): array
     {
-        return array_values(array_unique(array_map('intval', self::envList('DB_PRODUCTION_PORTS'))));
+        return array_values(array_unique(array_map('intval', self::envList('PLATFORM_DB_PRODUCTION_PORTS'))));
     }
 
     /** @return string[] */

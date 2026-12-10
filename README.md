@@ -747,7 +747,7 @@ repository. The environment holds secrets and platform values (hosts, ports, URL
   `Common.Auth`, `Common.Cache`, `Common.Cli`, `Common.HttpClient`, `Common.Issues`, `Common.ObjectStorage`,
   `Common.Workers`, `Base.Database` (with the driver and charset per scope: `scopes.<SCOPE>.driver` / `.charset`),
   `Base.Repo.database`, `Base.LazyLoad`, `Base.QueryOptions`, `Base.Translatable`.
-- **Env names:** `APP_` for the application itself (`APP_PUBLIC_URL`), `APP_SECURITY_` for its key material
+- **Env names:** `APP_` for the application itself (`APP_PUBLIC_URL`, `APP_RELEASE`), `APP_SECURITY_` for its key material
   (`APP_SECURITY_JWT_SIGNING_KEY`, `APP_SECURITY_PASSWORD_HASH_KEY`, `APP_SECURITY_COOKIE_PASSWORD`,
   `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD`, `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`), `PLATFORM_` for what
   several domains stand on (`PLATFORM_DB_<SCOPE>_HOST` / `_PORT` / `_DATABASE` / `_USER` / `_PASSWORD` /

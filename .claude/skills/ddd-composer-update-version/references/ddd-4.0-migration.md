@@ -47,7 +47,10 @@ Carry these VALUES over unchanged; only the name changes:
   the old name.
 - **Dropped without successor:** `ES_LOGS_*` (URL and credentials → `PLATFORM_LOGGING_QUERY_URL` / `_USER` / `_TOKEN`,
   index patterns → the settings `querySelector` / `querySelectorDevelopment`), `SENTRY_DSN` (→
-  `PLATFORM_LOGGING_SENTRY_DSN`), the committed `queryUrl` / `queryUser` of `Common.Issues`.
+  `PLATFORM_LOGGING_SENTRY_DSN`), the committed `queryUrl` / `queryUser` of `Common.Issues`, `APP_VERSION` as the
+  fallback of the issues log's release (set `APP_RELEASE`, the deployed release id).
+- **Unreleased installs:** the production guard reads `PLATFORM_DB_PRODUCTION_HOSTS` / `PLATFORM_DB_PRODUCTION_PORTS`;
+  a workspace that still sets the old names refuses every connection (fails closed).
 - **Cache:** `PLATFORM_CACHE_<GROUP>_NAMESPACE`, when set, wins over the committed namespace. A Sentinel group without
   `PLATFORM_CACHE_<GROUP>_HOSTS` runs as plain Redis on `_HOST` / `_PORT`: drop a cache-type override that a host
   without Sentinel used to set.
