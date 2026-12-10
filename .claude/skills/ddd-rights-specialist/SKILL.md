@@ -490,7 +490,7 @@ For each expanded property the framework:
 
 Inside the subquery the rights QB's base alias is renamed to `_rights<N>_<join alias>`
 (`ExpandOptions::getRightsBaseAliasPattern()`): the alias itself (`Catalog.id`) and the aliases derived from it
-(`Catalog_owner_rights`) change; a field of another alias (`other.Catalog`), a longer name (`CatalogGroup`), a name
+(`Catalog_owner_rights`) change; a field of another alias (`other.Catalog`), a longer name (CatalogGroup), a name
 ending in it (`user_catalog`) and a segment of a namespaced class name (`FROM App\Domain\Catalog\Repo\…Model g` in a
 Pattern 3 subquery) stay. A base alias equal to a namespace segment is therefore safe (up to 4.0.1 the segment was
 renamed and Doctrine failed with an undefined class on the expand).
