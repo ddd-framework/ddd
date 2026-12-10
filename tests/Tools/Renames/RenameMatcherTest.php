@@ -193,6 +193,24 @@ PHP;
         self::assertSame([false, true, false], array_map(static fn(RenameHit $hit): bool => $hit->isCertain, $hits));
     }
 
+    public function testAnEnvVarWithPlaceholdersRenamesEveryNameThatFillsThem(): void
+    {
+        $hostEntry = $this->createEntry(RenameEntry::KIND_ENV_VAR, 'DB_<SCOPE>_CONNECTION_HOST', 'PLATFORM_DB_<SCOPE>_HOST');
+        $databaseEntry = $this->createEntry(RenameEntry::KIND_ENV_VAR, 'DB_<SCOPE>_CONNECTION_DB_NAME', 'PLATFORM_DB_<SCOPE>_DATABASE');
+        $scopePasswordEntry = $this->createEntry(RenameEntry::KIND_ENV_VAR, 'ENCRYPTION_SCOPE_PASSWORD_<SCOPE>', 'APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD');
+        $content = "DB_DEFAULT_CONNECTION_HOST=a\nDB_LEGACY_DB_CONNECTION_HOST=b\n%env(DB_DEFAULT_CONNECTION_DB_NAME)%\n"
+            . "DB_<SCOPE>_CONNECTION_HOST in the docs\nENCRYPTION_SCOPE_PASSWORD_MEDIA=c\n"
+            . "DB_DEFAULT_CONNECTION_HOST_PORT X_DB_DEFAULT_CONNECTION_HOST DB__CONNECTION_HOST PLATFORM_DB_DEFAULT_HOST\n";
+
+        self::assertSame(
+            "PLATFORM_DB_DEFAULT_HOST=a\nPLATFORM_DB_LEGACY_DB_HOST=b\n%env(PLATFORM_DB_DEFAULT_DATABASE)%\n"
+            . "PLATFORM_DB_<SCOPE>_HOST in the docs\nAPP_SECURITY_ENCRYPTION_SCOPE_MEDIA_PASSWORD=c\n"
+            . "DB_DEFAULT_CONNECTION_HOST_PORT X_DB_DEFAULT_CONNECTION_HOST DB__CONNECTION_HOST PLATFORM_DB_DEFAULT_HOST\n",
+            $this->applyCertainHits($content, [$hostEntry, $databaseEntry, $scopePasswordEntry], '.env')
+        );
+        self::assertSame('PLATFORM_DB_DEFAULT_HOST', $this->applyCertainHits('PLATFORM_DB_DEFAULT_HOST', [$hostEntry], '.env'), 'applying twice changes nothing');
+    }
+
     public function testPathsNamedAfterAnOldDottedNameAreReported(): void
     {
         $skillEntry = $this->createEntry(RenameEntry::KIND_SKILL_NAME, 'Agent.Web', 'Web.Search');

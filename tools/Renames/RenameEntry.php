@@ -54,8 +54,11 @@ class RenameEntry
         self::KIND_CONFIG_KEY => '/^[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*$/',
         self::KIND_CONSOLE_COMMAND => '/^[A-Za-z0-9](?:[A-Za-z0-9_\-:]*[A-Za-z0-9_\-])?$/',
         self::KIND_PACKAGE_ID => '/^[A-Za-z0-9_](?:[A-Za-z0-9_\-.]*[A-Za-z0-9_])?$/',
-        self::KIND_ENV_VAR => '/^[A-Za-z_][A-Za-z0-9_]*$/',
+        self::KIND_ENV_VAR => '/^(?:[A-Za-z_]|<[A-Z][A-Z0-9_]*>)(?:[A-Za-z0-9_]|<[A-Z][A-Z0-9_]*>)*$/',
     ];
+
+    /** A placeholder of an envVar name (`DB_<SCOPE>_HOST`): one part of the name that differs per scope, group or store */
+    public const string PLACEHOLDER_PATTERN = '/<([A-Z][A-Z0-9_]*)>/';
 
     public function __construct(
         public string $packageName,
@@ -83,6 +86,23 @@ class RenameEntry
     public function getNewConstantName(): ?string
     {
         return $this->kind === self::KIND_CONSTANT ? explode('::', $this->newName, 2)[1] : null;
+    }
+
+    /**
+     * The placeholder names of a name in their order (`DB_<SCOPE>_HOST` -> `SCOPE`); only envVar names carry them.
+     *
+     * @return string[]
+     */
+    public static function getPlaceholderNames(string $name): array
+    {
+        preg_match_all(self::PLACEHOLDER_PATTERN, $name, $matches);
+        return $matches[1];
+    }
+
+    /** Whether the old name has placeholders: it then stands for every name that fills them */
+    public function hasPlaceholders(): bool
+    {
+        return $this->kind === self::KIND_ENV_VAR && static::getPlaceholderNames($this->oldName) !== [];
     }
 
     /** A one-line description for reports: `class Old\Name -> New\Name (acme/pkg 2.0.0)` */

@@ -16,6 +16,10 @@ namespace DDD\Tools\Renames;
  * | configKey | `AI.web`, `AI.web.sub` (prefix) | `AI.webSearch`, `x.AI.web` |
  * | consoleCommand | `app:foo` | `app:foo:bar`, `x:app:foo` |
  * | envVar | `OLD_VAR` | `OLD_VAR_X`, `X_OLD_VAR` |
+ * | envVar with placeholders `DB_<SCOPE>_HOST` | `DB_DEFAULT_HOST`, `DB_LEGACY_DB_HOST`, `DB_<SCOPE>_HOST` | `X_DB_DEFAULT_HOST`, `DB__HOST` |
+ *
+ * A placeholder (`<SCOPE>`) stands for one or more name characters, or for a written placeholder; the new name gets
+ * what it stood for (`DB_LEGACY_DB_HOST` -> `PLATFORM_DB_LEGACY_DB_HOST` for `PLATFORM_DB_<SCOPE>_HOST`).
  *
  * A hit is certain when the match proves the meaning; it is ambiguous (reported, never written) when the old name is a
  * single plain word outside quotes, a short class or constant reference the file does not import, or an inherited
@@ -141,6 +145,7 @@ class RenameMatcher
         return match ($renameEntry->kind) {
             RenameEntry::KIND_CLASS, RenameEntry::KIND_NAMESPACE => PhpFileContext::getShortName($renameEntry->oldName),
             RenameEntry::KIND_CONSTANT => (string)$renameEntry->getOldConstantName(),
+            RenameEntry::KIND_ENV_VAR => static::getLongestLiteralPart($renameEntry->oldName),
             default => $renameEntry->oldName,
         };
     }
@@ -273,6 +278,43 @@ class RenameMatcher
         return $hits;
     }
 
+    /** The longest part of a name between its placeholders (the whole name when it has none) */
+    protected static function getLongestLiteralPart(string $name): string
+    {
+        $literalParts = preg_split(RenameEntry::PLACEHOLDER_PATTERN, $name);
+        usort($literalParts, static fn(string $first, string $second): int => strlen($second) <=> strlen($first));
+        return $literalParts[0];
+    }
+
+    /**
+     * Environment variables whose old name has placeholders: each placeholder matches name characters or a written
+     * placeholder, and the replacement puts what it matched into the new name.
+     *
+     * @return RenameHit[]
+     */
+    protected static function findPlaceholderEnvVarHits(string $content, string $relativeFilePath, RenameEntry $renameEntry): array
+    {
+        $placeholderNames = RenameEntry::getPlaceholderNames($renameEntry->oldName);
+        $literalParts = preg_split(RenameEntry::PLACEHOLDER_PATTERN, $renameEntry->oldName);
+        $patternBody = '';
+        foreach ($literalParts as $partIndex => $literalPart) {
+            $patternBody .= preg_quote($literalPart, '/');
+            if (isset($placeholderNames[$partIndex])) {
+                $patternBody .= '(?<p' . $partIndex . '><[A-Z][A-Z0-9_]*>|[A-Za-z0-9_]+?)';
+            }
+        }
+        preg_match_all('/(?<![A-Za-z0-9_<])' . $patternBody . '(?![A-Za-z0-9_>])/', $content, $matches, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
+        $hits = [];
+        foreach ($matches as $match) {
+            $replacementText = $renameEntry->newName;
+            foreach ($placeholderNames as $partIndex => $placeholderName) {
+                $replacementText = str_replace('<' . $placeholderName . '>', $match['p' . $partIndex][0], $replacementText);
+            }
+            $hits[] = new RenameHit($renameEntry, $relativeFilePath, $match[0][1], $match[0][0], $replacementText, true);
+        }
+        return $hits;
+    }
+
     /**
      * Skill names, package ids, config keys, console commands and environment variables.
      *
@@ -280,6 +322,9 @@ class RenameMatcher
      */
     protected static function findDelimitedNameHits(string $content, string $relativeFilePath, RenameEntry $renameEntry): array
     {
+        if ($renameEntry->hasPlaceholders()) {
+            return static::findPlaceholderEnvVarHits($content, $relativeFilePath, $renameEntry);
+        }
         $quotedName = preg_quote($renameEntry->oldName, '/');
         $pattern = match ($renameEntry->kind) {
             RenameEntry::KIND_CONSOLE_COMMAND => '/(?<![A-Za-z0-9_\-:.])' . $quotedName . '(?![A-Za-z0-9_\-:])/',

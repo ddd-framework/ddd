@@ -52,6 +52,9 @@ class RenameMapTest extends TestCase
                 ['version' => '2.0.0', 'kind' => 'skillName', 'old' => 'Agent Web', 'new' => 'Agent.Search'],
                 ['version' => '2.0.0', 'kind' => 'consoleCommand', 'old' => 'app:x', 'new' => 'app:y', 'color' => 'red'],
                 ['version' => '2.0.0', 'kind' => 'envVar', 'old' => 'X_KEY'],
+                ['version' => '2.0.0', 'kind' => 'envVar', 'old' => 'DB_<SCOPE>_HOST', 'new' => 'PLATFORM_DB_HOST'],
+                ['version' => '2.0.0', 'kind' => 'envVar', 'old' => 'DB_<SCOPE>_<SCOPE>_HOST', 'new' => 'PLATFORM_DB_<SCOPE>_HOST'],
+                ['version' => '2.0.0', 'kind' => 'envVar', 'old' => 'DB_<scope>_PORT', 'new' => 'PLATFORM_DB_<scope>_PORT'],
             ],
         ]);
         $problems = implode("\n", $renameMap->problems);
@@ -64,6 +67,9 @@ class RenameMapTest extends TestCase
         self::assertStringContainsString('"old" "Agent Web" is no valid skillName', $problems);
         self::assertStringContainsString('unknown key "color"', $problems);
         self::assertStringContainsString('"new" must be a non-empty string', $problems);
+        self::assertStringContainsString('"old" and "new" must carry the same placeholders', $problems);
+        self::assertStringContainsString('a placeholder appears twice in "old"', $problems);
+        self::assertStringContainsString('"old" "DB_<scope>_PORT" is no valid envVar', $problems);
         self::assertSame([], $renameMap->renameEntries, 'an entry with a problem is left out');
     }
 

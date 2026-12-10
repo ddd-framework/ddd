@@ -548,7 +548,12 @@ changelog prose. A package lists every rename in `renames.json` at its root (JSO
 
 Kinds: `skillName`, `constant` (`Class::NAME`, the class stays; a moved class is its own `class` entry), `class`,
 `namespace`, `configKey`, `consoleCommand`, `packageId`, `envVar`. `version` is the regular release that made the
-rename.
+rename. An `envVar` name may carry placeholders for the part that differs per scope, group or store:
+`{ "kind": "envVar", "old": "DB_<SCOPE>_CONNECTION_HOST", "new": "PLATFORM_DB_<SCOPE>_HOST" }` turns
+`DB_LEGACY_DB_CONNECTION_HOST` into `PLATFORM_DB_LEGACY_DB_HOST` and a written `DB_<SCOPE>_CONNECTION_HOST` into
+`PLATFORM_DB_<SCOPE>_HOST`; old and new carry the same placeholders (`<NAME>`, upper case,
+`RenameEntry::PLACEHOLDER_PATTERN`), each at most once in old (`RenameEntry::getPlaceholderNames()`,
+`RenameEntry::hasPlaceholders()`).
 
 ```bash
 vendor/bin/ddd-renames validate                 # in a package: schema, versions, old != new, no chain/swap/duplicate within a version

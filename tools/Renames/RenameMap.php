@@ -176,6 +176,20 @@ class RenameMap
         if ($oldName === $newName) {
             $this->problems[] = "{$label}: old and new are the same";
         }
+        if ($kind === RenameEntry::KIND_ENV_VAR) {
+            $oldPlaceholderNames = RenameEntry::getPlaceholderNames($oldName);
+            $newPlaceholderNames = RenameEntry::getPlaceholderNames($newName);
+            if (count($oldPlaceholderNames) !== count(array_unique($oldPlaceholderNames))) {
+                $this->problems[] = "{$label}: a placeholder appears twice in \"old\"";
+            }
+            $sortedOldPlaceholderNames = array_unique($oldPlaceholderNames);
+            $sortedNewPlaceholderNames = array_unique($newPlaceholderNames);
+            sort($sortedOldPlaceholderNames);
+            sort($sortedNewPlaceholderNames);
+            if ($sortedOldPlaceholderNames !== $sortedNewPlaceholderNames) {
+                $this->problems[] = "{$label}: \"old\" and \"new\" must carry the same placeholders";
+            }
+        }
         if (
             $kind === RenameEntry::KIND_CONSTANT && str_contains($oldName, '::') && str_contains($newName, '::')
             && explode('::', $oldName, 2)[0] !== explode('::', $newName, 2)[0]

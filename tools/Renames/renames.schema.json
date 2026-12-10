@@ -86,8 +86,8 @@
                     "if": { "properties": { "kind": { "const": "envVar" } } },
                     "then": {
                         "properties": {
-                            "old": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-                            "new": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+                            "old": { "pattern": "^(?:[A-Za-z_]|<[A-Z][A-Z0-9_]*>)(?:[A-Za-z0-9_]|<[A-Z][A-Z0-9_]*>)*$", "description": "A placeholder <NAME> stands for the part that differs per scope, group or store; old and new carry the same placeholders." },
+                            "new": { "pattern": "^(?:[A-Za-z_]|<[A-Z][A-Z0-9_]*>)(?:[A-Za-z0-9_]|<[A-Z][A-Z0-9_]*>)*$" }
                         }
                     }
                 }
