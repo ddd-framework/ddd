@@ -1,72 +1,69 @@
-# Knowledge check 4.0.2
+# Knowledge check 4.0.3
 
-Version: 4.0.2
-Since: v4.0.1
+Version: 4.0.3
+Since: v4.0.2
 
 ## Changelog entries
 
-- fix(query-options): the rename of a read-rights base alias inside an expand's rights subquery leaves a segment of a namespaced class name alone (`ExpandOptions::getRightsBaseAliasPattern()`: a backslash on either side is no alias). A base alias equal to a namespace segment (alias `Catalog`, a Pattern 3 subquery `FROM App\Domain\Catalog\Repo\…Model g`) was renamed inside the class name, and Doctrine failed with an undefined class on `expand=catalog`. Host steps: none. — `ddd-rights-specialist` › "Expand System Interaction" › "How the merge actually works" (the rename note below the
-  three merge steps); code comment at the pattern's use in `ExpandOptions` corrected in this pass
-- fix(database): `#[DatabaseColumn(ignoreProperty: true)]` and `#[DontPersistProperty]` on a property of a builtin type without SQL type (`public array $items = []`) make it an ignored column (no column, no model property, no DDL) instead of stopping model generation of the whole application with "no SQL TYPE allocation"; the attributes are read before the type lookup. A persisted `array` property still throws, with a hint to the two attributes. A `#[DatabaseVirtualColumn]` on such a property needs a declared `sqlType` and says so. A `#[DontPersistProperty]` property of a type with an SQL type keeps its column. Such an ignored `array` property is no filter or orderBy property either (`FiltersDefinitions`; a `#[DontPersistProperty]` one was listed and an `orderBy` on it was silently dropped). Host steps: none. — `ddd-entity-specialist` › "A property of a type
-  without SQL type (`array`)" (below the `#[DatabaseColumn]` options table; write, load, filter behaviour added in this
-  pass); `ddd-serializer-specialist` › `#[DontPersistProperty]` (entity property vs ValueObject JSON, added in this
-  pass)
+- fix(openapi): an object property that is required (`#[Required]` or a required `#[Parameter]`), whose declared type allows null (`?SomeObject`) and that carries no `#[NotNull]` is documented as `allOf: [{$ref: …}], nullable: true` with its description, instead of a `$ref` whose `nullable` sibling OpenAPI 3.0 ignores (`SchemaProperty::isRequiredAndMayBeNull()`). Generated clients now type such a property as `SomeObject | null` and accept a real `null`; before they typed it non-null and rejected it. Every other object property keeps the plain `$ref` (optional ones, `#[NotNull]` ones, non-nullable ones); scalars, union types (`oneOf`) and array items are unchanged. A required request parameter (`#[Parameter(in: Parameter::BODY, required: true)] public ?SomeObject`) keeps the plain `$ref`: `RequestDto::setPropertiesFromRequest()` refuses a `null` for it as missing (400), so the request schema offers none. A required nullable property whose class is exposed as an object (`#[ExposePropertyInsteadOfClass]`) is wrapped the same way. Host steps: regenerate clients; a client that guarded such a property as never null now sees `| null`. — `ddd-endpoint-specialist` › "How DTOs & Entities Become the API Schema" › "Type → schema mapping (`SchemaProperty`)" (the REQUIRED `?SomeObject` row; request-parameter and exposed-class cases added in this pass)
 
 ## New symbols
 
-None: no public symbol is new since v4.0.1.
+| Symbol | Declared in | Knowledge |
+|---|---|---|
+| `SchemaProperty::$allOf` | src/Presentation/Base/OpenApi/Components/SchemaProperty.php | .claude/skills/ddd-endpoint-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build `df586af`, `a04bee6` or `c3051e6`; read the `## Unreleased`
-  entries, the diff since `v4.0.1`, `ddd-composer-update-version` › Step 5a, `ddd-rights-specialist`,
-  `ddd-entity-specialist`, `ddd-serializer-specialist`, `ddd-query-options-specialist`.
-- Alias pattern, verified in code and by a side-by-side run of the old and new pattern over 23 strings: the alias at
-  the start of a string, after `(`, after a comma, inside DQL functions (`LOWER(…)`, `COALESCE(x.a, …)`,
-  `JSON_EXTRACT(…)`), after an operator, after whitespace or a newline, `MEMBER OF`, and the derived aliases
-  (`Catalog_owner_rights`) are renamed as before; `other.Catalog`, `CatalogGroup`, `user_Catalog` stay as before. The
-  only differences are strings with a backslash next to the alias: a namespace segment (first, middle, last, with or
-  without a leading `\`) and a backslash inside a string literal (`'Catalog\_%'`, a LIKE escape) — neither is an
-  alias, so not renaming them is right. DQL has no other use of `\`. The pattern is applied to the rights WHERE, each
-  join target (an association path or a model FQN), each join alias and each join condition; the outer FROM is never
-  regex'd. A class without namespace whose name equals the alias would still be renamed (as before; not reachable,
-  models are namespaced).
-- Ignored column, verified consumer by consumer: model code (`DatabaseModel::getDoctrineModelCode()` skips
-  `ignoreProperty`; test), MariaDB SQL (`DatabaseColumn::getSql()` returns null, also for the `ADD COLUMN` form;
-  test), PostgreSQL DDL (`PostgresDdlRenderer` skips; test), schema diff (`canonicaliseTargetColumns()` skips, so no
-  ADD and the ADD/MODIFY lookups by name never meet it), Postgres copy (`CopyToPostgresService` checks
-  `ignoreProperty` on both column lists), the default index (gated on `!ignoreProperty`; the early return also sets
-  `hasIndex = false`), persistence (`DBEntity::mapPropertyToRepository()` returns when the model has no such
-  property, so no INSERT or UPDATE names it; `mapToEntity()` never sets it), serializer (keeps it in API output, by
-  design). Filter definitions: an `ignoreProperty` array was left out, a `#[DontPersistProperty]` array was listed
-  (filter refused as `json` kind, `orderBy` silently dropped by `isValidDatabaseExpression()`, and named in the filter
-  documentation) — fixed in `fix(query-options)`, with a test.
-- `#[DontPersistProperty]` on a scalar: the new branch fires only for a builtin type missing from
-  `DatabaseColumn::SQL_TYPE_ALLOCATION` (int, float, bool, string are in it), so such a property keeps its column and
-  the schema diff proposes no drop; pinned by a new test. Note found on the way: that column is also written by
-  `update()` (the entity write does not read the attribute) — pre-existing behaviour, now stated in
-  `ddd-entity-specialist` and `ddd-serializer-specialist`.
-- Error message, verified: "… no SQL TYPE allocation is present for this type; mark it
-  #[DatabaseColumn(ignoreProperty: true)] or #[DontPersistProperty] if it is not persisted, or type it as a
-  ValueObject to store it as JSON" (full text now asserted). A `#[DatabaseVirtualColumn]` on an ignored array without
-  `sqlType` names `#[DatabaseColumn(ignoreProperty: true, sqlType: …)]`.
-- Prod compile gate: no Symfony attribute, constraint, kernel, bundle or DI file is touched. `DatabaseColumn` is a
-  framework property attribute whose constructor is unchanged; the change acts at model generation
-  (`app:generate-doctrine-models-for-entities`, run by every app's `post-update-cmd`), where an app's existing
-  entities take the unchanged path. Not required.
+- Checked by: a fresh session that did not build `66f81da`; read the `## Unreleased` entry, the diff since `v4.0.2`,
+  `ddd-composer-update-version` › Step 5a, `ddd-endpoint-specialist`.
+- Where the shape appears, verified in code and by tests: only for a single (non-union) object property, required
+  (`#[Required]`, `#[NotNull]` or a required `#[Parameter]`), with a type that allows null and no `#[NotNull]`
+  (`SchemaProperty::isRequiredAndMayBeNull()`); an optional, a `#[NotNull]` and a non-nullable property keep the plain
+  `$ref`; scalars, enums, `Date`/`DateTime`, union types and array items are untouched.
+- Request DTOs, verified by a probe and pinned by `RequestDtoNullableBodyObjectTest`: a required body parameter
+  (`#[Parameter(in: Parameter::BODY, required: true)] public ?SomeObject`) sent as `null` is refused with 400
+  "Property … is missing" (`RequestDto::setPropertiesFromRequest()` tests presence with `isset()`), while the built
+  change documented it as `nullable` — a schema offering a value the server refuses. Fixed in `fix(openapi)`: a
+  property required by a `#[Parameter]` of a request location keeps the plain `$ref`. `#[Required]` with an optional
+  `#[Parameter(in: Parameter::BODY)]` is not checked for presence, a `null` is hydrated as `null`; it keeps the new
+  shape (tested). Not changed, pre-existing: a required body SCALAR of a nullable type (`?string`) is still documented
+  `nullable: true` and refused as missing when sent as `null`.
+- Exposed-property branch (`#[ExposePropertyInsteadOfClass]`): the built change copied an exposed property's own
+  `allOf` (correct), but a required nullable property whose class exposes a non-null object still got a plain `$ref`
+  with an ignored `nullable` — the same defect. Fixed in `fix(openapi)` with a test (`settlement` / `optionalSettlement`
+  in the probe DTO).
+- Consumers of `SchemaProperty` output that could expect a top-level `$ref`, checked: Core builds components while
+  building properties (`Components::addSchemaForClass()` is called for the wrapped reference too, after the
+  if/elseif/else), never by walking `$ref`s afterwards, so no referenced component can go missing; no walker in Core
+  reads `$ref` (`RequestBodySchema` / `ResponseBodySchema` only write one); `DocumentationController` only hands over
+  the route collection; no schema cache of the document in Core. Modules: `ddd-agents` builds MCP tool schemas with
+  its own `MCPObjectProperty`, not `SchemaProperty`; no other module reads the document. `@mgamadeus/ddd-web` codegen
+  already emits this very shape itself (option `nullableRefs`: `{allOf: [{$ref}], nullable: true}`), its
+  `referencedName()` resolves a single `allOf` member, and its `nullableRefs` rewrite only touches a top-level `$ref`,
+  so the new properties pass through unchanged.
+- OpenAPI validity: the document declares `openapi: 3.0.0`; a Schema Object may carry `allOf`, `nullable` and
+  `description` together (only a Reference Object ignores siblings). `$ref` never sits beside `allOf`: the wrapped
+  branches set `ref` to null and `getSchemaFragment()` returns either `$ref` or `allOf` + `nullable`. Note: the 3.0.3
+  wording ties `nullable` to an explicit `type`; generators (openapi-typescript, RTK codegen, openapi-generator) read
+  `allOf` + `nullable` as `T | null`, which is the convention the change relies on.
+- Prod compile gate: no Symfony attribute, constraint, kernel, bundle or DI file is touched; the change acts while
+  the documentation is built. Not required.
 - Standards: no own token, HMAC, secret or env setting.
-- Skills new or updated, their `description` triggers: no new skill; `ddd-rights-specialist`, `ddd-entity-specialist`,
-  `ddd-serializer-specialist` updated in their bodies; descriptions unchanged (rights already triggers on "debugging
-  … unrestricted expand results", entity on "creating or modifying entities and their persistence", serializer on
-  "excluding fields from persistence"), within the limits.
-- References and READMEs updated: none needed (README lists `#[DontPersistProperty]` in one line, still true).
-- Stale knowledge removed: the `ExpandOptions` comment that called a model FQN in the rename "unreachable"; the
-  serializer skill's claim that persistence serialization drops `#[DatabaseColumn(ignoreProperty: true)]`. Nothing
-  renamed or removed; no package links to the changed sections.
+- Skills new or updated, their `description` triggers: no new skill; `ddd-endpoint-specialist` updated in its body
+  (the mapping row: request parameters, exposed classes); its description already triggers on "debugging generated
+  API/MCP/TS schemas", within the limits.
+- References and READMEs updated: none needed (README and the `ddd-web` docs name no `$ref` / `nullable` rule of
+  Core's documenter).
+- Stale knowledge removed: the `SchemaProperty.php:<line>` references in `ddd-endpoint-specialist` (the `object`
+  guard, the nested `addSchemaForClass()` calls, the `#[Length]` / `#[ClassName]` defect note) were off after the
+  change and are now named by place and method; the comment in `PathParameter` pointed to a line of a vendor path
+  and now uses `{@see SchemaProperty::normalizeExamplesForOpenApi()}`. The defect note itself still holds (the guards
+  still run before the type is assigned). Nothing renamed or removed; no package links to the changed sections.
 - Trigger questions (1–2 per feature, a fresh session picks the right skill):
-  1. "`expand=catalog` fails with 'Class App\Domain\_rights1_…\Repo\DBCatalogGrantModel does not exist' since we
-     added a grant subquery to the rights." → `ddd-rights-specialist` › "Expand System Interaction" (alias rename).
-  2. "Model generation stops with 'no SQL TYPE allocation is present for this type' on `public array $tags`." →
-     `ddd-entity-specialist` › "A property of a type without SQL type".
-  3. "Is a `#[DontPersistProperty] public ?string $x` property still a column, and is it written?" →
-     `ddd-entity-specialist` (same section), `ddd-serializer-specialist` › `#[DontPersistProperty]`.
+  1. "Our generated TypeScript client types `acknowledgment` as non-null although the API returns `null` for it; the
+     DTO says `#[Required] public ?Acknowledgment $acknowledgment = null`." → `ddd-endpoint-specialist` › "Type →
+     schema mapping (`SchemaProperty`)".
+  2. "The OpenAPI document now shows `allOf` + `nullable` for a response property instead of `$ref` — why, and will
+     a request with `null` for a required body object be accepted?" → `ddd-endpoint-specialist` (same row: a
+     required `#[Parameter]` of a request keeps `$ref`, `null` answers 400).

@@ -31,7 +31,7 @@ class PathParameter
     public ?PathParameterSchema $schema = null;
 
     /**
-     * See [`SchemaProperty::normalizeExamplesForOpenApi()`](backend/vendor/mgamadeus/ddd/src/Presentation/Base/OpenApi/Components/SchemaProperty.php:86).
+     * See {@see \DDD\Presentation\Base\OpenApi\Components\SchemaProperty::normalizeExamplesForOpenApi()}.
      *
      * @param string[] $examples
      * @return array
