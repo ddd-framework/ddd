@@ -509,14 +509,16 @@ MD;
      * The pattern that finds the base alias of a read-rights query builder in its WHERE, join and condition strings,
      * for the rename to the alias of the embedded rights subquery. It matches the alias itself (`site.id`) and the
      * aliases derived from it (`site_project_rights`), never a longer name (`siteGroup`, `AIConversation` inside
-     * `AIConversationMessage`), a name that ends in it (`user_site`) or a field of another alias (`user_site.site_id`).
+     * `AIConversationMessage`), a name that ends in it (`user_site`), a field of another alias (`user_site.site_id`)
+     * or a segment of a namespaced class name (`App\Domain\Catalog\Repo\DBCatalogModel` with base alias `Catalog`):
+     * a backslash on either side is a namespace separator, never part of an alias.
      *
      * @param string $baseAlias the base alias of the rights query builder
      * @return string
      */
     public static function getRightsBaseAliasPattern(string $baseAlias): string
     {
-        return '/(?<![A-Za-z0-9_.])' . preg_quote($baseAlias, '/') . '(?![A-Za-z0-9])/';
+        return '/(?<![A-Za-z0-9_.\\\\])' . preg_quote($baseAlias, '/') . '(?![A-Za-z0-9\\\\])/';
     }
 
     /**
@@ -602,6 +604,9 @@ MD;
         // separately-assembled FROM, never regex'd), but cheap defence for a DDD-core edit that runs for every entity.
         // Left-edge guard: a `.` before the base alias makes it a FIELD of another alias (`user_site.site_id` with
         // base `site`), never the alias itself; renaming it pointed the field at a column that does not exist.
+        // A backslash on either side makes it a namespace segment of a model class named in a rights subquery
+        // (`FROM App\Domain\Catalog\Repo\DBCatalogModel g` with base `Catalog`); renaming it named a class that
+        // does not exist.
         $aliasFromPattern = static::getRightsBaseAliasPattern($tempBaseAlias);
 
         // Reindex named parameters from the rights QB onto the main QB as positional

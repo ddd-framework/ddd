@@ -40,4 +40,33 @@ class ExpandRightsBaseAliasPatternTest extends TestCase
         $this->assertSame($where, preg_replace(ExpandOptions::getRightsBaseAliasPattern('site'), 'x', $where));
         $this->assertSame($where, preg_replace(ExpandOptions::getRightsBaseAliasPattern('AIConversation'), 'x', $where));
     }
+
+    public function testASegmentOfANamespacedClassNameIsNotRenamed(): void
+    {
+        $where = 'Catalog.id IN (SELECT g.catalogId FROM App\Domain\Catalog\Repo\DB\Grants\DBCatalogAccountGrantModel g'
+            . ' WHERE g.accountId = :a)';
+
+        $this->assertSame(
+            '_rights1_item_catalog.id IN (SELECT g.catalogId FROM App\Domain\Catalog\Repo\DB\Grants\DBCatalogAccountGrantModel g'
+            . ' WHERE g.accountId = :a)',
+            preg_replace(ExpandOptions::getRightsBaseAliasPattern('Catalog'), '_rights1_item_catalog', $where)
+        );
+    }
+
+    public function testTheFirstAndTheLastSegmentOfANamespacedClassNameAreNotRenamed(): void
+    {
+        $join = 'LEFT JOIN Catalog\Repo\DBCatalogModel c WITH c.id = 1 AND d.x IN (SELECT e.id FROM App\Domain\Catalog e)';
+
+        $this->assertSame($join, preg_replace(ExpandOptions::getRightsBaseAliasPattern('Catalog'), 'x', $join));
+    }
+
+    public function testTheAliasBeforeAFieldIsStillRenamedAndAFieldOfAnotherAliasStays(): void
+    {
+        $where = 'Catalog.id = 1 AND other.Catalog = 2 AND Catalog_owner_rights.id = 3';
+
+        $this->assertSame(
+            '_rights3_item.id = 1 AND other.Catalog = 2 AND _rights3_item_owner_rights.id = 3',
+            preg_replace(ExpandOptions::getRightsBaseAliasPattern('Catalog'), '_rights3_item', $where)
+        );
+    }
 }

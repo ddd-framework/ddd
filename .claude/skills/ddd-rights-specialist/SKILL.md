@@ -488,6 +488,13 @@ For each expanded property the framework:
 2. calls `$targetRepo::applyReadRightsQuery($tempQb)` and captures the bool return,
 3. **only if `true`**, builds an `IN`-subquery from the temp QB's FROM + internal LEFT JOINs + WHERE and appends `targetAlias.id IN (<subquery>)` to the expand's LEFT JOIN ON-clause. Children failing rights are nulled; the parent always survives. Same for to-one and to-many.
 
+Inside the subquery the rights QB's base alias is renamed to `_rights<N>_<join alias>`
+(`ExpandOptions::getRightsBaseAliasPattern()`): the alias itself (`Catalog.id`) and the aliases derived from it
+(`Catalog_owner_rights`) change; a field of another alias (`other.Catalog`), a longer name (`CatalogGroup`), a name
+ending in it (`user_catalog`) and a segment of a namespaced class name (`FROM App\Domain\Catalog\Repo\…Model g` in a
+Pattern 3 subquery) stay. A base alias equal to a namespace segment is therefore safe (up to 4.0.1 the segment was
+renamed and Doctrine failed with an undefined class on the expand).
+
 If your `applyReadRightsQuery` adds WHEREs but returns `false` (e.g. via `return parent::applyReadRightsQuery(...)`), the merge step is skipped. Direct finds still apply the conditions (side effect on the QB passed by reference) — so the bug is invisible until someone uses `?$expand=yourEntity` from elsewhere. **This was a real, widespread silent rights bypass.** See Anti-Pattern above.
 
 ### EntitySet properties (e.g. `chatMessages : ChatMessages`)

@@ -2,6 +2,14 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- fix(query-options): the rename of a read-rights base alias inside an expand's rights subquery leaves a segment of a
+  namespaced class name alone (`ExpandOptions::getRightsBaseAliasPattern()`: a backslash on either side is no alias).
+  A base alias equal to a namespace segment (alias `Catalog`, a Pattern 3 subquery `FROM
+  App\Domain\Catalog\Repo\…Model g`) was renamed inside the class name, and Doctrine failed with an undefined class
+  on `expand=catalog`. Host steps: none.
+
 ## 4.0.1
 
 - fix(database): a former driver env (`DB_<SCOPE>_CONNECTION_DRIVER`, no longer read since 4.0.0) that differs from
