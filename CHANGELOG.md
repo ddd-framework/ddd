@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.0.0
 
 **BREAKING: major release 4.0.0.** Every env variable Core reads has a new name, and no setting is read from the
 environment any more. Old names are not read beside the new ones: no alias, no fallback. The renames ship in
