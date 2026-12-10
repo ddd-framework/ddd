@@ -124,7 +124,7 @@ class DatabaseModel extends ValueObject
     /**
      * The SQL table an entity class maps to: the name the application configures for it
      * (`Base.Repo.database.tableNames`, {@see EntityModelGeneratorService::findConfiguredSqlTableNameOfEntityClass()}),
-     * else its `#[DatabaseTableName]` (on the entity or its set), else `DATABASE_TABLE_PREFIX` + the entity set's
+     * else its `#[DatabaseTableName]` (on the entity or its set), else `Base.Database.tablePrefix` + the entity set's
      * short name. Subclasses on the same table resolve to the same name. Used for the entity's own table and for
      * foreign keys pointing to it.
      *
@@ -157,7 +157,7 @@ class DatabaseModel extends ValueObject
 
         $entitySetName = $entitySetReflectionClass?->getClassWithNamespace()->name
             ?? $entityReflectionClass->getClassWithNamespace()->name;
-        return (string)Config::getSetting('Base.Database.tablePrefix', 'DATABASE_TABLE_PREFIX') . $entitySetName;
+        return (string)Config::getSetting('Base.Database.tablePrefix') . $entitySetName;
     }
 
     /**

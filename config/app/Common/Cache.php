@@ -13,12 +13,11 @@ declare(strict_types=1);
  * `defaultTTL` (seconds), `directory` (phpfiles; `%APP_ROOT_DIR%` and `%APP_PREFIX%` are replaced), `tiers` (chain: a
  * list of tier types, e.g. ['apc', 'redis']).
  *
- * NOT here: where Redis runs and how to log in — CACHE_<GROUP>_HOST, _PORT, _DATABASE, _SENTINELS are platform values,
- * CACHE_<GROUP>_PASSWORD is a secret; all stay environment variables.
- *
- * Legacy env variables (deprecated, read only while the application's config does not set the key):
- * CACHE_<GROUP>_CACHE_GROUP (→ `cacheType`), _NAMESPACE, _TTL (→ `defaultTTL`), _DIRECTORY, _TIERS; <GROUP> is APC,
- * REDIS, REDIS_SENTINEL, PHPFILES or the group name in upper case.
+ * NOT here (environment, `<GROUP>` is APC, REDIS, REDIS_SENTINEL, PHPFILES or the group name in upper case): where Redis
+ * runs — PLATFORM_CACHE_<GROUP>_HOST, _PORT, _DATABASE, _HOSTS (the Sentinel hosts, comma-separated `host:port`; a
+ * redisSentinel group without them runs as plain Redis on HOST and PORT) are platform values, _PASSWORD is a secret.
+ * PLATFORM_CACHE_<GROUP>_NAMESPACE is a platform value that wins over the committed `namespace` (a deployment sharing a
+ * Redis with another one keeps its own keys).
  *
  * Example (commented):
  *

@@ -16,10 +16,10 @@ use Throwable;
  * This class encodes in JWT parameters and decodes them. It attaches an expiration timestamp that keeps the jwt valid for a slice of time,
  * e.g. during a 2 month period, e.g. january and february
  *
- * KEYS: every JWT is signed and verified with ONE pair, the secret `JWT_HASH_KEY` (env) and the algorithm
- * `Common.Auth.jwtHashMethod` (config; the env variable `JWT_HASH_METHOD` is its deprecated fallback)
+ * KEYS: every JWT is signed and verified with ONE pair, the secret `APP_SECURITY_JWT_SIGNING_KEY` (env) and the
+ * algorithm `Common.Auth.jwtHashMethod` (config)
  * ({@see self::getHashKey()}, {@see self::getHashMethod()}) — here and in
- * {@see \DDD\Infrastructure\Services\AuthService::validateJwt()}. The former `AUTH_JWT_HASH_*` pair is no longer read.
+ * {@see \DDD\Infrastructure\Services\AuthService::validateJwt()}.
  *
  * Every JWT minted here is signed with the same key, so a token's PURPOSE has to be stated in a claim: a login token
  * carries `tokenType: access` ({@see \DDD\Infrastructure\Services\AuthService::TOKEN_TYPE_ACCESS}) and the bearer
@@ -28,26 +28,23 @@ use Throwable;
  * PURPOSE TOKENS (signed links: content URLs, download links, one-off actions): pass a `$purpose` (e.g.
  * `clouddrive.content`, {@see self::PURPOSE_PATTERN}). Such a token carries the claim `jwtPurpose`
  * ({@see self::PURPOSE_CLAIM}) and is always signed HS256 with a key derived from the base key —
- * `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, getHashKey(), true)` — whatever `JWT_HASH_METHOD` is. The base
- * key is only HMAC input there, so a PEM key of an asymmetric `JWT_HASH_METHOD` works as well. A token of one purpose
+ * `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, getHashKey(), true)` — whatever `Common.Auth.jwtHashMethod` is. The base
+ * key is only HMAC input there, so a PEM key of an asymmetric `Common.Auth.jwtHashMethod` works as well. A token of one purpose
  * never verifies for another purpose, nor as a plain token: a read without a purpose refuses every token that carries
  * `jwtPurpose` (a link token never passes as a login or impersonation token).
  */
 class JWTPayload
 {
     /** @var string The signing / verification key */
-    public const string ENV_HASH_KEY = 'JWT_HASH_KEY';
+    public const string ENV_HASH_KEY = 'APP_SECURITY_JWT_SIGNING_KEY';
 
     /** @var string The signing / verification algorithm, e.g. HS256: a setting ({@see self::CONFIG_PATH_HASH_METHOD}) */
     public const string CONFIG_PATH_HASH_METHOD = 'Common.Auth.jwtHashMethod';
 
-    /** @deprecated The legacy env variable of the algorithm: read only while no config sets {@see self::CONFIG_PATH_HASH_METHOD}; removed in the next major */
-    public const string ENV_HASH_METHOD = 'JWT_HASH_METHOD';
-
     /** @var string The claim naming the purpose of a purpose token (not `purpose`: plain tokens use that as a parameter) */
     public const string PURPOSE_CLAIM = 'jwtPurpose';
 
-    /** @var string The algorithm of every purpose token, independent of JWT_HASH_METHOD */
+    /** @var string The algorithm of every purpose token, independent of `Common.Auth.jwtHashMethod` */
     public const string PURPOSE_HASH_METHOD = 'HS256';
 
     /** @var string Prefix of the HMAC input that derives a purpose's signing key from the base key */
@@ -101,7 +98,7 @@ class JWTPayload
      * @param array $parameters
      * @param int|null $validityInSeconds
      * @param DateTime|null $expiresAt An explicit expiry timestamp; takes precedence over `$validityInSeconds`.
-     * @param string|null $purpose The purpose of a purpose token; null = a plain token signed with JWT_HASH_KEY / JWT_HASH_METHOD
+     * @param string|null $purpose The purpose of a purpose token; null = a plain token signed with APP_SECURITY_JWT_SIGNING_KEY / Common.Auth.jwtHashMethod
      * @return string
      * @throws InternalErrorException With a purpose: an invalid purpose name or a base key below 16 characters.
      *     Always: a `jwtPurpose` parameter (the claim is set only through `$purpose`).
@@ -134,7 +131,7 @@ class JWTPayload
     }
 
     /**
-     * The key every JWT is signed and verified with: `JWT_HASH_KEY`.
+     * The key every JWT is signed and verified with: `APP_SECURITY_JWT_SIGNING_KEY`.
      *
      * @return string
      */
@@ -145,14 +142,13 @@ class JWTPayload
 
     /**
      * The algorithm every JWT is signed and verified with: the setting {@see self::CONFIG_PATH_HASH_METHOD}
-     * (`config/app/Common/Auth.php` → `jwtHashMethod`), else the deprecated env variable `JWT_HASH_METHOD`
-     * ({@see Config::getSetting()}). The key itself ({@see self::getHashKey()}) is a secret and stays an env variable.
+     * (`config/app/Common/Auth.php` → `jwtHashMethod`, {@see Config::getSetting()}). The key itself ({@see self::getHashKey()}) is a secret and stays an env variable.
      *
      * @return string
      */
     public static function getHashMethod(): string
     {
-        $hashMethod = Config::getSetting(self::CONFIG_PATH_HASH_METHOD, self::ENV_HASH_METHOD);
+        $hashMethod = Config::getSetting(self::CONFIG_PATH_HASH_METHOD);
         return $hashMethod === null || is_bool($hashMethod) ? '' : (string)$hashMethod;
     }
 
@@ -175,7 +171,7 @@ class JWTPayload
     /**
      * Decodes JWT into associative parameters, if JWT is valid and if JWT expiration parameter is in the future.
      *
-     * Without a purpose: a plain token (JWT_HASH_KEY / JWT_HASH_METHOD); a token that carries `jwtPurpose` is refused.
+     * Without a purpose: a plain token (APP_SECURITY_JWT_SIGNING_KEY / Common.Auth.jwtHashMethod); a token that carries `jwtPurpose` is refused.
      * With a purpose: a purpose token of exactly that purpose ({@see getParametersFromJWTIgnoringExpiry()}), unexpired;
      * the parameters come without `expiresAt` and `jwtPurpose`.
      *

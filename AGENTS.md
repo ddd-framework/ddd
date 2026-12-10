@@ -171,8 +171,10 @@ error logging, secrets — read the skill **`ddd-standards`** (an index; one ref
 added to the standard in Core, not worked around locally. Short-lived signed tokens and links are `JWTPayload` with
 a purpose — no own HMAC formats, no secret per feature. Settings vs secrets: credentials come from the secret manager
 into the environment; every other setting lives in a config file (`Config::getSetting()`: the application's config,
-then a deprecated legacy env variable, then the package default; per stage in `config/app/@stages/<APP_STAGE>/`,
-merged key by key) — no env variable for a setting (`ddd-standards` › `references/settings-and-secrets.md`).
+then the package default, never the environment; per stage in `config/app/@stages/<APP_STAGE>/`,
+merged key by key) — no env variable for a setting (`ddd-standards` › `references/settings-and-secrets.md`). Env
+names: `APP_` (the application), `APP_SECURITY_` (its key material), `PLATFORM_` (databases, caches, logging, storage),
+`DEV_` (per-process developer switches, never on a server).
 
 ---
 
@@ -647,10 +649,11 @@ The framework provides these cross-cutting utilities available from any layer:
 use DDD\Infrastructure\Libs\Config;
 
 $value = Config::get('database.host');              // Dot-notation config path
-$timeout = Config::getSetting('Common.HttpClient.timeoutSeconds', 'HTTP_CLIENT_HTTP_TIMEOUT');
-                                                    // A SETTING: app config (stage file first) > legacy env (deprecated) > package default
+$timeout = Config::getSetting('Common.HttpClient.timeoutSeconds');
+                                                    // A SETTING: app config (stage file first) > package default, never env
 $env = Config::getEnv('DATABASE_URL');              // SECRETS and PLATFORM values only (type coercion: "true"/"false", numerics)
 Config::addConfigDirectory($path, isModule: true);  // Register config directory (app > module priority)
+Config::overrideSettingForTest('Common.Auth.jwtHashMethod', 'HS256');  // tests only; Config::resetSettingOverridesForTest() in tearDown()
 // Stage layer: <root>/@stages/<APP_STAGE>/<same path>.php merged key by key over the file that won (Config::getStage())
 ```
 
@@ -686,7 +689,7 @@ use DDD\Infrastructure\Libs\Encrypt;
 
 $encrypted = Encrypt::encrypt($data, $password);    // AES-256-CBC with random IV
 $decrypted = Encrypt::decrypt($encrypted, $password);
-$hashed = Encrypt::hashWithSalt($data);             // SHA256 with PASSWORD_HASH env salt
+$hashed = Encrypt::hashWithSalt($data);             // SHA256 with APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT
 ```
 
 ### JWT Tokens
@@ -697,7 +700,7 @@ use DDD\Infrastructure\Libs\JWTPayload;
 $jwt = JWTPayload::createJWTFromParameters(['userId' => 42], validityInSeconds: 3600);
 $params = JWTPayload::getParametersFromJWT($jwt);   // Returns params or false if expired
 
-// Signed links: a purpose token (claim jwtPurpose, HS256, key derived per purpose from JWT_HASH_KEY)
+// Signed links: a purpose token (claim jwtPurpose, HS256, key derived per purpose from APP_SECURITY_JWT_SIGNING_KEY)
 $linkJwt = JWTPayload::createJWTFromParameters(['n' => 5], 600, purpose: 'clouddrive.content');
 $params = JWTPayload::getParametersFromJWT($linkJwt, 'clouddrive.content');               // false: invalid, expired, other purpose
 $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkJwt, 'clouddrive.content'); // keeps expiresAt: expired vs forged
@@ -785,7 +788,7 @@ $objectStorage = $objectStorageService->getObjectStorage('exports');            
 $objectStorage?->putObject('reports/42.pdf', $pdfContent, 'application/pdf');
 $url = $objectStorage?->createTemporaryUrl('reports/42.pdf', 600);   // presigned
 $pictureStorage = $objectStorageService->getBasicObjectStorage('pictures');    // BasicObjectStorage: put/get/delete/exists only
-// Named stores in config/app/Common/ObjectStorage.php ('stores') + OBJECT_STORAGE_<NAME>_* (credentials env only);
+// Named stores in config/app/Common/ObjectStorage.php ('stores') + PLATFORM_STORAGE_<NAME>_* (platform values, credentials);
 // drivers s3 (any S3-compatible service, needs async-aws/s3) and filesystem; an app driver is a class implementing
 // ObjectStorageDriver (static fromSettings()) registered in 'drivers' => ['<name>' => Class::class] — config, no
 // service subclass; its own keys via $settings->getOption('gatewayUrl'). s3 without both keys = not configured unless

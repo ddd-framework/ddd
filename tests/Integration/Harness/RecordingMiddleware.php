@@ -6,10 +6,10 @@ namespace DDD\Tests\Integration\Harness;
 
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityManager;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
-use DDD\Infrastructure\Libs\Config;
 use Doctrine\DBAL\Driver;
 use Doctrine\DBAL\Driver\Middleware as MiddlewareInterface;
 use Doctrine\DBAL\DriverManager;
+use ReflectionMethod;
 use ReflectionProperty;
 use RuntimeException;
 
@@ -78,21 +78,11 @@ class RecordingMiddleware implements MiddlewareInterface
         $eventManager = $baseEntityManager->getEventManager();
         $config->setMiddlewares([new self()]);
 
-        // EntityManagerFactory::getDBConfigForScope() is `protected` and builds the identical array from the
-        // same env vars — duplicated here (test-only) because there is no seam to inject a wired Connection
-        // through the factory itself without touching src/.
-        $connectionParams = [
-            'driver' => Config::getEnv("DB_{$scope}_CONNECTION_DRIVER"),
-            'host' => Config::getEnv("DB_{$scope}_CONNECTION_HOST"),
-            'user' => Config::getEnv("DB_{$scope}_CONNECTION_USER"),
-            'password' => Config::getEnv("DB_{$scope}_CONNECTION_PASSWORD"),
-            'dbname' => Config::getEnv("DB_{$scope}_CONNECTION_DB_NAME"),
-            'server_version' => Config::getEnv("DB_{$scope}_CONNECTION_DB_SERVER_VERSION"),
-            'charset' => Config::getEnv("DB_{$scope}_CONNECTION_DB_SERVER_CHARSET"),
-        ];
-        if (Config::getEnv("DB_{$scope}_CONNECTION_HOST_PORT")) {
-            $connectionParams['port'] = Config::getEnv("DB_{$scope}_CONNECTION_HOST_PORT");
-        }
+        // The scope's connection params as the factory builds them (protected: read through reflection, test-only),
+        // passed through the dialect like EntityManagerFactory::create() does.
+        $connectionParams = (new ReflectionMethod(EntityManagerFactory::class, 'getDBConfigForScope'))
+            ->invoke(null, $scope)['connectionParams'];
+        $connectionParams = EntityManagerFactory::getDialect($scope)->connectionParams($connectionParams);
 
         $recordingConnection = DriverManager::getConnection($connectionParams, $config, $eventManager);
         $recordingEntityManager = new DoctrineEntityManager($recordingConnection, $config, $eventManager);

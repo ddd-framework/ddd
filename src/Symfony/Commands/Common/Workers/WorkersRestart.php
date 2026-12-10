@@ -35,7 +35,7 @@ class WorkersRestart extends Command
         $symfonyStyle = new SymfonyStyle($input, $output);
         $workersSettings = WorkersSettings::fromEnvironment();
         if (!$workersSettings->enabled) {
-            $symfonyStyle->getErrorStyle()->error('The worker monitoring is switched off (Common.Workers enabled / WORKERS_ENABLED): the processes are not known and cannot be asked.');
+            $symfonyStyle->getErrorStyle()->error('The worker monitoring is switched off (Common.Workers enabled): the processes are not known and cannot be asked.');
             return Command::FAILURE;
         }
         $transport = $input->getArgument('transport');

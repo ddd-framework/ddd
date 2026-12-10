@@ -151,7 +151,7 @@ class AuthService
      */
     public function checkLogin(?string $authToken = null, ?string $authTokenType = null): bool
     {
-        $tokenTypeJwt = Config::getSetting('Common.Auth.tokenTypeJwt', 'AUTH_JWT_HASH_TOKEN_TYPE_JWT');
+        $tokenTypeJwt = Config::getSetting('Common.Auth.tokenTypeJwt');
         return match ($authTokenType) {
             $tokenTypeJwt => $this->validateJwt($authToken),
             default => $this->checkRedisAuthLogin()
@@ -232,8 +232,8 @@ class AuthService
     public function getRefreshTokenForAccountId(string|int $accountId, bool $isShortLived = false): string
     {
         $ttl = $isShortLived
-            ? Config::getSetting('Common.Auth.refreshTokenShortTtlSeconds', 'AUTH_REFRESH_TOKEN_SHORT_TTL')
-            : Config::getSetting('Common.Auth.refreshTokenTtlSeconds', 'AUTH_REFRESH_TOKEN_TTL');
+            ? Config::getSetting('Common.Auth.refreshTokenShortTtlSeconds')
+            : Config::getSetting('Common.Auth.refreshTokenTtlSeconds');
 
         return JWTPayload::createJWTFromParameters(
             ['accountId' => $accountId, self::CLAIM_REFRESH_TOKEN => true],
@@ -254,8 +254,8 @@ class AuthService
     ): string {
         $accountId = $this->getAccountIdFromRefreshTokenOrThrow($refreshToken);
         $ttl = $isShortLived
-            ? Config::getSetting('Common.Auth.loginTokenShortTtlSeconds', 'AUTH_LOGIN_TOKEN_SHORT_TTL')
-            : Config::getSetting('Common.Auth.loginTokenTtlSeconds', 'AUTH_LOGIN_TOKEN_TTL');
+            ? Config::getSetting('Common.Auth.loginTokenShortTtlSeconds')
+            : Config::getSetting('Common.Auth.loginTokenTtlSeconds');
 
         return JWTPayload::createJWTFromParameters(
             ['accountId' => $accountId, self::CLAIM_TOKEN_TYPE => self::TOKEN_TYPE_ACCESS],
@@ -357,9 +357,9 @@ class AuthService
         $account = $this->accountsService->findByEmail($email);
         DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
         $password = hash_hmac(
-            (string)Config::getSetting('Common.Auth.passwordHashMethod', 'AUTH_PASSWORD_HASH_METHOD'),
+            (string)Config::getSetting('Common.Auth.passwordHashMethod'),
             $password,
-            Config::getEnv('AUTH_PASSWORD_HASH_KEY')
+            Config::getEnv('APP_SECURITY_PASSWORD_HASH_KEY')
         );
         if ($account->password !== $password) {
             throw new UnauthorizedException('Wrong credentials.');

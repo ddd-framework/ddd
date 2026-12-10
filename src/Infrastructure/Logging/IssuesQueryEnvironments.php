@@ -18,7 +18,7 @@ use DDD\Infrastructure\Exceptions\InternalErrorException;
 class IssuesQueryEnvironments extends ObjectSet
 {
     /**
-     * From `ISSUES_QUERY_ENVIRONMENTS`: a JSON object `{"<name>": "<selector>", …}`.
+     * From a JSON object `{"<name>": "<selector>", …}` (the committed `queryEnvironments` written as JSON).
      *
      * @throws InternalErrorException Not a JSON object of non-empty names and selectors
      */
@@ -26,14 +26,14 @@ class IssuesQueryEnvironments extends ObjectSet
     {
         $decoded = json_decode($json, true);
         if (!is_array($decoded) || $decoded === [] || array_is_list($decoded)) {
-            throw new InternalErrorException('ISSUES_QUERY_ENVIRONMENTS must be a JSON object {"<environment>": "<selector>", …}');
+            throw new InternalErrorException('The issues query environments must be a JSON object {"<environment>": "<selector>", …}');
         }
         return static::fromSelectorsByEnvironmentName($decoded);
     }
 
     /**
-     * The environments of a map environment name => selector (ISSUES_QUERY_ENVIRONMENTS decoded, or the committed
-     * `queryEnvironments`).
+     * The environments of a map environment name => selector (the committed `queryEnvironments`, or
+     * {@see self::fromJson()} decoded).
      *
      * @param string[] $selectorsByEnvironmentName Selector by environment name
      * @throws InternalErrorException Not a map, or an environment without a selector
@@ -46,7 +46,7 @@ class IssuesQueryEnvironments extends ObjectSet
         $issuesQueryEnvironments = new static();
         foreach ($selectorsByEnvironmentName as $name => $selector) {
             if (!is_string($selector) || trim((string)$name) === '' || trim($selector) === '') {
-                throw new InternalErrorException(sprintf('ISSUES_QUERY_ENVIRONMENTS: environment "%s" needs a non-empty selector', $name));
+                throw new InternalErrorException(sprintf('Issues query environments: environment "%s" needs a non-empty selector', $name));
             }
             $issuesQueryEnvironment = new IssuesQueryEnvironment(trim((string)$name), trim($selector));
             $issuesQueryEnvironments->add($issuesQueryEnvironment);

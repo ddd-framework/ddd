@@ -148,7 +148,7 @@ class ObjectStorageDriversTest extends TestCase
         $objectStorageService = new FixtureConfigObjectStorageService();
 
         self::assertNull($objectStorageService->getObjectStorage('nothing-here'));
-        self::assertStringContainsString('no driver (OBJECT_STORAGE_NOTHING_HERE_DRIVER', (string)$objectStorageService->getObjectStorageNotConfiguredReason('nothing-here'));
+        self::assertStringContainsString('no driver (`driver` of the store in Common.ObjectStorage.stores', (string)$objectStorageService->getObjectStorageNotConfiguredReason('nothing-here'));
         self::assertSame([], $objectStorageService->recordingLogger->loggedLines);
     }
 
@@ -162,9 +162,9 @@ class ObjectStorageDriversTest extends TestCase
 
         self::assertFalse($objectStorageService->isObjectStorageConfigured('media'));
         $notConfiguredReason = (string)$objectStorageService->getObjectStorageNotConfiguredReason('media');
-        self::assertStringContainsString('OBJECT_STORAGE_MEDIA_ACCESS_KEY', $notConfiguredReason);
-        self::assertStringContainsString('OBJECT_STORAGE_MEDIA_SECRET_KEY', $notConfiguredReason);
-        self::assertStringContainsString('OBJECT_STORAGE_MEDIA_CREDENTIALS=ambient', $notConfiguredReason);
+        self::assertStringContainsString('PLATFORM_STORAGE_MEDIA_ACCESS_KEY_ID', $notConfiguredReason);
+        self::assertStringContainsString('PLATFORM_STORAGE_MEDIA_SECRET_ACCESS_KEY', $notConfiguredReason);
+        self::assertStringContainsString('`credentials: ambient`', $notConfiguredReason);
         self::assertNull($objectStorageService->getObjectStorage('media'));
         self::assertNull($objectStorageService->getBasicObjectStorage('media'));
         self::assertCount(1, $objectStorageService->recordingLogger->loggedLines, 'the reason is logged once per process');
@@ -197,15 +197,37 @@ class ObjectStorageDriversTest extends TestCase
         self::assertSame([], $objectStorageService->recordingLogger->loggedLines);
     }
 
-    public function testS3WithAmbientCredentialsDeclaredInTheEnvironmentIsConfigured(): void
+    public function testSettingsOfAStoreAreNeverReadFromTheEnvironment(): void
     {
         FixtureConfigObjectStorageSettings::$committedObjectStorageConfig = [
-            'stores' => ['media' => ['driver' => 's3', 'bucket' => 'media']],
+            'stores' => ['media' => ['driver' => 's3', 'bucket' => 'media', 'prefix' => 'committed']],
         ];
-        $this->setEnv('media', ObjectStorageSettings::SETTING_CREDENTIALS, 'Ambient');
-        $objectStorageService = new FixtureConfigObjectStorageService();
+        $this->setEnv('media', ObjectStorageSettings::SETTING_CREDENTIALS, 'ambient');
+        $this->setEnv('media', ObjectStorageSettings::SETTING_PREFIX, 'from-env');
+        $this->setEnv('media', ObjectStorageSettings::SETTING_DRIVER, 'filesystem');
+        $objectStorageSettings = FixtureConfigObjectStorageSettings::fromEnvironment('media');
 
-        self::assertTrue($objectStorageService->isObjectStorageConfigured('media'));
-        self::assertInstanceOf(S3CompatibleObjectStorage::class, $objectStorageService->getObjectStorage('media'));
+        self::assertFalse($objectStorageSettings->usesAmbientCredentials());
+        self::assertSame('committed/', $objectStorageSettings->prefix);
+        self::assertSame('s3', $objectStorageSettings->driver);
+    }
+
+    public function testThePlatformValuesOfAStoreComeFromTheEnvironmentBeforeTheCommittedKey(): void
+    {
+        FixtureConfigObjectStorageSettings::$committedObjectStorageConfig = [
+            'stores' => ['media' => ['driver' => 's3', 'bucket' => 'committed-bucket', 'endpoint' => 'https://committed.example.test']],
+        ];
+        $this->setEnv('media', ObjectStorageSettings::SETTING_ENDPOINT, 'https://hel1.example.test/');
+        $this->setEnv('media', ObjectStorageSettings::SETTING_BUCKET, 'host-bucket');
+        $this->setEnv('media', ObjectStorageSettings::SETTING_REGION, 'hel1');
+        $this->setEnv('media', ObjectStorageSettings::SETTING_PATH, '/srv/media');
+        $objectStorageSettings = FixtureConfigObjectStorageSettings::fromEnvironment('media');
+
+        self::assertSame('PLATFORM_STORAGE_MEDIA_URL', ObjectStorageSettings::getEnvName('media', ObjectStorageSettings::SETTING_ENDPOINT));
+        self::assertSame('PLATFORM_STORAGE_MEDIA_DIR', ObjectStorageSettings::getEnvName('media', ObjectStorageSettings::SETTING_PATH));
+        self::assertSame('https://hel1.example.test', $objectStorageSettings->endpoint);
+        self::assertSame('host-bucket', $objectStorageSettings->bucket);
+        self::assertSame('hel1', $objectStorageSettings->region);
+        self::assertSame('/srv/media', $objectStorageSettings->path);
     }
 }

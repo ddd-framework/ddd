@@ -14,16 +14,12 @@ use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 
 /**
- * The double must answer for the `redisSentinel` group whatever the environment says the group's cache type is.
- * `Cache::instance()` picks the class from `CACHE_REDIS_SENTINEL_CACHE_GROUP`; without it (or with another type) the
- * group is served by a class whose `getInstance()` cannot return a {@see InMemoryRedisSentinelCache}.
+ * The double must answer for the `redisSentinel` group whatever cache type the group's settings name (or none):
+ * `Cache::instance()` answers a group with the instance it already has.
  */
 class InMemoryRedisSentinelCacheTest extends TestCase
 {
-    protected const string CACHE_TYPE_ENV_KEY = 'CACHE_REDIS_SENTINEL_CACHE_GROUP';
-
-    /** @var array<string, string> The cache-type entry $_ENV held before the test: one key, or none */
-    protected array $cacheTypeEnvBefore = [];
+    protected const string CACHE_TYPE_SETTING = 'Common.Cache.groups.redisSentinel.cacheType';
 
     /** @var InMemoryRedisSentinelCache|null The double a test installed and left for tearDown() to restore */
     protected ?InMemoryRedisSentinelCache $installedCache = null;
@@ -34,7 +30,7 @@ class InMemoryRedisSentinelCacheTest extends TestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
-        // Cache::getConfig() replaces %APP_PREFIX% and %APP_ROOT_DIR% in the environment values; an application
+        // Cache::getCacheConfig() replaces %APP_PREFIX% and %APP_ROOT_DIR% in the namespace and directory; an application
         // defines both constants.
         if (!defined('APP_PREFIX')) {
             define('APP_PREFIX', 'ddd_test');
@@ -47,9 +43,6 @@ class InMemoryRedisSentinelCacheTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        if (array_key_exists(self::CACHE_TYPE_ENV_KEY, $_ENV)) {
-            $this->cacheTypeEnvBefore = [self::CACHE_TYPE_ENV_KEY => $_ENV[self::CACHE_TYPE_ENV_KEY]];
-        }
         $this->cacheInstancesBefore = (new ReflectionProperty(Cache::class, 'instances'))->getValue();
     }
 
@@ -57,69 +50,40 @@ class InMemoryRedisSentinelCacheTest extends TestCase
     {
         $this->installedCache?->restore();
         (new ReflectionProperty(Cache::class, 'instances'))->setValue(null, $this->cacheInstancesBefore);
-        unset($_ENV[self::CACHE_TYPE_ENV_KEY]);
-        $_ENV = array_merge($_ENV, $this->cacheTypeEnvBefore);
+        Config::resetSettingOverridesForTest();
         parent::tearDown();
     }
 
     /**
      * @return array<string, array{0: string|null}>
      */
-    public static function cacheTypeEnvValues(): array
+    public static function cacheTypeSettingValues(): array
     {
         return [
-            'the environment names no cache type' => [null],
-            'the environment names redisSentinel' => ['redisSentinel'],
-            'the environment names apc' => ['apc'],
+            'the settings name no cache type' => [null],
+            'the settings name redisSentinel' => ['redisSentinel'],
+            'the settings name apc' => ['apc'],
         ];
     }
 
-    /** @dataProvider cacheTypeEnvValues */
-    #[DataProvider('cacheTypeEnvValues')]
-    public function testTheGroupResolvesToTheDoubleWhateverCacheTypeTheEnvNames(?string $cacheTypeEnvValue): void
+    /** @dataProvider cacheTypeSettingValues */
+    #[DataProvider('cacheTypeSettingValues')]
+    public function testTheGroupResolvesToTheDoubleWhateverCacheTypeTheSettingsName(?string $cacheTypeSettingValue): void
     {
-        $this->setCacheTypeEnv($cacheTypeEnvValue);
+        Config::overrideSettingForTest(self::CACHE_TYPE_SETTING, $cacheTypeSettingValue);
 
         $this->installedCache = InMemoryRedisSentinelCache::installForCacheGroup();
 
         self::assertSame($this->installedCache, Cache::instance(Cache::CACHE_GROUP_REDIS_SENTINEL));
     }
 
-    /** @dataProvider cacheTypeEnvValues */
-    #[DataProvider('cacheTypeEnvValues')]
-    public function testRestorePutsBackTheCacheTypeTheEnvironmentHad(?string $cacheTypeEnvValue): void
+    public function testTheInstallLeavesTheSettingsOfTheGroupAlone(): void
     {
-        $this->setCacheTypeEnv($cacheTypeEnvValue);
-        $installedCache = InMemoryRedisSentinelCache::installForCacheGroup();
+        Config::overrideSettingForTest(self::CACHE_TYPE_SETTING, 'apc');
 
-        $installedCache->restore();
+        $this->installedCache = InMemoryRedisSentinelCache::installForCacheGroup();
 
-        if ($cacheTypeEnvValue === null) {
-            self::assertArrayNotHasKey(self::CACHE_TYPE_ENV_KEY, $_ENV);
-        } else {
-            self::assertSame($cacheTypeEnvValue, $_ENV[self::CACHE_TYPE_ENV_KEY] ?? null);
-        }
-    }
-
-    public function testTheInstallRefusesWhenConfigEnvOverridesTheCacheTypeAndLeavesEnvAsItWas(): void
-    {
-        $configEnvProperty = new ReflectionProperty(Config::class, 'env');
-        $configEnvBefore = $configEnvProperty->getValue();
-        $this->setCacheTypeEnv(null);
-        Config::setEnv([self::CACHE_TYPE_ENV_KEY => 'apc']);
-        try {
-            InMemoryRedisSentinelCache::installForCacheGroup();
-            self::fail('The install must refuse a cache type it cannot pin.');
-        } catch (LogicException $logicException) {
-            self::assertStringContainsString(
-                'Config::$env sets ' . self::CACHE_TYPE_ENV_KEY,
-                $logicException->getMessage()
-            );
-        } finally {
-            $configEnvProperty->setValue(null, $configEnvBefore);
-        }
-
-        self::assertArrayNotHasKey(self::CACHE_TYPE_ENV_KEY, $_ENV);
+        self::assertSame('apc', Config::getSetting(self::CACHE_TYPE_SETTING));
     }
 
     public function testALockOnTheGroupFailsWithoutOpeningAConnection(): void
@@ -151,21 +115,6 @@ class InMemoryRedisSentinelCacheTest extends TestCase
         $installedCache->restore();
 
         self::assertArrayNotHasKey(Cache::CACHE_GROUP_REDIS_SENTINEL, $this->getGroupInstances());
-    }
-
-    /**
-     * Sets the cache-type entry of the group in $_ENV, or removes it for null.
-     *
-     * @param string|null $cacheTypeEnvValue
-     *
-     * @return void
-     */
-    protected function setCacheTypeEnv(?string $cacheTypeEnvValue): void
-    {
-        unset($_ENV[self::CACHE_TYPE_ENV_KEY]);
-        if ($cacheTypeEnvValue !== null) {
-            $_ENV[self::CACHE_TYPE_ENV_KEY] = $cacheTypeEnvValue;
-        }
     }
 
     /**

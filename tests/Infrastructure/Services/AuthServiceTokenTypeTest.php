@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\Infrastructure\Services;
 
 use DDD\Infrastructure\Exceptions\UnauthorizedException;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Libs\JWTPayload;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Symfony\Security\Authenticators\TokenAuthenticator;
@@ -22,11 +23,16 @@ class AuthServiceTokenTypeTest extends TestCase
 
     protected function setUp(): void
     {
-        $_ENV['JWT_HASH_KEY'] = self::TEST_KEY;
-        $_ENV['JWT_HASH_METHOD'] = 'HS256';
-        foreach (['AUTH_LOGIN_TOKEN_TTL', 'AUTH_LOGIN_TOKEN_SHORT_TTL', 'AUTH_REFRESH_TOKEN_TTL', 'AUTH_REFRESH_TOKEN_SHORT_TTL'] as $ttlName) {
-            $_ENV[$ttlName] = '3600';
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = self::TEST_KEY;
+        Config::overrideSettingForTest(JWTPayload::CONFIG_PATH_HASH_METHOD, 'HS256');
+        foreach (['loginTokenTtlSeconds', 'loginTokenShortTtlSeconds', 'refreshTokenTtlSeconds', 'refreshTokenShortTtlSeconds'] as $ttlSettingName) {
+            Config::overrideSettingForTest('Common.Auth.' . $ttlSettingName, 3600);
         }
+    }
+
+    protected function tearDown(): void
+    {
+        Config::resetSettingOverridesForTest();
     }
 
     protected function authService(): AuthService

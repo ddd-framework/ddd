@@ -10,7 +10,7 @@ use DDD\Infrastructure\Logging\Query\Elasticsearch\ElasticsearchIssuesQueryBacke
 use DDD\Infrastructure\Logging\Query\Sentry\SentryIssuesQueryBackend;
 
 /**
- * The query backend ISSUES_QUERY_BACKEND names.
+ * The query backend Common.Issues.queryBackend names.
  */
 class IssuesQueryBackendFactory
 {

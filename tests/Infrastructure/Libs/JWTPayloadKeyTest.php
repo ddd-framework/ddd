@@ -8,16 +8,14 @@ use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Libs\JWTPayload;
 use Firebase\JWT\JWT;
 use PHPUnit\Framework\TestCase;
-use ReflectionProperty;
 
 /**
- * One key pair signs and verifies every JWT: the secret JWT_HASH_KEY and the algorithm Common.Auth.jwtHashMethod (its
- * legacy env variable JWT_HASH_METHOD is a reported fallback). The former pair AUTH_JWT_HASH_KEY / AUTH_JWT_HASH_METHOD
- * is never read.
+ * One key pair signs and verifies every JWT: the secret APP_SECURITY_JWT_SIGNING_KEY and the algorithm
+ * Common.Auth.jwtHashMethod (a setting, never read from the environment). Former names are never read.
  */
 class JWTPayloadKeyTest extends TestCase
 {
-    protected const array ENV_NAMES = ['JWT_HASH_KEY', 'JWT_HASH_METHOD', 'AUTH_JWT_HASH_KEY', 'AUTH_JWT_HASH_METHOD'];
+    protected const array ENV_NAMES = ['APP_SECURITY_JWT_SIGNING_KEY', 'JWT_HASH_KEY', 'JWT_HASH_METHOD'];
 
     protected array $environmentBefore = [];
 
@@ -27,11 +25,11 @@ class JWTPayloadKeyTest extends TestCase
             $this->environmentBefore[$environmentName] = $_ENV[$environmentName] ?? null;
             unset($_ENV[$environmentName]);
         }
-        (new ReflectionProperty(Config::class, 'reportedLegacyEnvNames'))->setValue(null, []);
     }
 
     protected function tearDown(): void
     {
+        Config::resetSettingOverridesForTest();
         foreach ($this->environmentBefore as $environmentName => $value) {
             if ($value === null) {
                 unset($_ENV[$environmentName]);
@@ -41,50 +39,29 @@ class JWTPayloadKeyTest extends TestCase
         }
     }
 
-    /** @return string[] The deprecation messages raised while $callable ran */
-    protected function deprecationsRaisedBy(callable $callable): array
+    public function testATokenRoundTripsWithTheSigningKeyAndTheMethodSetting(): void
     {
-        $deprecations = [];
-        set_error_handler(static function (int $type, string $message) use (&$deprecations): bool {
-            $deprecations[] = $message;
-            return true;
-        }, E_USER_DEPRECATED);
-        try {
-            $callable();
-        } finally {
-            restore_error_handler();
-        }
-        return $deprecations;
-    }
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'the-one-key';
+        Config::overrideSettingForTest(JWTPayload::CONFIG_PATH_HASH_METHOD, 'HS256');
 
-    public function testATokenRoundTripsWithOnlyTheJwtHashPairSet(): void
-    {
-        $_ENV['JWT_HASH_KEY'] = 'the-one-key';
-        $_ENV['JWT_HASH_METHOD'] = 'HS256';
+        $jwt = JWTPayload::createJWTFromParameters(['accountId' => 42], 60);
 
-        $deprecations = $this->deprecationsRaisedBy(function (): void {
-            $jwt = JWTPayload::createJWTFromParameters(['accountId' => 42], 60);
-            $this->assertSame(42, JWTPayload::getParametersFromJWT($jwt)['accountId']);
-        });
-
-        $this->assertCount(1, $deprecations, 'only the algorithm read from its legacy env variable is reported');
-        $this->assertStringContainsString(JWTPayload::CONFIG_PATH_HASH_METHOD, $deprecations[0]);
-        $this->assertStringNotContainsString('AUTH_JWT', $deprecations[0]);
+        $this->assertSame(42, JWTPayload::getParametersFromJWT($jwt)['accountId']);
     }
 
     public function testATokenSignedWithAnotherKeyIsRejected(): void
     {
-        $_ENV['JWT_HASH_KEY'] = 'the-one-key';
-        $_ENV['JWT_HASH_METHOD'] = 'HS256';
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'the-one-key';
+        Config::overrideSettingForTest(JWTPayload::CONFIG_PATH_HASH_METHOD, 'HS256');
         $foreignJwt = JWT::encode(['accountId' => 42, 'expiresAt' => time() + 60], 'another-key', 'HS256');
 
         $this->assertFalse(JWTPayload::getParametersFromJWT($foreignJwt));
     }
 
-    public function testTheFormerAuthJwtPairIsNeverRead(): void
+    public function testTheFormerNamesAreNeverRead(): void
     {
-        $_ENV['AUTH_JWT_HASH_KEY'] = 'the-former-key';
-        $_ENV['AUTH_JWT_HASH_METHOD'] = 'HS256';
+        $_ENV['JWT_HASH_KEY'] = 'the-former-key';
+        $_ENV['JWT_HASH_METHOD'] = 'HS256';
 
         $this->assertSame('', JWTPayload::getHashKey());
         $this->assertSame('', JWTPayload::getHashMethod());
@@ -93,8 +70,8 @@ class JWTPayloadKeyTest extends TestCase
     public function testAnAllDigitKeyIsUsedAsAString(): void
     {
         // Config::getEnv() turns an all-digit value into an int; the key must still reach firebase/jwt as a string
-        $_ENV['JWT_HASH_KEY'] = '1234567890';
-        $_ENV['JWT_HASH_METHOD'] = 'HS256';
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = '1234567890';
+        Config::overrideSettingForTest(JWTPayload::CONFIG_PATH_HASH_METHOD, 'HS256');
 
         $jwt = JWTPayload::createJWTFromParameters(['accountId' => 1], 60);
 

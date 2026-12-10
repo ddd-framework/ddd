@@ -9,57 +9,87 @@ value with `Config::getEnv()`. No package or application adds an env variable fo
 | Kind | Examples | Where | Read with |
 |---|---|---|---|
 | SECRET | keys, passwords, tokens, client secrets, DSNs with credentials, DB user names | env only, filled from the secret manager (`op://` references, skill `ddd-secrets-and-env-hardening-specialist`) | `Config::getEnv()` |
-| PLATFORM | hosts, ports, URLs of the deployment (`PUBLIC_URL`), `APP_ENV`, `APP_DEBUG`, `APP_STAGE`, DB host and name, Redis host, host paths | env (set by the deployment, differs per host) | `Config::getEnv()` |
-| SETTING | everything else: TTLs, limits, flags, prefixes, header values, algorithms, language lists, cache backends | config file `config/app/<Area>/<File>.php`, per stage in `config/app/@stages/<APP_STAGE>/…` | `Config::getSetting()` |
+| PLATFORM | hosts, ports, URLs of the deployment (`APP_PUBLIC_URL`), `APP_ENV`, `APP_DEBUG`, `APP_STAGE`, DB host and name, Redis host, host paths | env (set by the deployment, differs per host) | `Config::getEnv()` |
+| SETTING | everything else: TTLs, limits, flags, prefixes, header values, algorithms, language lists, cache backends, DB drivers | config file `config/app/<Area>/<File>.php`, per stage in `config/app/@stages/<APP_STAGE>/…` | `Config::getSetting()` |
 
-A secret is never written into a config file; a setting is never added as an env variable. When in doubt whether a
-value is a setting or platform: if it differs between two hosts of the same stage, it is platform; if it differs only
-between stages, it is a setting in a stage file.
+A secret is never written into a config file; a setting is never added as an env variable and never read from one.
+When in doubt whether a value is a setting or platform: if it differs between two hosts of the same stage, it is
+platform; if it differs only between stages, it is a setting in a stage file.
+
+## Naming env variables
+
+1. **Shape:** `<DOMAIN>[_<FEATURE>][_<PROVIDER>][_<MODE>]_<KIND>` (`PLATFORM_DB_DEFAULT_HOST`,
+   `PLATFORM_LOGGING_QUERY_TOKEN`, `APP_SECURITY_JWT_SIGNING_KEY`). A key stands at its purpose, never at the issuer of
+   the value or the route it takes to the process.
+2. **Two domains for the framework:** `APP_` is the application itself (`APP_PUBLIC_URL`, `APP_STAGE`), `APP_SECURITY_`
+   its own key material (signing keys, hash keys, encryption passwords); `PLATFORM_` is what several domains stand on
+   (databases `PLATFORM_DB_`, caches `PLATFORM_CACHE_`, logging `PLATFORM_LOGGING_`, object storage
+   `PLATFORM_STORAGE_`).
+3. **One path per feature:** a feature's secrets (env) and settings (config) share its path; the feature word is the
+   one of its config file (`Common/Issues.php` → the logging feature's settings under `Common.Issues`). Config layer
+   words (`Repo`, `Base`, `Common`) are left out of env names.
+4. **Identifier beside its secret:** an identifier that is replaced together with its secret (an access key id beside
+   its secret access key, a query user beside its token) is an env key beside it; an id that outlives its secret (an
+   account, a project, a bucket name kept across rotations) is a setting.
+5. **One value, one name:** no chain, no fallback between names. Where a reader may need another credential on some
+   host, the env name it reads is a setting (the setting names the variable, the variable holds the secret).
+6. **No application in a package default:** a name a package ships never contains an application's network or
+   product.
+7. **`DEV_` is for per-process developer switches** that a developer sets inline for one process
+   (`DEV_AI_AGENT_TRACE_ENABLED=1 bin/console …`); a server env never contains a `DEV_` key, so a CI lint can refuse
+   them by prefix.
+
+A placeholder in a documented name (`PLATFORM_DB_<SCOPE>_HOST`, `PLATFORM_CACHE_<GROUP>_HOST`,
+`PLATFORM_STORAGE_<STORE>_URL`) is the upper-case scope, group or store name; Core builds these names with
+`EntityManagerFactory::getEnvName()` (prefix `EntityManagerFactory::ENV_PREFIX`), `Cache::getEnvName()` and
+`ObjectStorageSettings::getEnvName()`. A list in one variable is
+comma-separated: `PLATFORM_CACHE_<GROUP>_HOSTS=sentinel-a:26379,sentinel-b:26379` (each entry `host:port`, blanks
+around entries are ignored).
+
+**An empty env value is no value.** Readers treat `KEY=` like a missing key: a renamed key left empty runs as if it
+were not set (a scope without host is not configured, a store without credentials is not configured). There is no
+fallback to a former name.
 
 ## Resolution of a setting
 
-`Config::getSetting('Common.HttpClient.timeoutSeconds', 'HTTP_CLIENT_HTTP_TIMEOUT')`:
+`Config::getSetting('Common.HttpClient.timeoutSeconds')`:
 
 1. **The application's config:** its stage file (`config/app/@stages/<APP_STAGE>/Common/HttpClient.php`), merged over
    its base file (`config/app/Common/HttpClient.php`).
-2. **The legacy env variable** (second argument), when set and not empty: the value is used and a deprecation is
-   reported once per process and variable (`Config::reportSettingReadFromLegacyEnv()`, Symfony's deprecation log).
-3. **The package default:** the module's and the framework's config files (their stage files included).
+2. **The package default:** the module's and the framework's config files (their stage files included).
 
-Per key: an application file that leaves a key out gets the env value, then the package default. (`Config::get()`
-keeps its whole-file rule: a file of a higher root replaces the file at the same path; `getSetting()` asks the
-application tier and the package tier separately.) null counts as not set; `''`, `false`, `0` and `[]` in the
-application's config are values.
+Per key: an application file that leaves a key out gets the package default. (`Config::get()` keeps its whole-file
+rule: a file of a higher root replaces the file at the same path; `getSetting()` asks the application tier and the
+package tier separately.) null counts as not set; `''`, `false`, `0` and `[]` in the application's config are values.
+The environment is never read for a setting.
 
 `Config::getApplicationValue()` / `Config::getPackageValue()` read one tier alone. The tier values are cached per
-process (key: tier, its roots, the stage); the env variable is read live.
+process (key: tier, its roots, the stage).
 
-## Readers whose env variable still wins (until the next major)
+## Setting a value in a test
 
-Before 3.60.0 some readers let a set env variable win over the committed config, and hosts rely on it (an index per
-host over a committed `querySelector`, an object-store `prefix` per workspace). Within the 3.x line these readers keep
-that order, through `Config::getSettingPreferringLegacyEnv($configPath, $legacyEnvName, $readLegacyEnvValue,
-$readCommittedValue)`:
+`Config::overrideSettingForTest(string $configPath, mixed $value)` sets an application value by dot path, for
+`getSetting()`, `getApplicationValue()` and `get()` alike, without a config file:
 
-1. **The legacy env variable**, when set: it wins and is reported as deprecated once per process and variable.
-2. **The committed value** (the class's own config section, or the application's config, then the package default).
-3. **The default** in code.
+```php
+protected function setUp(): void
+{
+    Config::overrideSettingForTest('Common.Auth.jwtHashMethod', 'HS256');
+    Config::overrideSettingForTest('Common.Cache.groups.apc', ['namespace' => 'test', 'defaultTTL' => 60]);
+}
 
-| Reader | Settings |
-|---|---|
-| `IssuesLogSettings`, `IssuesRegistrySettings` | every setting of `Common.Issues`, with `ES_LOGS_INDEX` / `ES_LOGS_INDEX_DEV` (after their `ISSUES_*` names) and `ISSUES_ES_KEYWORD_SUFFIX` (an empty value is a value) |
-| `WorkersSettings` | every setting of `Common.Workers` (`WORKERS_*`) |
-| `ObjectStorageSettings` | the settings of a store, `ObjectStorageSettings::DEPRECATED_ENV_SETTINGS` (driver, pathStyle, prefix, timeouts, retries, HTTP version, conditionalWrites, credentials) |
-| `DDDService` (memory release step) | `Base.Repo.database.memoryReleaseStepPercentOfLimit` (`DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT`) |
+protected function tearDown(): void
+{
+    Config::resetSettingOverridesForTest();   // removes every override
+}
+```
 
-**Host step to switch to config first:** move the value out of the env into the config (a stage file for a value per
-stage) and remove the env line; from then on the config decides. The next major removes the legacy env read of these
-readers. Their platform values (query URL, Elasticsearch host, store endpoint, region, bucket, path, driver options)
-stay env-first and are not deprecated; their secrets stay env-only.
-
-Every other setting was env-only before 3.60.0 (no committed config existed) and is read config first with
-`Config::getSetting()`: the env still applies whenever the application's config leaves the key out, so nothing changes
-for a host that has no config for it. A new reader never uses `getSettingPreferringLegacyEnv()`.
+- An override replaces the value at its path whole (a map is not merged); a read of a parent path sees it inside the
+  parent, a read below it reads into it. The latest override of a path wins.
+- `null` overrides a value away (the setting then answers the package default, like a null in a stage file).
+- An empty path throws `InvalidArgumentException`. Overrides live in the process until reset; a test that sets one
+  resets in `tearDown()`.
+- A secret or platform value in a test is set in `$_ENV` (or `Config::setEnv()`), never through an override.
 
 ## The stage layer
 
@@ -77,6 +107,8 @@ for a host that has no config for it. A new reader never uses `getSettingPreferr
   module file the application did not replace. A module may ship `@stages/prod/…` defaults; the application's stage
   file overrides them.
 - **A stage file without a base file** at its path is merged over nothing (the value is the stage file's).
+- **A null in a stage file removes the committed value** for that stage: `['timeoutSeconds' => null]` takes the
+  application's `timeoutSeconds` away, and `getSetting()` answers the package default; `get()` answers null.
 - **Caching:** the config tree of a process holds the merged values; `Config::setStage()` / `resetStage()` drop it, and
   the tier caches of `getSetting()` are keyed by the stage.
 
@@ -85,7 +117,7 @@ for a host that has no config for it. A new reader never uses `getSettingPreferr
 - **At runtime only.** Nothing reads a setting while the container compiles, and `APP_STAGE` is read when the process
   first asks for the stage, not at build time: a `cache:warmup` freezes no stage value, and one image serves every stage.
 - **Config roots exist from `DDDBundle::boot()` on.** Code that runs before the bundle boots (an own bootstrap) sees no
-  config root: `getSetting()` then gives only the legacy env variable or null.
+  config root: `getSetting()` then gives null (or a test override).
 - **Settings that produce build artefacts** must not differ between the build and the runtime stage: the table prefix
   (`Base.Database.tablePrefix`) is baked into the generated `DB*Model` files, so it belongs in the base file, not in a
   stage file (or the build sets the same `APP_STAGE`).
@@ -93,9 +125,7 @@ for a host that has no config for it. A new reader never uses `getSettingPreferr
   `AuthRedis`, `IssuesLogService`): `Config::setStage()` after their first read does not refresh them. Set the stage
   in a bootstrap or a test's `setUp()`, before anything reads.
 - **"Once per process"** is once per request under PHP-FPM (no static state survives a request) and once per worker
-  in a long-running consumer. The deprecation goes to Symfony's `deprecation` channel at info level; a test suite under
-  `symfony/phpunit-bridge` counts it like any deprecation (default threshold 0), so an application that still sets a
-  legacy variable in its test environment moves it into config or raises the threshold.
+  in a long-running consumer.
 
 ## Example
 
@@ -113,17 +143,13 @@ return ['groups' => ['apc' => ['cacheType' => 'chain', 'tiers' => ['apc', 'redis
 ## Writing a package setting
 
 1. Ship the default in the package's config file (`config/app/<Area>/<File>.php`), documented key by key.
-2. Read it with `Config::getSetting('<Area>.<File>.<key>')`. A setting that used to be an env variable passes that name
-   as the legacy argument, so applications that still set it keep working (reported as deprecated).
+2. Read it with `Config::getSetting('<Area>.<File>.<key>')`.
 3. Never name an env variable in a config file for a non-secret (`'fooEnvironmentVariable' => 'FOO'`): put the value
-   itself under the key. A config key that names the env variable of a SECRET is fine.
+   itself under the key. A config key that names the env variable of a SECRET is fine (rule 5 above).
+4. A new env variable is a secret or a platform value and follows the naming rules above.
 
-## Deprecation path
+## Renaming an env variable or a setting
 
-- Since 3.60.0 every Core setting has its config key; the env variable is deprecated, reported once per process and
-  variable: a fallback for most settings, still the winner for the readers listed in "Readers whose env variable still
-  wins".
-- An application moves each value from `.env` and the cluster values into `config/app/…` (a stage file for values that
-  differ per stage) and deletes the env line; the deprecation log shows what is left.
-- The next major version removes the env fallback of settings and the legacy env read of those readers: an env
-  variable of a setting is then no longer read, and the committed value decides everywhere.
+A rename ships in the package's `renames.json` (kind `envVar` or `configKey`, placeholders like `<SCOPE>` allowed for
+env names) and in its CHANGELOG; applications apply it with `vendor/bin/ddd-renames`. The old name is not read beside
+the new one.

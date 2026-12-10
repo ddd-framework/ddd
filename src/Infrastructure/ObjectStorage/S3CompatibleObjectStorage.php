@@ -76,7 +76,7 @@ class S3CompatibleObjectStorage implements StreamingObjectStorage, ParallelReada
     }
 
     /**
-     * The driver `s3`. The service builds it only for a configured store: with `ACCESS_KEY` and `SECRET_KEY`, or with
+     * The driver `s3`. The service builds it only for a configured store: with `ACCESS_KEY_ID` and `SECRET_ACCESS_KEY`, or with
      * `credentials: ambient` (async-aws's credential chain: environment, profile, web identity, instance metadata).
      */
     public static function fromSettings(ObjectStorageSettings $objectStorageSettings, ?LoggerInterface $logger = null): static

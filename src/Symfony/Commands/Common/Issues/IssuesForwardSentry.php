@@ -22,11 +22,11 @@ use Symfony\Component\Console\Output\OutputInterface;
 /**
  * Forwards the error events of the issues log files to Sentry ({@see IssuesSentryForwarder}). Runs where the files
  * are — a sidecar / cron next to the application, one per pod or host — never in the request. The files are the
- * `ISSUES_LOG_TARGET=file` files of this environment (all days with `{date}`), or `--file`.
+ * `Common.Issues.target=file` files of this environment (all days with `{date}`), or `--file`.
  */
 #[AsCommand(
     name: 'app:issues:forward-sentry',
-    description: 'Forwards the error events of the issues log files to Sentry (ISSUES_SENTRY_DSN), asynchronously',
+    description: 'Forwards the error events of the issues log files to Sentry (PLATFORM_LOGGING_SENTRY_DSN), asynchronously',
 )]
 class IssuesForwardSentry extends IssuesCommand
 {
@@ -48,7 +48,7 @@ class IssuesForwardSentry extends IssuesCommand
     {
         $issuesRegistrySettings = IssuesRegistrySettings::fromEnvironment();
         if ($issuesRegistrySettings->sentryDsn === null) {
-            $this->getErrorOutput($output)->writeln('<error>No Sentry DSN: set ISSUES_SENTRY_DSN (or SENTRY_DSN)</error>');
+            $this->getErrorOutput($output)->writeln('<error>No Sentry DSN: set PLATFORM_LOGGING_SENTRY_DSN</error>');
             return Command::INVALID;
         }
         try {
@@ -60,7 +60,7 @@ class IssuesForwardSentry extends IssuesCommand
         $issuesLogSettings = IssuesLogService::getSettings();
         $explicitFilePaths = (array)$input->getOption('file');
         if ($explicitFilePaths === [] && $issuesLogSettings->target !== IssuesLogSettings::TARGET_FILE) {
-            $this->getErrorOutput($output)->writeln('<error>ISSUES_LOG_TARGET is not "file": name the files with --file</error>');
+            $this->getErrorOutput($output)->writeln('<error>Common.Issues.target is not "file": name the files with --file</error>');
             return Command::INVALID;
         }
         $stateFilePath = (string)($input->getOption('state-file')

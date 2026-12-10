@@ -10,25 +10,27 @@ use Throwable;
 
 /**
  * The configuration of one named object store. Committed in the application's `config/app/Common/ObjectStorage.php`
- * (`Config::get('Common.ObjectStorage')`, `['stores' => ['<name>' => ['driver' => 's3', 'endpoint' => …]]]`); the
- * environment variable `OBJECT_STORAGE_<NAME>_<SETTING>` overrides a committed value (NAME upper case, every other
- * character than A-Z and 0-9 an underscore). The credentials come from the environment only:
- * `OBJECT_STORAGE_<NAME>_ACCESS_KEY` / `_SECRET_KEY`.
+ * (`Config::get('Common.ObjectStorage')`, `['stores' => ['<name>' => ['driver' => 's3', 'prefix' => …]]]`). The platform
+ * values of a store come from `PLATFORM_STORAGE_<NAME>_URL`, `_REGION`, `_BUCKET`, `_DIR` and a driver option's
+ * `PLATFORM_STORAGE_<NAME>_<OPTION>` (NAME upper case, every other character than A-Z and 0-9 an underscore), else from
+ * the store's committed key; the credentials from the environment only: `PLATFORM_STORAGE_<NAME>_ACCESS_KEY_ID` /
+ * `_SECRET_ACCESS_KEY`. The settings (driver, pathStyle, prefix, timeouts, retries, HTTP version, conditional writes,
+ * credentials mode) are committed only ({@see self::SETTINGS_WITHOUT_ENV}).
  *
  * Drivers: `'drivers' => ['<driver name>' => <class>]` in the same file maps a driver name to a class implementing
  * {@see ObjectStorageDriver}; `s3` and `filesystem` are registered the same way ({@see self::BUILT_IN_DRIVER_CLASSES})
  * and an application entry of the same name replaces them. A driver reads its own keys with {@see self::getOption()}.
  *
  * A store is configured when it has a registered driver and the driver's settings are usable
- * ({@see self::getNotConfiguredReason()}): an s3 store needs both keys, or `credentials: ambient`
- * (`OBJECT_STORAGE_<NAME>_CREDENTIALS=ambient`) to use the credential chain of the host on purpose. A store that is not
+ * ({@see self::getNotConfiguredReason()}): an s3 store needs both keys, or `'credentials' => 'ambient'` to use the
+ * credential chain of the host on purpose. A store that is not
  * configured gets null from {@see \DDD\Infrastructure\Services\ObjectStorageService} and its consumers degrade; a
  * driver name that is not registered is an error.
  */
 class ObjectStorageSettings extends ValueObject
 {
     public const string CONFIG_PATH = 'Common.ObjectStorage';
-    public const string ENV_PREFIX = 'OBJECT_STORAGE_';
+    public const string ENV_PREFIX = 'PLATFORM_STORAGE_';
 
     /** Any S3-compatible service: AWS S3, Hetzner Object Storage, MinIO, Cloudflare R2 — only the settings differ */
     public const string DRIVER_S3 = 's3';
@@ -49,14 +51,16 @@ class ObjectStorageSettings extends ValueObject
     public const string CREDENTIALS_AMBIENT = 'ambient';
 
     public const string SETTING_DRIVER = 'DRIVER';
-    public const string SETTING_ENDPOINT = 'ENDPOINT';
+    /** @var string Platform value: the S3 endpoint URL (env suffix) */
+    public const string SETTING_ENDPOINT = 'URL';
     public const string SETTING_REGION = 'REGION';
     public const string SETTING_BUCKET = 'BUCKET';
-    public const string SETTING_ACCESS_KEY = 'ACCESS_KEY';
-    public const string SETTING_SECRET_KEY = 'SECRET_KEY';
+    public const string SETTING_ACCESS_KEY = 'ACCESS_KEY_ID';
+    public const string SETTING_SECRET_KEY = 'SECRET_ACCESS_KEY';
     public const string SETTING_PATH_STYLE = 'PATH_STYLE';
     public const string SETTING_PREFIX = 'PREFIX';
-    public const string SETTING_PATH = 'PATH';
+    /** @var string Platform value: the filesystem root directory (env suffix) */
+    public const string SETTING_PATH = 'DIR';
     public const string SETTING_TIMEOUT_SECONDS = 'TIMEOUT_SECONDS';
     public const string SETTING_MAX_DURATION_SECONDS = 'MAX_DURATION_SECONDS';
     public const string SETTING_MAX_RETRIES = 'MAX_RETRIES';
@@ -65,13 +69,12 @@ class ObjectStorageSettings extends ValueObject
     public const string SETTING_CREDENTIALS = 'CREDENTIALS';
 
     /**
-     * Settings (not platform values, not secrets): their env variable is deprecated (reported once per process) but
-     * still wins over the committed value until the next major, as before 3.60.0 — a per-host or per-workspace value
-     * such as the `prefix` keeps its isolation. Endpoint, region, bucket, path and driver options are platform values
-     * (env first, not deprecated); the keys are env only.
+     * Settings (not platform values, not secrets): read from the store's committed configuration only, never from the
+     * environment (a value per stage goes into a stage file). Endpoint, region, bucket, path and driver options are
+     * platform values (env first, then the committed key); the keys are env only.
      * @var string[]
      */
-    public const array DEPRECATED_ENV_SETTINGS = [
+    public const array SETTINGS_WITHOUT_ENV = [
         self::SETTING_DRIVER,
         self::SETTING_PATH_STYLE,
         self::SETTING_PREFIX,
@@ -206,10 +209,10 @@ class ObjectStorageSettings extends ValueObject
     {
         if ($this->driver === null) {
             return sprintf(
-                'Object storage "%s": no driver (%s, or `driver` of the store in %s)',
+                'Object storage "%s": no driver (`driver` of the store in %s.%s)',
                 $this->name,
-                static::getEnvName($this->name, self::SETTING_DRIVER),
-                self::CONFIG_PATH
+                self::CONFIG_PATH,
+                self::CONFIG_KEY_STORES
             );
         }
         if ($this->driverClass === null) {
@@ -237,18 +240,17 @@ class ObjectStorageSettings extends ValueObject
         if (is_a($this->driverClass, S3CompatibleObjectStorage::class, true) && !$this->usesAmbientCredentials()
             && ($this->accessKey === null || $this->secretKey === null)) {
             return sprintf(
-                'Object storage "%s": the s3 driver has no credentials: set %s and %s, or declare `credentials: ambient` (%s=ambient) to use the credential chain of the host (environment, profile, instance metadata)',
+                'Object storage "%s": the s3 driver has no credentials: set %s and %s, or declare `credentials: ambient` in the store\'s config to use the credential chain of the host (environment, profile, instance metadata)',
                 $this->name,
                 static::getEnvName($this->name, self::SETTING_ACCESS_KEY),
-                static::getEnvName($this->name, self::SETTING_SECRET_KEY),
-                static::getEnvName($this->name, self::SETTING_CREDENTIALS)
+                static::getEnvName($this->name, self::SETTING_SECRET_KEY)
             );
         }
         return null;
     }
 
     /**
-     * A setting of the store's driver: `OBJECT_STORAGE_<NAME>_<OPTION>` (the option name in upper snake case,
+     * A setting of the store's driver: `PLATFORM_STORAGE_<NAME>_<OPTION>` (the option name in upper snake case,
      * `gatewayUrl` → `GATEWAY_URL`), else the store's committed key of that name, else $default.
      */
     public function getOption(string $optionName, ?string $default = null): ?string
@@ -317,32 +319,24 @@ class ObjectStorageSettings extends ValueObject
         return is_array($storeSettingsByName) ? array_values(array_map('strval', array_keys($storeSettingsByName))) : [];
     }
 
-    /** `OBJECT_STORAGE_<NAME>_<SETTING>` */
+    /** `PLATFORM_STORAGE_<NAME>_<SETTING>` */
     public static function getEnvName(string $storeName, string $setting): string
     {
         return self::ENV_PREFIX . strtoupper((string)preg_replace('/[^A-Za-z0-9]/', '_', $storeName)) . '_' . $setting;
     }
 
     /**
-     * A store setting: the env variable, else the committed value of the store, null when neither is set. For a SETTING
-     * ({@see self::DEPRECATED_ENV_SETTINGS}) a set env variable is reported once per process as deprecated
-     * ({@see Config::getSettingPreferringLegacyEnv()}); a platform value (endpoint, region, bucket, path, a driver
-     * option) is not.
+     * A store value: for a SETTING ({@see self::SETTINGS_WITHOUT_ENV}) the committed value of the store; for a platform
+     * value (endpoint, region, bucket, path, a driver option) the env variable, else the committed value. Null when
+     * not set.
      */
     protected static function readSetting(string $storeName, string $setting, string $configKey): ?string
     {
-        $envName = static::getEnvName($storeName, $setting);
-        $readCommittedValue = static fn(): ?string
-            => static::stringifySettingValue(static::readCommittedStoreSettings($storeName)[$configKey] ?? null);
-        if (in_array($setting, self::DEPRECATED_ENV_SETTINGS, true)) {
-            return Config::getSettingPreferringLegacyEnv(
-                self::CONFIG_PATH . '.' . self::CONFIG_KEY_STORES . '.' . $storeName . '.' . $configKey,
-                $envName,
-                static fn(string $legacyEnvName): ?string => static::readEnv($legacyEnvName),
-                $readCommittedValue
-            );
+        $committedValue = static::stringifySettingValue(static::readCommittedStoreSettings($storeName)[$configKey] ?? null);
+        if (in_array($setting, self::SETTINGS_WITHOUT_ENV, true)) {
+            return $committedValue;
         }
-        return static::readEnv($envName) ?? $readCommittedValue();
+        return static::readEnv(static::getEnvName($storeName, $setting)) ?? $committedValue;
     }
 
     /** A committed value as a string; null when unset, empty or a list */

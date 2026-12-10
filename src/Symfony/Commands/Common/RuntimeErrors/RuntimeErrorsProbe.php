@@ -177,7 +177,7 @@ class RuntimeErrorsProbe extends Command
             'Read-off:',
             '• multi_terms OK with buckets => the COARSE (type, file) grouping works on this cluster.',
             '• whichever of error.type / error.type.keyword returns buckets is the field to use:',
-            '  bare = ISSUES_ES_KEYWORD_SUFFIX="" (mapped as keyword), .keyword = the default.',
+            '  bare = Common.Issues.elasticsearchKeywordSuffix = "" (mapped as keyword), .keyword = the default.',
             '• a "—" key in the multi_terms output confirms the missing sentinel retains field-less docs.',
         ]);
     }

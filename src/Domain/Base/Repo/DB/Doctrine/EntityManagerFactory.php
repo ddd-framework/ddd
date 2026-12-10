@@ -31,6 +31,9 @@ class EntityManagerFactory
 
     public const string SCOPE_LEGACY_DB = 'LEGACY_DB';
 
+    /** @var string Prefix of the connection values of a scope: `PLATFORM_DB_<SCOPE>_<SUFFIX>` */
+    public const string ENV_PREFIX = 'PLATFORM_DB_';
+
     /**
      * The entity manager of a scope, created on first use and kept healthy — but never replaced while its connection
      * is inside a transaction: a new entity manager (or a reconnected connection) would run the caller's later writes
@@ -148,25 +151,36 @@ class EntityManagerFactory
         }
     }
 
+    /**
+     * The env name of a connection value of a scope: `PLATFORM_DB_<SCOPE>_<SUFFIX>` (HOST, PORT, DATABASE, USER,
+     * PASSWORD, SERVER_VERSION, DIRECT_HOST, DIRECT_PORT)
+     */
+    public static function getEnvName(string $scope, string $envSuffix): string
+    {
+        return self::ENV_PREFIX . $scope . '_' . $envSuffix;
+    }
+
+    /**
+     * The connection of a scope: driver and charset are settings (`Base.Database.scopes.<SCOPE>.driver` / `.charset`),
+     * host, port, database and server version platform values, user and password secrets
+     * (`PLATFORM_DB_<SCOPE>_*`, {@see self::getEnvName()}).
+     */
     protected static function getDBConfigForScope(string $scope = self::SCOPE_DEFAULT): array
     {
         $config = [
-            'driver' => Config::getEnv("DB_{$scope}_CONNECTION_DRIVER"),
-            'host' => Config::getEnv("DB_{$scope}_CONNECTION_HOST"),
-            'user' => Config::getEnv("DB_{$scope}_CONNECTION_USER"),
-            'password' => Config::getEnv("DB_{$scope}_CONNECTION_PASSWORD"),
-            'dbname' => Config::getEnv("DB_{$scope}_CONNECTION_DB_NAME"),
-            'server_version' => Config::getEnv("DB_{$scope}_CONNECTION_DB_SERVER_VERSION"),
-            'charset' => Config::getEnv("DB_{$scope}_CONNECTION_DB_SERVER_CHARSET"),
+            'driver' => Config::getSetting("Base.Database.scopes.{$scope}.driver"),
+            'host' => Config::getEnv(self::getEnvName($scope, 'HOST')),
+            'user' => Config::getEnv(self::getEnvName($scope, 'USER')),
+            'password' => Config::getEnv(self::getEnvName($scope, 'PASSWORD')),
+            'dbname' => Config::getEnv(self::getEnvName($scope, 'DATABASE')),
+            'server_version' => Config::getEnv(self::getEnvName($scope, 'SERVER_VERSION')),
+            'charset' => Config::getSetting("Base.Database.scopes.{$scope}.charset"),
         ];
-        if (Config::getEnv("DB_{$scope}_CONNECTION_HOST_PORT")) {
-            $config ['port'] = Config::getEnv("DB_{$scope}_CONNECTION_HOST_PORT");
+        if (Config::getEnv(self::getEnvName($scope, 'PORT'))) {
+            $config ['port'] = Config::getEnv(self::getEnvName($scope, 'PORT'));
         }
         $proxyGenerationMode = AbstractProxyFactory::AUTOGENERATE_FILE_NOT_EXISTS;
-        if ($proxyGenerationConfig = Config::getSetting(
-            "Base.Database.scopes.{$scope}.doctrineProxyGenerationMode",
-            "DB_{$scope}_DOCTRINE_PROXY_GENERATION_MODE"
-        )) {
+        if ($proxyGenerationConfig = Config::getSetting("Base.Database.scopes.{$scope}.doctrineProxyGenerationMode")) {
             $proxyGenerationMode = match ($proxyGenerationConfig) {
                 'AUTOGENERATE_FILE_NOT_EXISTS' => AbstractProxyFactory::AUTOGENERATE_FILE_NOT_EXISTS,
                 'AUTOGENERATE_ALWAYS' => AbstractProxyFactory::AUTOGENERATE_ALWAYS,
@@ -210,9 +224,9 @@ class EntityManagerFactory
         // session-scoped advisory lock on a PgBouncer transaction-mode connection leaks and loses mutual
         // exclusion. Checked here, at scope boot, rather than lazily inside PostgresLockService, so a
         // misconfigured scope fails loudly before anything tries to take a lock on it.
-        if ($dialect->capabilities()->isPostgres() && !Config::getEnv("DB_{$scope}_DIRECT_HOST")) {
+        if ($dialect->capabilities()->isPostgres() && !Config::getEnv(self::getEnvName($scope, 'DIRECT_HOST'))) {
             throw new DatabaseConfigurationException(
-                "DB_{$scope}_DIRECT_HOST is required on PostgreSQL: named locks (LockService) take a dedicated, "
+                self::getEnvName($scope, 'DIRECT_HOST') . " is required on PostgreSQL: named locks (LockService) take a dedicated, "
                 . 'non-pooled connection, because a session-scoped advisory lock on a PgBouncer transaction-mode '
                 . 'connection leaks and loses mutual exclusion (architecture plan §4.12).'
             );
@@ -249,10 +263,11 @@ class EntityManagerFactory
         return DialectResolver::forDriver($configSettings['connectionParams']['driver']);
     }
 
-    /** Whether the scope has a connection configured (`DB_<SCOPE>_CONNECTION_DRIVER`) */
+    /** Whether the scope has a connection configured in this environment (`PLATFORM_DB_<SCOPE>_HOST`) and a driver */
     public static function isScopeConfigured(string $scope = self::SCOPE_DEFAULT): bool
     {
-        return (string)(self::getDBConfigForScope($scope)['connectionParams']['driver'] ?? '') !== '';
+        $connectionParams = self::getDBConfigForScope($scope)['connectionParams'];
+        return (string)($connectionParams['driver'] ?? '') !== '' && (string)($connectionParams['host'] ?? '') !== '';
     }
 
     /**
@@ -264,11 +279,20 @@ class EntityManagerFactory
      */
     protected static function assertScopeIsConfigured(string $scope, array $configSettings): void
     {
+        if ((string)($configSettings['connectionParams']['host'] ?? '') === '') {
+            throw new DatabaseConfigurationException(sprintf(
+                'The database scope %s is not configured: %s (and the other %s* variables) are not set in this '
+                . 'environment.',
+                $scope,
+                self::getEnvName($scope, 'HOST'),
+                self::getEnvName($scope, '')
+            ));
+        }
         if ((string)($configSettings['connectionParams']['driver'] ?? '') === '') {
             throw new DatabaseConfigurationException(sprintf(
-                'The database scope %s is not configured: DB_%s_CONNECTION_DRIVER (and the other DB_%s_CONNECTION_* '
-                . 'variables) are not set in this environment.',
-                $scope, $scope, $scope
+                'The database scope %s has no driver: set the setting Base.Database.scopes.%s.driver.',
+                $scope,
+                $scope
             ));
         }
     }

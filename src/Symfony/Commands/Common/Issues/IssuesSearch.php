@@ -57,7 +57,7 @@ class IssuesSearch extends IssuesCommand
         /** @var IssuesRegistryJobService $issuesRegistryJobService */
         $issuesRegistryJobService = DDDService::instance()->getService(IssuesRegistryJobService::class);
         if (!$issuesRegistryJobService->getSettings()->hasQueryBackend()) {
-            $this->getErrorOutput($output)->writeln('<error>No query backend configured (ISSUES_QUERY_BACKEND)</error>');
+            $this->getErrorOutput($output)->writeln('<error>No query backend configured (Common.Issues.queryBackend)</error>');
             return Command::FAILURE;
         }
         $levels = array_values(array_filter(array_map('trim', explode(',', (string)$input->getOption('level')))));

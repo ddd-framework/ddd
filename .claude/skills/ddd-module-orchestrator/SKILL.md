@@ -179,7 +179,8 @@ The rulebook: [references/package-cuts-and-names.md](references/package-cuts-and
 ### Renames ship as data (`renames.json`, `ddd-renames`)
 
 A release that renames a skill name, constant, class, namespace, config key, console command, package id or env var
-adds one entry per rename to `renames.json` at the package root (`{ version, kind, old, new, note? }`; schema
+adds one entry per rename to `renames.json` at the package root (`{ version, kind, old, new, note? }`; an env var
+name may carry placeholders such as `<SCOPE>`; schema
 `tools/Renames/renames.schema.json` in Core) in the same commit, and runs `vendor/bin/ddd-renames validate` (no chain,
 swap or duplicate within a version, old != new). The CHANGELOG names the renames; the map carries them.
 Applications run `vendor/bin/ddd-renames` after `composer update` (dry run, file:line), then `--apply` and commit the
@@ -212,7 +213,7 @@ needs its Packagist registration and the repository's Packagist webhook (owner, 
 
 Any application using DDD modules needs a `composer update` after module releases. Consuming apps set `config.platform.php`, so a plain `composer update -W` is correct — no `--ignore-platform-reqs` (see the platform note below). Check the application's `composer.json` for `mgamadeus/*` dependencies.
 
-Keep the list of consuming apps, their checkout paths and their table prefix (`Base.Database.tablePrefix`, legacy env `DATABASE_TABLE_PREFIX`) in local, untracked notes —
+Keep the list of consuming apps, their checkout paths and their table prefix (`Base.Database.tablePrefix`) in local, untracked notes —
 not in this public repository. An app with a table prefix (e.g. `Entity`) is the one the `--no-scripts` rule below
 protects.
 

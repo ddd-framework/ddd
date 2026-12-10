@@ -80,7 +80,7 @@ Both attributes are required. `#[HideProperty]` alone leaves the type in the sch
 `DatabaseSchemaDiffService::computeDiffs(?array $entityClasses = null): DBTableDiffs`
 
 1. Build target: `EntityModelGeneratorService::getDatabaseModels($entityClasses, filterOverriddenEntities: true)`. NOTE: `filterOverriddenEntities` **defaults to `false`** — the generator only filters framework-side entities whose short class name is reused by an app-side descendant (via `filterOutOverriddenEntities()` walking parents and stopping at `#[SubclassIndicator]`) when a caller passes `true`, which `computeDiffs()` does. Without the filter, both classes would emit a `DatabaseModel` with the same `sqlTableName` and the diff would double up.
-2. Get live tables. Skip ignored ones (setting `Base.Database.schemaDiffIgnoredTables`, legacy env `DB_DIFF_IGNORED_TABLES`; always `['doctrine_migration_versions', 'messenger_messages']`).
+2. Get live tables. Skip ignored ones (setting `Base.Repo.database.schemaDiffIgnoredTables`, `DatabaseSchemaDiffService::IGNORED_TABLES_CONFIG_KEY`; always `['doctrine_migration_versions', 'messenger_messages']`).
 3. For each target `DatabaseModel`:
    - Skip STI subclasses (`$databaseModel->parentEntityCLassWithNamespace !== null`) — their tables are owned by the STI parent.
    - Introspect the live table.
@@ -719,7 +719,7 @@ DTOs: `DDD\Presentation\Api\Admin\Common\DatabaseModels\Dtos\`. What the trait a
   passed as `false` and no request DTO has a field for it — a large-table copy-forcing change runs from a console
   command or a message handler.
 - **Schema writes disabled:** `applyDiff` and `applyDiffs` answer 403 on a process that shares another stage's
-  database: `APP_SCHEMA_WRITES_DISABLED=1` in the process environment or `.env`. The read-only routes (`diff`,
+  database: `PLATFORM_DB_SCHEMA_WRITES_DISABLED=1` in the process environment or `.env`. The read-only routes (`diff`,
   `generateDatabaseTables`, `generateDoctrineModels`, `generateForEntity`) stay available there — they return text and
   never execute it (on PostgreSQL the diff builds its target in a scratch schema that is rolled back). An application
   with its own signal (e.g. a development workspace pointed at the production database) overrides

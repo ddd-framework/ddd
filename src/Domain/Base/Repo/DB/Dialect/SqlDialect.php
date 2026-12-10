@@ -83,7 +83,7 @@ interface SqlDialect
      * neither can know on its own which scope's connection a lock should run against. `MariaDbDialect` locks the
      * given $connection directly (today's behaviour, unchanged). `PostgresDialect` ignores $connection — a
      * session-scoped advisory lock on a PgBouncer transaction-mode connection leaks and loses mutual exclusion —
-     * and opens its own direct, non-pooled connection from $scope's `DB_<SCOPE>_DIRECT_HOST`/`DB_<SCOPE>_DIRECT_PORT`
+     * and opens its own direct, non-pooled connection from $scope's `PLATFORM_DB_<SCOPE>_DIRECT_HOST`/`PLATFORM_DB_<SCOPE>_DIRECT_PORT`
      * instead.
      */
     public function locks(Connection $connection, string $scope = 'DEFAULT'): LockService;

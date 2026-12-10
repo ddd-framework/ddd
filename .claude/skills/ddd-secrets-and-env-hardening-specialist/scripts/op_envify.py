@@ -6,7 +6,7 @@ A plaintext backup is written first (default: <env>_backup) — that backup beco
 the working file for rotation; delete it when the item is the only source.
 
 Usage:
-  op_envify.py --env .env --item env_secrets-myapp_backend --keys APP_SECRET,DB_DEFAULT_CONNECTION_PASSWORD,...
+  op_envify.py --env .env --item env_secrets-myapp_backend --keys APP_SECRET,PLATFORM_DB_DEFAULT_PASSWORD,...
   op_envify.py --env .env --item ... --keys ... --dry-run
   op_envify.py --env .env --item ... --keys ... --vault-ref AUT-MYAPP   # literal vault instead of $OP_VAULT
 """

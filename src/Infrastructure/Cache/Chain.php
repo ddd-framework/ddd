@@ -20,10 +20,9 @@ use Throwable;
  * scope invalidation (EntityCacheScopeInvalidations) is validated ABOVE the cache instance at read time and is
  * therefore tier-agnostic — no invalidation semantics change.
  *
- * CONFIG (env, per group): route any group to the chain type and list its tiers, e.g.
- *   CACHE_APC_CACHE_GROUP='chain'
- *   CACHE_APC_TIERS='apc,redis'        # server: in-memory first, cluster-shared second
- *   CACHE_APC_TIERS='phpfiles'         # local dev/CLI: file cache only
+ * CONFIG (settings `Common.Cache.groups.<group>`): route any group to the chain type and list its tiers, e.g.
+ *   'apc' => ['cacheType' => 'chain', 'tiers' => ['apc', 'redis']]   # server: in-memory first, cluster-shared second
+ *   'apc' => ['cacheType' => 'chain', 'tiers' => ['phpfiles']]       # local dev/CLI (a stage file): file cache only
  * Every tier name must be a configured cache group ({@see Cache::instance()}). The tier list is the
  * degradation mechanism: an environment without Redis simply does not list it. A tier whose ADAPTER cannot be
  * constructed (missing extension, invalid config) is skipped with a PHP warning — but a tier that constructs
@@ -61,7 +60,7 @@ class Chain extends Cache
             }
             if ($tierAdapters === []) {
                 throw new BadMethodCallException(
-                    'Cache chain has no usable tiers — check the CACHE_<GROUP>_TIERS configuration.'
+                    'Cache chain has no usable tiers — check the `tiers` setting of the group (Common.Cache.groups).'
                 );
             }
             $this->adapter = new ChainAdapter($tierAdapters);
@@ -74,8 +73,9 @@ class Chain extends Cache
      * redisSentinel). Tiers are constructed DIRECTLY from their type + their group's env config — deliberately
      * NOT through {@see Cache::instance()}: the chained group's own name (e.g. `apc` routed to chain) may appear
      * as a tier, and resolving it through the group registry would return the chain itself (the instance
-     * registry is keyed by group name across all classes) — the direct construction reads CACHE_APC_* for the
-     * apc tier while the group stays chained. A chain tier inside a chain is refused (one level, no recursion).
+     * registry is keyed by group name across all classes) — the direct construction reads the apc group's config
+     * (`Common.Cache.groups.apc`, `PLATFORM_CACHE_APC_*`) for the apc tier while the group stays chained. A
+     * redisSentinel tier without Sentinel hosts runs as plain Redis on its host and port. A chain tier inside a chain is refused (one level, no recursion).
      *
      * @return Cache[]
      */
@@ -100,6 +100,9 @@ class Chain extends Cache
                     continue;
                 }
                 $tierConfig = Cache::getCacheConfig($tierTypeName);
+                if ($tierClass === RedisSentinel::class && empty($tierConfig['sentinels'])) {
+                    $tierClass = Redis::class;
+                }
                 $this->tierCacheInstances[] = new $tierClass($tierConfig);
             }
         }

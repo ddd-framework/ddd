@@ -64,7 +64,7 @@ class ExpandDefinitions extends ObjectSet
         // subclass of a framework entity may declare relations the framework class does not have
         $reflectionClass = ReflectionClass::instance(self::resolveContainerClassName($referenceClassName));
 
-        $expandOnParentElements = Config::getSetting('Base.QueryOptions.expandOnParentElements', 'QUERY_OPTIONS_EXPAND_ON_PARENT_ELEMENTS') ?? false;
+        $expandOnParentElements = Config::getSetting('Base.QueryOptions.expandOnParentElements') ?? false;
         $expandDefinitions = new ExpandDefinitions();
         $expandDefinitions->referenceClassName = $referenceClassName;
         $referenceClassName = $reflectionClass->getName();

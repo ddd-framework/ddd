@@ -26,7 +26,7 @@ class WorkersSample extends Command
         /** @var WorkerMonitoringService $workerMonitoringService */
         $workerMonitoringService = DDDService::instance()->getService(WorkerMonitoringService::class);
         if (!$workerMonitoringService->getSettings()->enabled) {
-            $symfonyStyle->text('The worker monitoring is switched off (Common.Workers enabled / WORKERS_ENABLED): nothing sampled.');
+            $symfonyStyle->text('The worker monitoring is switched off (Common.Workers enabled): nothing sampled.');
             return Command::SUCCESS;
         }
         try {

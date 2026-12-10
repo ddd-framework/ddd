@@ -1,5 +1,8 @@
 # Moving an app to Symfony 7.4 / mgamadeus/ddd 2.70.x
 
+> Env and setting names in this file are the ones of their release. 4.0.0 renamed every env variable and stopped
+> reading settings from the environment: after this file, follow [ddd-4.0-migration.md](ddd-4.0-migration.md).
+
 ddd 2.70.0 moved Core to Symfony 7.4. An app that pins `symfony/* 7.3.*` stays on ddd 2.69.x until it moves too.
 Collected from the first production upgrades (2026-10). Work through it in order; every item cost one of those apps
 time.

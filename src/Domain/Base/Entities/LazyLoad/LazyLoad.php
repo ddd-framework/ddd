@@ -23,7 +23,7 @@ class LazyLoad
 
     /**
      * @var bool Whether the attribute names its repo type. Without one, the repo type is the application's default
-     * (`LAZYLOAD_DEFAULT_REPO_TYPE`), or the target class' own default repo when the target has no repo of that type
+     * (`Base.LazyLoad.defaultRepoType`), or the target class' own default repo when the target has no repo of that type
      * ({@see LazyLoad::applyDefaultRepoTypeOfTargetClass()}).
      */
     public bool $isRepoTypeDeclared = false;

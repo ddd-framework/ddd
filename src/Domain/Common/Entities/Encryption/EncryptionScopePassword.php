@@ -73,7 +73,7 @@ class EncryptionScopePassword extends Entity
     }
 
     /**
-     * Whether this holder IS the headless one: the password in `ENCRYPTION_SCOPE_PASSWORD_<SCOPE>` that a webhook
+     * Whether this holder IS the headless one: the password in `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD` that a webhook
      * or worker unlocks the scope with ({@see Encrypt::getEnvironmentPasswordForScope()}).
      *
      * Takes the scope rather than reading `$this->encryptionScope`, which would lazy-load it from the database on

@@ -14,8 +14,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Whether the issues pipeline is alive — for a liveness probe or an external monitor: exit 1 when the job is stalled
- * (no successful run within ISSUES_JOB_STALE_MINUTES) or the collector silent (no event within
- * ISSUES_COLLECTOR_SILENT_MINUTES). Without a query backend there is nothing to watch: exit 0.
+ * (no successful run within Common.Issues.jobStaleMinutes) or the collector silent (no event within
+ * Common.Issues.collectorSilentMinutes). Without a query backend there is nothing to watch: exit 0.
  */
 #[AsCommand(
     name: self::COMMAND_NAME,
@@ -30,9 +30,9 @@ class IssuesHealth extends IssuesCommand
     public const string DEPRECATED_COMMAND_NAME = 'app:issues:health';
 
     /** Shown when no line arrived for a while: silence alone does not prove a broken pipeline */
-    public const string COLLECTOR_SILENT_HINT = 'No line of any level arrived within ISSUES_COLLECTOR_SILENT_MINUTES. '
+    public const string COLLECTOR_SILENT_HINT = 'No line of any level arrived within Common.Issues.collectorSilentMinutes. '
         . 'A quiet environment can be the reason; prove the path with `php bin/console app:issues:test` '
-        . '(its line appears in app:issues:search within a minute), or raise ISSUES_COLLECTOR_SILENT_MINUTES.';
+        . '(its line appears in app:issues:search within a minute), or raise Common.Issues.collectorSilentMinutes.';
 
     protected function configure(): void
     {
@@ -55,7 +55,7 @@ class IssuesHealth extends IssuesCommand
             $this->writeJson($output, $payload);
         } else {
             $output->writeln([
-                'backend: ' . ($issuesRegistryHealth->backendConfigured ? 'configured' : 'none (ISSUES_QUERY_BACKEND)'),
+                'backend: ' . ($issuesRegistryHealth->backendConfigured ? 'configured' : 'none (Common.Issues.queryBackend)'),
                 'last successful run: ' . ($issuesRegistryHealth->lastSuccessfulRunAt?->format('Y-m-d H:i:s') ?? 'never'),
                 'newest event seen: ' . ($issuesRegistryHealth->newestEventSeenAt?->format('Y-m-d H:i:s') ?? 'never'),
                 'last error: ' . ($issuesRegistryHealth->lastError ?? '-'),

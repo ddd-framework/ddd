@@ -1,0 +1,248 @@
+{
+    "$schema": "https://raw.githubusercontent.com/ddd-framework/ddd/main/tools/Renames/renames.schema.json",
+    "format": 1,
+    "package": "mgamadeus/ddd",
+    "renames": [
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_<SCOPE>_CONNECTION_HOST",
+            "new": "PLATFORM_DB_<SCOPE>_HOST"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_<SCOPE>_CONNECTION_HOST_PORT",
+            "new": "PLATFORM_DB_<SCOPE>_PORT"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_<SCOPE>_CONNECTION_DB_NAME",
+            "new": "PLATFORM_DB_<SCOPE>_DATABASE"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_<SCOPE>_CONNECTION_USER",
+            "new": "PLATFORM_DB_<SCOPE>_USER"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_<SCOPE>_CONNECTION_PASSWORD",
+            "new": "PLATFORM_DB_<SCOPE>_PASSWORD"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_<SCOPE>_CONNECTION_DB_SERVER_VERSION",
+            "new": "PLATFORM_DB_<SCOPE>_SERVER_VERSION"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_<SCOPE>_DIRECT_HOST",
+            "new": "PLATFORM_DB_<SCOPE>_DIRECT_HOST"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_<SCOPE>_DIRECT_PORT",
+            "new": "PLATFORM_DB_<SCOPE>_DIRECT_PORT"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_COPY_SOURCE_HOST",
+            "new": "PLATFORM_DB_COPY_SOURCE_HOST"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_COPY_SOURCE_PORT",
+            "new": "PLATFORM_DB_COPY_SOURCE_PORT"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_COPY_SOURCE_USER",
+            "new": "PLATFORM_DB_COPY_SOURCE_USER"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_COPY_SOURCE_PASSWORD",
+            "new": "PLATFORM_DB_COPY_SOURCE_PASSWORD"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_COPY_SOURCE_NAME",
+            "new": "PLATFORM_DB_COPY_SOURCE_DATABASE"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "DB_COPY_TARGET_ALLOW_PATTERN",
+            "new": "PLATFORM_DB_COPY_TARGET_ALLOW_PATTERN"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "APP_SCHEMA_WRITES_DISABLED",
+            "new": "PLATFORM_DB_SCHEMA_WRITES_DISABLED"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "CACHE_<GROUP>_HOST",
+            "new": "PLATFORM_CACHE_<GROUP>_HOST"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "CACHE_<GROUP>_PORT",
+            "new": "PLATFORM_CACHE_<GROUP>_PORT"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "CACHE_<GROUP>_DATABASE",
+            "new": "PLATFORM_CACHE_<GROUP>_DATABASE"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "CACHE_<GROUP>_PASSWORD",
+            "new": "PLATFORM_CACHE_<GROUP>_PASSWORD"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "CACHE_<GROUP>_NAMESPACE",
+            "new": "PLATFORM_CACHE_<GROUP>_NAMESPACE"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "CACHE_<GROUP>_SENTINELS",
+            "new": "PLATFORM_CACHE_<GROUP>_HOSTS",
+            "note": "comma-separated host:port list"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "ISSUES_QUERY_URL",
+            "new": "PLATFORM_LOGGING_QUERY_URL"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "ISSUES_QUERY_USER",
+            "new": "PLATFORM_LOGGING_QUERY_USER"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "ISSUES_QUERY_TOKEN",
+            "new": "PLATFORM_LOGGING_QUERY_TOKEN"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "ISSUES_SENTRY_DSN",
+            "new": "PLATFORM_LOGGING_SENTRY_DSN"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "ISSUES_ALERT_WEBHOOK",
+            "new": "PLATFORM_LOGGING_ALERT_WEBHOOK_URL"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "OBJECT_STORAGE_<STORE>_ENDPOINT",
+            "new": "PLATFORM_STORAGE_<STORE>_URL"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "OBJECT_STORAGE_<STORE>_REGION",
+            "new": "PLATFORM_STORAGE_<STORE>_REGION"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "OBJECT_STORAGE_<STORE>_BUCKET",
+            "new": "PLATFORM_STORAGE_<STORE>_BUCKET"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "OBJECT_STORAGE_<STORE>_ACCESS_KEY",
+            "new": "PLATFORM_STORAGE_<STORE>_ACCESS_KEY_ID"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "OBJECT_STORAGE_<STORE>_SECRET_KEY",
+            "new": "PLATFORM_STORAGE_<STORE>_SECRET_ACCESS_KEY"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "OBJECT_STORAGE_<STORE>_PATH",
+            "new": "PLATFORM_STORAGE_<STORE>_DIR"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "JWT_HASH_KEY",
+            "new": "APP_SECURITY_JWT_SIGNING_KEY",
+            "note": "carry the value over: a new value invalidates every signed link and token"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "AUTH_PASSWORD_HASH_KEY",
+            "new": "APP_SECURITY_PASSWORD_HASH_KEY",
+            "note": "carry the value over"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "ENCRYPTION_COOKIE_PASSWORD",
+            "new": "APP_SECURITY_COOKIE_PASSWORD",
+            "note": "carry the value over"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "ENCRYPTION_SCOPE_PASSWORD_<SCOPE>",
+            "new": "APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD",
+            "note": "carry the value over"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "PASSWORD_HASH",
+            "new": "APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT",
+            "note": "carry the value over"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "envVar",
+            "old": "PUBLIC_URL",
+            "new": "APP_PUBLIC_URL"
+        },
+        {
+            "version": "4.0.0",
+            "kind": "configKey",
+            "old": "Base.Database.schemaDiffIgnoredTables",
+            "new": "Base.Repo.database.schemaDiffIgnoredTables",
+            "note": "the key moves from config/app/Base/Database.php to config/app/Base/Repo/database.php"
+        }
+    ]
+}

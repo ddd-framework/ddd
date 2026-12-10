@@ -4,13 +4,14 @@ Regenerate the app-INTERNAL secrets of a plaintext env file in place (64 hex cha
 keeping mirrored pairs identical. A timestamped backup of the file is written first.
 
 Default keys (mgamadeus/ddd apps):
-  APP_SECRET ENCRYPTION_COOKIE_PASSWORD JWT_HASH_KEY PASSWORD_HASH AUTH_PASSWORD_HASH_KEY
-No default mirror: since ddd 3.59.0 only JWT_HASH_KEY is read (delete a leftover AUTH_JWT_HASH_KEY line).
+  APP_SECRET APP_SECURITY_COOKIE_PASSWORD APP_SECURITY_JWT_SIGNING_KEY APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT
+  APP_SECURITY_PASSWORD_HASH_KEY
+No default mirror: one name per value.
 
-!! AUTH_PASSWORD_HASH_KEY: only rotate it when the app hashes passwords with Argon2id/bcrypt
-!! (password_hash). If the app uses hash_hmac(..., AUTH_PASSWORD_HASH_KEY) the key is a live
+!! APP_SECURITY_PASSWORD_HASH_KEY: only rotate it when the app hashes passwords with Argon2id/bcrypt
+!! (password_hash). If the app uses hash_hmac(..., APP_SECURITY_PASSWORD_HASH_KEY) the key is a live
 !! pepper — rotating it invalidates EVERY stored password. Check AuthService/Account::verifyPassword first.
-!! PASSWORD_HASH salts the Encrypt helper: rotate only if no DB column uses enryptionScope (sic).
+!! APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT salts the Encrypt helper: rotate only if no DB column uses enryptionScope (sic).
 
 Usage:
   rotate_env_secrets.py --file .env_backup [--keys A,B,C] [--mirror TARGET=SOURCE] [--dry-run]
@@ -18,8 +19,8 @@ Afterwards: op_import_env_secrets.py --env .env_backup ... (the item is a copy o
 """
 import argparse, datetime, re, secrets, shutil
 
-DEFAULT_KEYS = ["APP_SECRET", "ENCRYPTION_COOKIE_PASSWORD", "JWT_HASH_KEY",
-                "PASSWORD_HASH", "AUTH_PASSWORD_HASH_KEY"]
+DEFAULT_KEYS = ["APP_SECRET", "APP_SECURITY_COOKIE_PASSWORD", "APP_SECURITY_JWT_SIGNING_KEY",
+                "APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT", "APP_SECURITY_PASSWORD_HASH_KEY"]
 DEFAULT_MIRROR = {}   # target: source
 
 

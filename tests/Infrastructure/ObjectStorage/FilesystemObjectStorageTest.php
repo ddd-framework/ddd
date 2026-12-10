@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\Infrastructure\ObjectStorage;
 
 use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\ObjectStorage\FilesystemObjectStorage;
 use DDD\Infrastructure\ObjectStorage\ObjectStorage;
 use DDD\Infrastructure\ObjectStorage\ObjectStorageSettings;
@@ -24,9 +25,8 @@ class FilesystemObjectStorageTest extends ObjectStorageContractTestCase
         if (is_dir($this->rootDirectory)) {
             exec('rm -r ' . escapeshellarg($this->rootDirectory));
         }
-        foreach (['OBJECT_STORAGE_TEST_EXPORTS_DRIVER', 'OBJECT_STORAGE_TEST_EXPORTS_PATH', 'OBJECT_STORAGE_TEST_EXPORTS_PREFIX'] as $variable) {
-            unset($_ENV[$variable]);
-        }
+        unset($_ENV['PLATFORM_STORAGE_TEST_EXPORTS_DIR']);
+        Config::resetSettingOverridesForTest();
     }
 
     protected function createObjectStorage(): ObjectStorage
@@ -59,15 +59,14 @@ class FilesystemObjectStorageTest extends ObjectStorageContractTestCase
         $this->assertSame([], glob($this->rootDirectory . '/tenant/thumbnails/*.part'), 'no temporary file is left behind');
     }
 
-    public function testAStoreIsConfiguredByNameFromTheEnvironment(): void
+    public function testAStoreIsConfiguredByNameFromItsSettingsAndPlatformValues(): void
     {
         $objectStorageService = new ObjectStorageService();
         $this->assertNull($objectStorageService->getObjectStorage('test-exports'), 'without a driver the store is not configured');
 
-        $_ENV['OBJECT_STORAGE_TEST_EXPORTS_DRIVER'] = 'filesystem';
-        $_ENV['OBJECT_STORAGE_TEST_EXPORTS_PATH'] = $this->rootDirectory;
-        $_ENV['OBJECT_STORAGE_TEST_EXPORTS_PREFIX'] = '/exports/';
-        $this->assertSame('OBJECT_STORAGE_TEST_EXPORTS_DRIVER', ObjectStorageSettings::getEnvName('test-exports', ObjectStorageSettings::SETTING_DRIVER));
+        Config::overrideSettingForTest('Common.ObjectStorage.stores.test-exports', ['driver' => 'filesystem', 'prefix' => '/exports/']);
+        $_ENV['PLATFORM_STORAGE_TEST_EXPORTS_DIR'] = $this->rootDirectory;
+        $this->assertSame('PLATFORM_STORAGE_TEST_EXPORTS_DIR', ObjectStorageSettings::getEnvName('test-exports', ObjectStorageSettings::SETTING_PATH));
         $objectStorage = $objectStorageService->getObjectStorage('test-exports');
 
         $this->assertInstanceOf(FilesystemObjectStorage::class, $objectStorage);

@@ -30,10 +30,7 @@ class TranslatableService extends Service
         if (isset(Translatable::$fallbackToDefaultLanguageCode)) {
             return Translatable::$fallbackToDefaultLanguageCode;
         }
-        $fallbackToDefaultLanguageCode = Config::getSetting(
-            self::CONFIG_PATH . '.fallbackToDefaultLanguageCode',
-            'TRANSLATABLE_FALLBACK_TO_DEFAULT_LANGUAGE_CODE'
-        );
+        $fallbackToDefaultLanguageCode = Config::getSetting(self::CONFIG_PATH . '.fallbackToDefaultLanguageCode');
         if (isset($fallbackToDefaultLanguageCode)) {
             Translatable::$fallbackToDefaultLanguageCode = (bool)$fallbackToDefaultLanguageCode;
         } else {
@@ -50,10 +47,7 @@ class TranslatableService extends Service
         if (isset(Translatable::$fallbackToNativeValue)) {
             return Translatable::$fallbackToNativeValue;
         }
-        $fallbackToNativeValue = Config::getSetting(
-            self::CONFIG_PATH . '.fallbackToNativeValue',
-            'TRANSLATABLE_FALLBACK_TO_NATIVE_VALUE'
-        );
+        $fallbackToNativeValue = Config::getSetting(self::CONFIG_PATH . '.fallbackToNativeValue');
         if (isset($fallbackToNativeValue)) {
             Translatable::$fallbackToNativeValue = (bool)$fallbackToNativeValue;
         } else {
@@ -70,7 +64,7 @@ class TranslatableService extends Service
         if (isset(Translatable::$defaultLanguageCode)) {
             return Translatable::$defaultLanguageCode;
         }
-        if ($defaultLanguageCode = Config::getSetting(self::CONFIG_PATH . '.defaultLanguageCode', 'TRANSLATABLE_DEFAULT_LANGUAGE_CODE')) {
+        if ($defaultLanguageCode = Config::getSetting(self::CONFIG_PATH . '.defaultLanguageCode')) {
             Translatable::$defaultLanguageCode = $defaultLanguageCode;
         } else {
             Translatable::$defaultLanguageCode = Translatable::DEFAULT_LANGUAGE_CODE;
@@ -87,7 +81,7 @@ class TranslatableService extends Service
         if (isset(Translatable::$activeLanguageCodes)) {
             return Translatable::$activeLanguageCodes;
         }
-        if ($activeLanguageCodes = static::getListSetting('activeLanguageCodes', 'TRANSLATABLE_ACTIVE_LANGUAGE_CODES')) {
+        if ($activeLanguageCodes = static::getListSetting('activeLanguageCodes')) {
             Translatable::$activeLanguageCodes = $activeLanguageCodes;
             return Translatable::$activeLanguageCodes;
         }
@@ -104,7 +98,7 @@ class TranslatableService extends Service
         if (isset(Translatable::$activeLocales)) {
             return Translatable::$activeLocales;
         }
-        if ($activeLocales = static::getListSetting('activeLocales', 'TRANSLATABLE_ACTIVE_LOCALES')) {
+        if ($activeLocales = static::getListSetting('activeLocales')) {
             Translatable::$activeLocales = $activeLocales;
             return Translatable::$activeLocales;
         }
@@ -138,7 +132,7 @@ class TranslatableService extends Service
         if (isset(Translatable::$defaultWritingStyle)) {
             return Translatable::$defaultWritingStyle;
         }
-        if ($defaultWritingStyle = Config::getSetting(self::CONFIG_PATH . '.defaultWritingStyle', 'TRANSLATABLE_DEFAULT_WRITING_STYLE')) {
+        if ($defaultWritingStyle = Config::getSetting(self::CONFIG_PATH . '.defaultWritingStyle')) {
             Translatable::$defaultWritingStyle = $defaultWritingStyle;
         } else {
             Translatable::$defaultWritingStyle = Translatable::DEFAULT_WRITING_STYLE;
@@ -219,7 +213,7 @@ class TranslatableService extends Service
     /**
      * The fixed order in which translations are tried as a fallback, independent of the order they are stored in:
      * the default language first, then the active language codes in their configured order
-     * (TRANSLATABLE_ACTIVE_LANGUAGE_CODES), then every other language; within one rank by the translation index in
+     * (`Base.Translatable.activeLanguageCodes`), then every other language; within one rank by the translation index in
      * byte order (so `en::FORMAL` before `en::INFORMAL` before `en:us:FORMAL`).
      *
      * @param string[] $translationIndexes Translation indexes (`<language>:<country>:<writingStyle>`)
@@ -322,13 +316,13 @@ class TranslatableService extends Service
     }
 
     /**
-     * A list setting of `Base.Translatable`: a list in the config, a comma list in the legacy env variable.
+     * A list setting of `Base.Translatable`: a list (or a comma list) in the config.
      *
      * @return string[]
      */
-    protected static function getListSetting(string $settingName, string $legacyEnvName): array
+    protected static function getListSetting(string $settingName): array
     {
-        $configuredValue = Config::getSetting(self::CONFIG_PATH . '.' . $settingName, $legacyEnvName);
+        $configuredValue = Config::getSetting(self::CONFIG_PATH . '.' . $settingName);
         if ($configuredValue === null || $configuredValue === '' || is_bool($configuredValue)) {
             return [];
         }

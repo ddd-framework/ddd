@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace DDD\Infrastructure\Libs;
 
 use DDD\Infrastructure\Traits\SingletonTrait;
-use Closure;
 use InvalidArgumentException;
 
 /**
@@ -15,8 +14,8 @@ use InvalidArgumentException;
  *   a file of a higher root replaces the file at the same path whole.
  * - Stage layer: `<root>/@stages/<APP_STAGE>/<same path>.php` is merged key by key (recursively) over the file that
  *   won at that path ({@see self::getStage()}, {@see self::mergeConfigValuesKeyByKey()}).
- * - {@see self::getSetting()}: a setting — the application's config (stage file, then base file), else a deprecated
- *   legacy env variable, else the package's config default.
+ * - {@see self::getSetting()}: a setting — the application's config (stage file, then base file), else the package's
+ *   config default; never the environment. Tests set a value with {@see self::overrideSettingForTest()}.
  * - {@see self::getEnv()}: secrets and platform values (hosts, ports, URLs, APP_ENV, APP_STAGE) only.
  */
 class Config
@@ -31,9 +30,6 @@ class Config
 
     /** @var string A stage name is one safe path segment: letters, digits, `_` and `-`, at most 64 characters */
     public const string STAGE_NAME_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/';
-
-    /** @var string The release that introduced the env fallback of settings (named in the deprecation) */
-    public const string LEGACY_ENV_SETTING_DEPRECATED_SINCE = '3.60.0';
 
     /** @var string|null The stage of this process; null = no stage layer */
     protected static ?string $stage = null;
@@ -52,10 +48,10 @@ class Config
     protected static array $stageRootDirectories = [];
 
     /**
-     * Env variable names whose use as a setting was reported in this process.
-     * @var bool[] by env variable name
+     * Application values set by tests, by dot path, in the order they were set ({@see self::overrideSettingForTest()}).
+     * @var array<string, mixed>
      */
-    protected static array $reportedLegacyEnvNames = [];
+    protected static array $settingOverridesForTest = [];
 
     /**
      * Process cache of {@see self::getApplicationValue()} / {@see self::getPackageValue()}: by tier key (tier, its
@@ -213,7 +209,10 @@ class Config
     {
         /** @var Config $configInstance */
         $configInstance = self::getInstance();
-        return $configInstance->searchInConfig($searchString, $prioritizeDirectorySearch);
+        return static::applySettingOverridesForTest(
+            $searchString,
+            $configInstance->searchInConfig($searchString, $prioritizeDirectorySearch)
+        );
     }
 
     /**
@@ -605,83 +604,30 @@ class Config
     /**
      * A SETTING (anything that is neither a secret nor a platform value): resolution order
      *
-     * 1. the application's config: its stage file (`config/app/@stages/<APP_STAGE>/…`), then its base file;
-     * 2. the legacy env variable $legacyEnvName, when set and not empty — reported once per process as deprecated
-     *    ({@see self::reportSettingReadFromLegacyEnv()}); the env fallback is removed in the next major version;
+     * 1. a value a test set ({@see self::overrideSettingForTest()});
+     * 2. the application's config: its stage file (`config/app/@stages/<APP_STAGE>/…`), then its base file;
      * 3. the package's config default (modules, then the framework; their stage files included).
      *
-     * Per key: an application file that leaves the key out gets the env value, then the package default (unlike
-     * {@see self::get()}, where the application's file replaces the package's file whole). A value of null counts as
-     * not set. Secrets and platform values (hosts, ports, URLs, APP_ENV, APP_STAGE) stay {@see self::getEnv()}.
+     * Per key: an application file that leaves the key out gets the package default (unlike {@see self::get()}, where
+     * the application's file replaces the package's file whole). A value of null counts as not set, so a null in a
+     * stage file takes the committed application value away. A setting is never read from the environment; secrets
+     * and platform values (hosts, ports, URLs, APP_ENV, APP_STAGE) are {@see self::getEnv()}.
      *
      * @param string $configPath dot path of the setting, e.g. `Common.HttpClient.timeoutSeconds`
-     * @param string|null $legacyEnvName the env variable that held the setting before it moved to config
      * @return mixed
      */
-    public static function getSetting(string $configPath, ?string $legacyEnvName = null): mixed
+    public static function getSetting(string $configPath): mixed
     {
-        $applicationValue = static::getApplicationValue($configPath);
-        if ($applicationValue !== null) {
-            return $applicationValue;
-        }
-        if ($legacyEnvName !== null) {
-            $legacyEnvValue = static::getEnv($legacyEnvName);
-            if ($legacyEnvValue !== null && $legacyEnvValue !== '') {
-                static::reportSettingReadFromLegacyEnv($legacyEnvName, $configPath);
-                return $legacyEnvValue;
-            }
-        }
-        return static::getPackageValue($configPath);
-    }
-
-    /**
-     * A SETTING whose env variable won over the committed config before 3.60.0 (the issues log and registry, the
-     * worker monitoring, the object-store settings, the memory release step). Within the 3.x line the env keeps
-     * winning for them, so a host that overrides a committed value per host keeps working unchanged:
-     *
-     * 1. the legacy env variable $legacyEnvName, when set — reported once per process as deprecated
-     *    ({@see self::reportSettingReadFromLegacyEnv()}); the next major version removes this read;
-     * 2. the committed value: $readCommittedValue when given (a settings class that reads its own config section),
-     *    else the application's config, then the package's config default (as {@see self::getSetting()});
-     * 3. null when neither is set (the caller's default applies).
-     *
-     * A host switches to config-first by moving the value into the config and removing the env line. Every other
-     * setting (env-only before 3.60.0) uses {@see self::getSetting()}: config first.
-     *
-     * @param string $configPath dot path of the setting, named in the deprecation
-     * @param string $legacyEnvName the env variable of the setting
-     * @param Closure|null $readLegacyEnvValue reads the env value the way the class always did (gets the variable name);
-     *        null = not set, so a reader that returns '' keeps an empty value. Default: {@see self::getEnv()}, where
-     *        '' counts as not set
-     * @param Closure|null $readCommittedValue reads the committed value; null = not set
-     * @return mixed
-     */
-    public static function getSettingPreferringLegacyEnv(
-        string $configPath,
-        string $legacyEnvName,
-        ?Closure $readLegacyEnvValue = null,
-        ?Closure $readCommittedValue = null
-    ): mixed {
-        if ($readLegacyEnvValue !== null) {
-            $legacyEnvValue = $readLegacyEnvValue($legacyEnvName);
-        } else {
-            $legacyEnvValue = static::getEnv($legacyEnvName);
-            $legacyEnvValue = $legacyEnvValue === '' ? null : $legacyEnvValue;
-        }
-        if ($legacyEnvValue !== null) {
-            static::reportSettingReadFromLegacyEnv($legacyEnvName, $configPath);
-            return $legacyEnvValue;
-        }
-        if ($readCommittedValue !== null) {
-            return $readCommittedValue();
-        }
         return static::getApplicationValue($configPath) ?? static::getPackageValue($configPath);
     }
 
-    /** The value the application's config roots alone give a dot path (their stage files included); null = not set */
+    /**
+     * The value the application's config roots alone give a dot path (their stage files included, a value a test set
+     * on top); null = not set
+     */
     public static function getApplicationValue(string $configPath): mixed
     {
-        return static::searchInRootTier(true, $configPath);
+        return static::applySettingOverridesForTest($configPath, static::searchInRootTier(true, $configPath));
     }
 
     /** The value the module and framework config roots alone give a dot path (their stage files included); null = not set */
@@ -691,27 +637,68 @@ class Config
     }
 
     /**
-     * Reports once per process (per env variable) that a setting was read from its legacy env variable: a
-     * deprecation (`trigger_deprecation`, Symfony's deprecation log) naming the config key to set instead.
+     * TESTS ONLY: sets an application value by dot path, above the stage and base files of the application.
+     * {@see self::get()}, {@see self::getSetting()} and {@see self::getApplicationValue()} return it for the path,
+     * the keys below it, and as part of an ancestor's value. A null takes the application value away
+     * ({@see self::getSetting()} then answers the package default). Set again, the latest value wins; undone by
+     * {@see self::resetSettingOverridesForTest()} (call it in `tearDown()`).
+     *
+     * @throws InvalidArgumentException When the path is empty
      */
-    public static function reportSettingReadFromLegacyEnv(string $legacyEnvName, string $configPath): void
+    public static function overrideSettingForTest(string $configPath, mixed $value): void
     {
-        if (isset(self::$reportedLegacyEnvNames[$legacyEnvName])) {
-            return;
+        if ($configPath === '') {
+            throw new InvalidArgumentException('A setting override needs a dot path.');
         }
-        self::$reportedLegacyEnvNames[$legacyEnvName] = true;
-        trigger_deprecation(
-            'mgamadeus/ddd',
-            self::LEGACY_ENV_SETTING_DEPRECATED_SINCE,
-            'The setting "%s" is read from the environment variable %s. Settings live in config files: set "%s" in the '
-            . 'application\'s config (a stage file config/app/%s/<APP_STAGE>/… for a value per stage) and remove %s from '
-            . 'the environment. The environment fallback of settings is removed in the next major version.',
-            $configPath,
-            $legacyEnvName,
-            $configPath,
-            self::STAGES_DIRECTORY_NAME,
-            $legacyEnvName
-        );
+        // re-set at the end: overrides apply in the order they were set
+        unset(self::$settingOverridesForTest[$configPath]);
+        self::$settingOverridesForTest[$configPath] = $value;
+    }
+
+    /** TESTS ONLY: removes every value set by {@see self::overrideSettingForTest()} */
+    public static function resetSettingOverridesForTest(): void
+    {
+        self::$settingOverridesForTest = [];
+    }
+
+    /**
+     * The value of a dot path with the test overrides applied, in the order they were set: an override of the path
+     * itself replaces it, one of an ancestor gives the part of its value below it, one of a descendant is set into it.
+     */
+    protected static function applySettingOverridesForTest(string $configPath, mixed $value): mixed
+    {
+        foreach (self::$settingOverridesForTest as $overridePath => $overrideValue) {
+            $overridePath = (string)$overridePath;
+            if ($overridePath === $configPath) {
+                $value = $overrideValue;
+            } elseif (str_starts_with($configPath, $overridePath . '.')) {
+                $value = $overrideValue;
+                foreach (self::explodeSearchString(substr($configPath, strlen($overridePath) + 1)) as $pathKey) {
+                    $value = is_array($value) ? ($value[$pathKey] ?? null) : null;
+                }
+            } elseif (str_starts_with($overridePath, $configPath . '.')) {
+                $value = static::setValueAtPathKeys(
+                    is_array($value) ? $value : [],
+                    self::explodeSearchString(substr($overridePath, strlen($configPath) + 1)),
+                    $overrideValue
+                );
+            }
+        }
+        return $value;
+    }
+
+    /**
+     * $values with $value set at the nested keys $pathKeys (missing or scalar levels become arrays)
+     *
+     * @param string[] $pathKeys
+     */
+    protected static function setValueAtPathKeys(array $values, array $pathKeys, mixed $value): array
+    {
+        $pathKey = array_shift($pathKeys);
+        $values[$pathKey] = $pathKeys === []
+            ? $value
+            : static::setValueAtPathKeys(is_array($values[$pathKey] ?? null) ? $values[$pathKey] : [], $pathKeys, $value);
+        return $values;
     }
 
     /**

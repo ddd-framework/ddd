@@ -6,7 +6,7 @@
 
 ## Why
 
-- One key (`JWT_HASH_KEY`, the secret; its algorithm is the setting `Common.Auth.jwtHashMethod`) that every deployment already has; nothing new to provision, rotate or leak per feature.
+- One key (`APP_SECURITY_JWT_SIGNING_KEY`, the secret; its algorithm is the setting `Common.Auth.jwtHashMethod`) that every deployment already has; nothing new to provision, rotate or leak per feature.
 - A key derived per purpose: a token of one purpose never verifies for another, and never as a login token.
 - One reviewed implementation of algorithm pinning, expiry, size limits and constant-time checks.
 
@@ -30,9 +30,9 @@ if ($claims === false) {
 - `createJWTFromParameters(array $parameters, ?int $validityInSeconds = null, ?DateTime $expiresAt = null, ?string $purpose = null)`.
 - `getParametersFromJWT(string $jwt, ?string $purpose = null): array|bool`.
 - The token carries the claim `jwtPurpose` and is signed HS256 with the raw
-  `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWT_HASH_KEY, true)`, whatever the JWT algorithm (`Common.Auth.jwtHashMethod`) is.
+  `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, APP_SECURITY_JWT_SIGNING_KEY, true)`, whatever the JWT algorithm (`Common.Auth.jwtHashMethod`) is.
 - A bad token never throws (false). Configuration throws `InternalErrorException` on mint and read: an invalid purpose
-  name, a `JWT_HASH_KEY` shorter than 16 characters, or a public key or certificate as `JWT_HASH_KEY`.
+  name, a `APP_SECURITY_JWT_SIGNING_KEY` shorter than 16 characters, or a public key or certificate as `APP_SECURITY_JWT_SIGNING_KEY`.
 - Never pass `jwtPurpose` as a parameter yourself (it throws); a plain parameter named `purpose` is yours to use.
 
 ## Reading without a purpose
@@ -46,7 +46,7 @@ if ($claims === false) {
 purpose even after its expiry, with `expiresAt`. Use it only to tell the user "the link expired" apart from "the link
 is invalid"; compare `expiresAt` with the current time yourself and never act on an expired token.
 
-Rotating `JWT_HASH_KEY` invalidates every open link with the logins.
+Rotating `APP_SECURITY_JWT_SIGNING_KEY` invalidates every open link with the logins.
 
 ## Purpose names
 

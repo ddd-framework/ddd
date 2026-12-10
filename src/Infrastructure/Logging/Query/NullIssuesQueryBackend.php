@@ -36,6 +36,6 @@ class NullIssuesQueryBackend implements IssuesQueryBackend
 
     public function probe(): IssuesBackendProbe
     {
-        return new IssuesBackendProbe($this->getName(), false, 'ISSUES_QUERY_BACKEND is not set');
+        return new IssuesBackendProbe($this->getName(), false, 'Common.Issues.queryBackend is not set');
     }
 }

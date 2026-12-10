@@ -30,7 +30,7 @@ class DatabaseTranslation
     /** @var DatabaseTranslation[] */
     public static array $instance = [];
 
-    /** @var string|null Default language code is set based on ENTITY_TRANSLATIONS_DEFAULT_LANGUAGE env variable, or defaults to en if not set */
+    /** @var string|null Default language code: the setting Base.Translatable.entityTranslationsDefaultLanguageCode (default en) */
     protected static ?string $defaultLanguageCode = null;
 
     /** @var string[] Properties to translate */
@@ -173,8 +173,7 @@ public static function getDefaultLanguageCode(): string
             return static::$defaultLanguageCode;
         }
         $languageCode = Config::getSetting(
-            'Base.Translatable.entityTranslationsDefaultLanguageCode',
-            'ENTITY_TRANSLATIONS_DEFAULT_LANGUAGE'
+            'Base.Translatable.entityTranslationsDefaultLanguageCode'
         );
         if (!$languageCode) {
             $languageCode = 'en';

@@ -19,9 +19,9 @@ class IssuesRegistryHealth extends ValueObject
         public readonly ?DateTime $lastSuccessfulRunAt = null,
         public readonly ?DateTime $newestEventSeenAt = null,
         public readonly ?string $lastError = null,
-        /** @var bool No successful run within ISSUES_JOB_STALE_MINUTES */
+        /** @var bool No successful run within Common.Issues.jobStaleMinutes */
         public readonly bool $jobStalled = false,
-        /** @var bool No new event at all within ISSUES_COLLECTOR_SILENT_MINUTES */
+        /** @var bool No new event at all within Common.Issues.collectorSilentMinutes */
         public readonly bool $collectorSilent = false,
         /** @var string|null The environment; null = the overall health */
         public readonly ?string $environment = null,

@@ -9,7 +9,7 @@ Values are never printed.
 
 Usage:
   op_import_env_secrets.py --env .env_backup --vault AUT-MYAPP --item env_secrets-myapp_backend \
-      --account myorg.1password.com --keys APP_SECRET,DB_DEFAULT_CONNECTION_PASSWORD,... [--dry-run]
+      --account myorg.1password.com --keys APP_SECRET,PLATFORM_DB_DEFAULT_PASSWORD,... [--dry-run]
   op_import_env_secrets.py --env .env_backup --vault ... --item ... --auto      # keys by name/value rule
 
 --auto = the same rule as check-env-secrets.py: secret-named keys (…_KEY, …_SECRET, …PASSWORD…,
@@ -60,7 +60,7 @@ def parse_env(path):
 def is_secret(key, val):
     if val == "" or val.startswith("op://"):
         return False
-    if re.match(r'^DB_.*_USER$', key):
+    if re.match(r'^(PLATFORM_)?DB_.*_USER$', key):
         return True
     if SECRET_NAME.search(key) and not NAME_EXEMPT.search(key):
         return True

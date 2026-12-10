@@ -6,17 +6,18 @@ namespace DDD\Tests\Infrastructure\Libs;
 
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Libs\JWTPayload;
 use Firebase\JWT\JWT;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Purpose tokens: signed links whose key is derived per purpose from JWT_HASH_KEY, always HS256. A token of one
+ * Purpose tokens: signed links whose key is derived per purpose from APP_SECURITY_JWT_SIGNING_KEY, always HS256. A token of one
  * purpose never verifies for another one, nor as a plain token, and a plain token never verifies for a purpose.
  */
 class JWTPayloadPurposeTest extends TestCase
 {
-    protected const array ENV_NAMES = ['JWT_HASH_KEY', 'JWT_HASH_METHOD'];
+    protected const array ENV_NAMES = ['APP_SECURITY_JWT_SIGNING_KEY'];
 
     protected const string BASE_KEY = 'base-key-of-the-purpose-tests-0123456789';
 
@@ -28,12 +29,13 @@ class JWTPayloadPurposeTest extends TestCase
             $this->environmentBefore[$environmentName] = $_ENV[$environmentName] ?? null;
             unset($_ENV[$environmentName]);
         }
-        $_ENV['JWT_HASH_KEY'] = self::BASE_KEY;
-        $_ENV['JWT_HASH_METHOD'] = 'HS256';
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = self::BASE_KEY;
+        Config::overrideSettingForTest(JWTPayload::CONFIG_PATH_HASH_METHOD, 'HS256');
     }
 
     protected function tearDown(): void
     {
+        Config::resetSettingOverridesForTest();
         foreach ($this->environmentBefore as $environmentName => $value) {
             if ($value === null) {
                 unset($_ENV[$environmentName]);
@@ -145,7 +147,7 @@ class JWTPayloadPurposeTest extends TestCase
 
     public function testThePurposeTokenIsHs256WhateverTheConfiguredMethod(): void
     {
-        $_ENV['JWT_HASH_METHOD'] = 'HS512';
+        Config::overrideSettingForTest(JWTPayload::CONFIG_PATH_HASH_METHOD, 'HS512');
         $jwt = JWTPayload::createJWTFromParameters(['n' => 5], 60, purpose: 'clouddrive.content');
 
         $header = json_decode((string)base64_decode(strtr(explode('.', $jwt)[0], '-_', '+/')), true);
@@ -159,7 +161,7 @@ class JWTPayloadPurposeTest extends TestCase
         $expectedJwt = JWT::encode(['n' => 5, 'expiresAt' => JWTPayload::getParametersFromJWTIgnoringExpiry($jwt, 'clouddrive.content')['expiresAt'], 'jwtPurpose' => 'clouddrive.content'], $this->derivePurposeKey('clouddrive.content'), 'HS256');
 
         $this->assertSame($expectedJwt, $jwt);
-        $_ENV['JWT_HASH_KEY'] = 'another-base-key-0123456789abcdef';
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'another-base-key-0123456789abcdef';
         $this->assertFalse(JWTPayload::getParametersFromJWT($jwt, 'clouddrive.content'), 'another base key refuses the token');
     }
 
@@ -170,18 +172,18 @@ class JWTPayloadPurposeTest extends TestCase
 
     public function testAShortBaseKeyThrowsOnlyOnThePurposePath(): void
     {
-        $_ENV['JWT_HASH_KEY'] = 'short-key';
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'short-key';
         $plainJwt = JWTPayload::createJWTFromParameters(['accountId' => 1], 60);
         $this->assertSame(['accountId' => 1], JWTPayload::getParametersFromJWT($plainJwt));
 
         $this->expectException(InternalErrorException::class);
-        $this->expectExceptionMessage('JWT_HASH_KEY');
+        $this->expectExceptionMessage('APP_SECURITY_JWT_SIGNING_KEY');
         JWTPayload::getParametersFromJWT($plainJwt, 'clouddrive.content');
     }
 
     public function testAMissingBaseKeyThrowsOnThePurposePath(): void
     {
-        unset($_ENV['JWT_HASH_KEY']);
+        unset($_ENV['APP_SECURITY_JWT_SIGNING_KEY']);
 
         $this->expectException(InternalErrorException::class);
         JWTPayload::createJWTFromParameters(['n' => 5], 60, purpose: 'clouddrive.content');
@@ -189,7 +191,7 @@ class JWTPayloadPurposeTest extends TestCase
 
     public function testAPublicKeyAsBaseKeyIsRefusedOnThePurposePath(): void
     {
-        $_ENV['JWT_HASH_KEY'] = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----";
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----";
 
         $this->expectException(InternalErrorException::class);
         $this->expectExceptionMessage('public key');

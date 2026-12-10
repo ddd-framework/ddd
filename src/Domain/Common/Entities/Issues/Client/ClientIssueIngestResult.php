@@ -12,7 +12,7 @@ use DDD\Domain\Base\Entities\ValueObject;
  */
 class ClientIssueIngestResult extends ValueObject
 {
-    /** The ingest is switched off (`clientIngestEnabled` / ISSUES_CLIENT_INGEST_ENABLED) */
+    /** The ingest is switched off (`Common.Issues.clientIngestEnabled`) */
     public const string DROP_REASON_INGEST_DISABLED = 'ingest-disabled';
     /** The message matches one of the ignore patterns (chunk loads, `Script error.`, `ResizeObserver loop`, …) */
     public const string DROP_REASON_IGNORED_MESSAGE = 'ignored-message';

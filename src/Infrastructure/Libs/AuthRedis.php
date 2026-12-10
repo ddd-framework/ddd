@@ -34,14 +34,14 @@ class AuthRedis
                 'password' => $redisCacheConfig['password'],
                 'database' => $redisCacheConfig['database'],
                 'defaultTTL' => $redisCacheConfig['defaultTTL'],
-                'namespace' => Config::getSetting('Common.Auth.sessionNamespace', 'AUTH_SESSION_NAMESPACE')
+                'namespace' => Config::getSetting('Common.Auth.sessionNamespace')
             ];
         }
 
         if (!isset(self::$sessionConfig)) {
             self::$sessionConfig = [
-                'cookieName' => Config::getSetting('Common.Auth.sessionCookieName', 'AUTH_SESSION_COOKIE_NAME'),
-                'accountIdKey' => Config::getSetting('Common.Auth.sessionAccountIdKey', 'AUTH_SESSION_ACCOUNT_ID_KEY')
+                'cookieName' => Config::getSetting('Common.Auth.sessionCookieName'),
+                'accountIdKey' => Config::getSetting('Common.Auth.sessionAccountIdKey')
             ];
         }
     }

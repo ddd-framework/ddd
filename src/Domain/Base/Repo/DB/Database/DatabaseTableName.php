@@ -12,9 +12,9 @@ use DDD\Domain\Base\Entities\ValueObject;
  * Overrides the auto-generated SQL table name for an Entity (or its EntitySet).
  *
  * By default {@see DatabaseModel::fromEntityClass()} derives the table name as
- * `DATABASE_TABLE_PREFIX` + EntitySet class name (e.g. prefix `Entity` → `EntityAIConversationMessages`).
+ * `Base.Database.tablePrefix` + EntitySet class name (e.g. prefix `Entity` → `EntityAIConversationMessages`).
  * Annotating the Entity (preferred) or its EntitySet with this attribute replaces that derived name with the
- * verbatim `name` given here — the global `DATABASE_TABLE_PREFIX` is NOT applied on top.
+ * verbatim `name` given here — the global `Base.Database.tablePrefix` is NOT applied on top.
  *
  * Use it to point a subset of entities at a different set of tables (e.g. an isolated working set during an
  * in-flight structural refactor) without touching the rest of the schema:

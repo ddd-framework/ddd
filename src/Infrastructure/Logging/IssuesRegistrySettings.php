@@ -6,50 +6,27 @@ namespace DDD\Infrastructure\Logging;
 
 use DDD\Domain\Base\Entities\ValueObject;
 use DDD\Infrastructure\Libs\Config;
-use Closure;
 use Throwable;
 
 /**
  * Configuration of the issues registry, its job, the query backend and the alert. Committed in the application's
  * `config/app/Common/Issues.php` ({@see IssuesLogSettings::CONFIG_PATH}, keys = the property names, e.g. `queryBackend`,
- * `querySelector`, `queryEnvironments` as a map environment => selector); an environment variable overrides a
- * committed value. Secrets come from the environment only: {@see self::ENV_QUERY_TOKEN}, {@see self::ENV_ALERT_WEBHOOK},
- * {@see self::ENV_SENTRY_DSN}. Backend unset or `none` = no registry, no alert: the application only logs.
+ * `querySelector`, `queryEnvironments` as a map environment => selector). The environment carries the backend's URL
+ * ({@see self::ENV_QUERY_URL}, platform) and the secrets {@see self::ENV_QUERY_USER}, {@see self::ENV_QUERY_TOKEN},
+ * {@see self::ENV_ALERT_WEBHOOK}, {@see self::ENV_SENTRY_DSN}. Backend unset or `none` = no registry, no alert: the application only logs.
  */
 class IssuesRegistrySettings extends ValueObject
 {
-    public const string ENV_QUERY_BACKEND = 'ISSUES_QUERY_BACKEND';
-    public const string ENV_QUERY_URL = 'ISSUES_QUERY_URL';
-    public const string ENV_QUERY_USER = 'ISSUES_QUERY_USER';
-    public const string ENV_QUERY_TOKEN = 'ISSUES_QUERY_TOKEN';
-    public const string ENV_QUERY_SELECTOR = 'ISSUES_QUERY_SELECTOR';
-    public const string ENV_QUERY_TENANT = 'ISSUES_QUERY_TENANT';
-    public const string ENV_QUERY_TIMEOUT_SECONDS = 'ISSUES_QUERY_TIMEOUT_SECONDS';
-    public const string ENV_ALERT_WEBHOOK = 'ISSUES_ALERT_WEBHOOK';
-    public const string ENV_ALERT_LINK_TEMPLATE = 'ISSUES_ALERT_LINK_TEMPLATE';
-    public const string ENV_DISCOVERY_WINDOW_MINUTES = 'ISSUES_DISCOVERY_WINDOW_MINUTES';
-    public const string ENV_SEED_HOURS = 'ISSUES_SEED_HOURS';
-    public const string ENV_GROUP_EXPLOSION_LIMIT = 'ISSUES_GROUP_EXPLOSION_LIMIT';
-    public const string ENV_JOB_STALE_MINUTES = 'ISSUES_JOB_STALE_MINUTES';
-    public const string ENV_COLLECTOR_SILENT_MINUTES = 'ISSUES_COLLECTOR_SILENT_MINUTES';
-    public const string ENV_QUERY_SELECTOR_DEVELOPMENT = 'ISSUES_QUERY_SELECTOR_DEVELOPMENT';
-    public const string ENV_QUERY_TLS_VERIFY = 'ISSUES_QUERY_TLS_VERIFY';
-    public const string ENV_ES_KEYWORD_SUFFIX = 'ISSUES_ES_KEYWORD_SUFFIX';
-    public const string ENV_ES_LOCATION_FIELD = 'ISSUES_ES_LOCATION_FIELD';
-    public const string ENV_ES_WORKSPACE_FIELD = 'ISSUES_ES_WORKSPACE_FIELD';
-    public const string ENV_SENTRY_DSN = 'ISSUES_SENTRY_DSN';
-    public const string ENV_QUERY_ENVIRONMENTS = 'ISSUES_QUERY_ENVIRONMENTS';
-
-    /** The read-only Elasticsearch variables of an existing runtime-error dashboard (`ES_LOGS_*`): the fallback of the ES backend */
-    public const string ENV_ES_LOGS_HOST = 'ES_LOGS_HOST';
-    public const string ENV_ES_LOGS_PORT = 'ES_LOGS_PORT';
-    public const string ENV_ES_LOGS_SCHEME = 'ES_LOGS_SCHEME';
-    public const string ENV_ES_LOGS_USER = 'ES_LOGS_USER';
-    public const string ENV_ES_LOGS_PASSWORD = 'ES_LOGS_PASSWORD';
-    public const string ENV_ES_LOGS_INDEX = 'ES_LOGS_INDEX';
-    public const string ENV_ES_LOGS_INDEX_DEV = 'ES_LOGS_INDEX_DEV';
-    /** Sentry's own DSN variable: the fallback of ISSUES_SENTRY_DSN */
-    public const string ENV_SENTRY_DSN_FALLBACK = 'SENTRY_DSN';
+    /** @var string Platform value: base URL of the log backend (scheme://host:port) */
+    public const string ENV_QUERY_URL = 'PLATFORM_LOGGING_QUERY_URL';
+    /** @var string Secret: user of the log backend (with the token: basic auth) */
+    public const string ENV_QUERY_USER = 'PLATFORM_LOGGING_QUERY_USER';
+    /** @var string Secret: password / API token of the log backend */
+    public const string ENV_QUERY_TOKEN = 'PLATFORM_LOGGING_QUERY_TOKEN';
+    /** @var string Secret: Slack-compatible incoming-webhook URL of the alerts */
+    public const string ENV_ALERT_WEBHOOK = 'PLATFORM_LOGGING_ALERT_WEBHOOK_URL';
+    /** @var string Secret: Sentry DSN of `app:issues:forward-sentry` */
+    public const string ENV_SENTRY_DSN = 'PLATFORM_LOGGING_SENTRY_DSN';
 
     public const string BACKEND_NONE = 'none';
     public const string BACKEND_LOKI = 'loki';
@@ -68,7 +45,7 @@ class IssuesRegistrySettings extends ValueObject
     public const string LINK_GROUP_HASH_PLACEHOLDER = '{group_hash}';
     public const string LINK_ENVIRONMENT_PLACEHOLDER = '{environment}';
 
-    /** Name of the single environment when neither ISSUES_QUERY_ENVIRONMENTS nor APP_STAGE / APP_ENV is set */
+    /** Name of the single environment when neither `queryEnvironments` nor APP_STAGE / APP_ENV is set */
     public const string FALLBACK_ENVIRONMENT_NAME = 'unknown';
 
     public function __construct(
@@ -120,110 +97,63 @@ class IssuesRegistrySettings extends ValueObject
 
     public static function fromEnvironment(): static
     {
-        $queryBackend = strtolower(static::stringSetting('queryBackend', self::ENV_QUERY_BACKEND) ?? self::BACKEND_NONE);
+        $queryBackend = strtolower(static::stringSetting('queryBackend') ?? self::BACKEND_NONE);
         return static::fromEnvironmentForBackend(in_array($queryBackend, self::BACKENDS, true) ? $queryBackend : self::BACKEND_NONE);
     }
 
     /**
-     * The settings with the Elasticsearch backend, whatever ISSUES_QUERY_BACKEND says (OpenSearch stays OpenSearch) —
-     * for the `app:runtime-errors:*` commands, which read Elasticsearch also where the registry job is off.
+     * The settings with the Elasticsearch backend, whatever `queryBackend` says (OpenSearch stays OpenSearch) — for
+     * the `app:runtime-errors:*` commands, which read Elasticsearch also where the registry job is off.
      */
     public static function fromEnvironmentForElasticsearch(): static
     {
-        $queryBackend = strtolower(static::stringSetting('queryBackend', self::ENV_QUERY_BACKEND) ?? '');
+        $queryBackend = strtolower(static::stringSetting('queryBackend') ?? '');
         return static::fromEnvironmentForBackend(
             $queryBackend === self::BACKEND_OPENSEARCH ? self::BACKEND_OPENSEARCH : self::BACKEND_ELASTICSEARCH
         );
     }
 
     /**
-     * Settings: the deprecated ISSUES_* variable (for Elasticsearch / OpenSearch then the ES_LOGS_* index variables)
-     * when set — it wins until the next major, as before 3.60.0 ({@see Config::getSettingPreferringLegacyEnv()}) —,
-     * then the committed value, then the default. Platform values and secrets (URL as scheme://host:port, user,
-     * token, webhook, DSN): the environment first, the committed URL / user as fallback.
+     * Settings: the committed value ({@see IssuesLogSettings::CONFIG_PATH}), else the default. The platform value
+     * (URL) and the secrets (user, token, webhook, DSN): the environment only, one name each.
      */
     protected static function fromEnvironmentForBackend(string $queryBackend): static
     {
-        $isElasticsearch = in_array($queryBackend, [self::BACKEND_ELASTICSEARCH, self::BACKEND_OPENSEARCH], true);
-        $queryUrl = self::readEnv(self::ENV_QUERY_URL);
-        if ($queryUrl === null && $isElasticsearch && ($esLogsHost = self::readEnv(self::ENV_ES_LOGS_HOST)) !== null) {
-            $queryUrl = (self::readEnv(self::ENV_ES_LOGS_SCHEME) ?? 'https') . '://' . $esLogsHost
-                . ':' . (self::readEnv(self::ENV_ES_LOGS_PORT) ?? '9200');
-        }
-        // the URL is a platform value: its env variable wins, the committed value is the fallback
-        $queryUrl ??= static::readCommittedString('queryUrl');
-        // the user is a secret: environment first
-        $fallback = static fn(string $configKey, string $name, string $esLogsName): ?string => self::readEnv($name)
-            ?? ($isElasticsearch ? self::readEnv($esLogsName) : null)
-            ?? static::readCommittedString($configKey);
-        // a setting with an ES_LOGS_* alias: the deprecated ISSUES_* variable, then the ES_LOGS_* variable, then committed
-        $settingWithEsLogsFallback = static fn(string $configKey, string $name, string $esLogsName): ?string
-            => static::readSettingPreferringLegacyEnv(
-                $configKey,
-                $name,
-                $isElasticsearch
-                    ? static fn(): ?string => static::readSettingPreferringLegacyEnv($configKey, $esLogsName)
-                    : null
-            );
-        // an explicitly empty suffix is a value (the fields are mapped as keyword), in the env as in the config
-        $keywordSuffix = Config::getSettingPreferringLegacyEnv(
-            IssuesLogSettings::CONFIG_PATH . '.elasticsearchKeywordSuffix',
-            self::ENV_ES_KEYWORD_SUFFIX,
-            static fn(string $legacyEnvName): ?string => self::readRawEnv($legacyEnvName),
-            static function (): ?string {
-                $committedKeywordSuffix = static::readCommittedSettings()['elasticsearchKeywordSuffix'] ?? null;
-                return is_string($committedKeywordSuffix) ? $committedKeywordSuffix : null;
-            }
-        );
+        // an explicitly empty suffix is a value (the fields are mapped as keyword)
+        $committedKeywordSuffix = static::readCommittedSettings()['elasticsearchKeywordSuffix'] ?? null;
         return new static(
             queryBackend: $queryBackend,
-            queryUrl: rtrim($queryUrl ?? '', '/'),
-            queryUser: $fallback('queryUser', self::ENV_QUERY_USER, self::ENV_ES_LOGS_USER),
-            // a secret: environment only
-            queryToken: self::readEnv(self::ENV_QUERY_TOKEN) ?? ($isElasticsearch ? self::readEnv(self::ENV_ES_LOGS_PASSWORD) : null),
-            querySelector: $settingWithEsLogsFallback('querySelector', self::ENV_QUERY_SELECTOR, self::ENV_ES_LOGS_INDEX) ?? '',
-            queryTenant: static::stringSetting('queryTenant', self::ENV_QUERY_TENANT),
-            queryTimeoutSeconds: (int)(static::stringSetting('queryTimeoutSeconds', self::ENV_QUERY_TIMEOUT_SECONDS) ?? 10),
+            queryUrl: rtrim(self::readEnv(self::ENV_QUERY_URL) ?? '', '/'),
+            queryUser: self::readEnv(self::ENV_QUERY_USER),
+            queryToken: self::readEnv(self::ENV_QUERY_TOKEN),
+            querySelector: static::stringSetting('querySelector') ?? '',
+            queryTenant: static::stringSetting('queryTenant'),
+            queryTimeoutSeconds: (int)(static::stringSetting('queryTimeoutSeconds') ?? 10),
             alertWebhook: self::readEnv(self::ENV_ALERT_WEBHOOK),
-            alertLinkTemplate: static::stringSetting('alertLinkTemplate', self::ENV_ALERT_LINK_TEMPLATE),
-            discoveryWindowMinutes: (int)(static::stringSetting('discoveryWindowMinutes', self::ENV_DISCOVERY_WINDOW_MINUTES) ?? 120),
-            seedHours: (int)(static::stringSetting('seedHours', self::ENV_SEED_HOURS) ?? 24),
-            groupExplosionLimit: (int)(static::stringSetting('groupExplosionLimit', self::ENV_GROUP_EXPLOSION_LIMIT) ?? 50),
-            jobStaleMinutes: (int)(static::stringSetting('jobStaleMinutes', self::ENV_JOB_STALE_MINUTES) ?? 10),
-            collectorSilentMinutes: (int)(static::stringSetting('collectorSilentMinutes', self::ENV_COLLECTOR_SILENT_MINUTES) ?? 60),
-            querySelectorDevelopment: $settingWithEsLogsFallback('querySelectorDevelopment', self::ENV_QUERY_SELECTOR_DEVELOPMENT, self::ENV_ES_LOGS_INDEX_DEV) ?? '',
-            queryTlsVerify: !in_array(strtolower(static::stringSetting('queryTlsVerify', self::ENV_QUERY_TLS_VERIFY) ?? 'true'), ['0', 'false', 'no', 'off'], true),
-            elasticsearchKeywordSuffix: $keywordSuffix ?? self::DEFAULT_ES_KEYWORD_SUFFIX,
-            elasticsearchLocationField: static::stringSetting('elasticsearchLocationField', self::ENV_ES_LOCATION_FIELD) ?? self::DEFAULT_ES_LOCATION_FIELD,
-            elasticsearchWorkspaceField: static::stringSetting('elasticsearchWorkspaceField', self::ENV_ES_WORKSPACE_FIELD) ?? self::DEFAULT_ES_WORKSPACE_FIELD,
-            // a secret: environment only
-            sentryDsn: self::readEnv(self::ENV_SENTRY_DSN) ?? self::readEnv(self::ENV_SENTRY_DSN_FALLBACK),
+            alertLinkTemplate: static::stringSetting('alertLinkTemplate'),
+            discoveryWindowMinutes: (int)(static::stringSetting('discoveryWindowMinutes') ?? 120),
+            seedHours: (int)(static::stringSetting('seedHours') ?? 24),
+            groupExplosionLimit: (int)(static::stringSetting('groupExplosionLimit') ?? 50),
+            jobStaleMinutes: (int)(static::stringSetting('jobStaleMinutes') ?? 10),
+            collectorSilentMinutes: (int)(static::stringSetting('collectorSilentMinutes') ?? 60),
+            querySelectorDevelopment: static::stringSetting('querySelectorDevelopment') ?? '',
+            queryTlsVerify: !in_array(strtolower(static::stringSetting('queryTlsVerify') ?? 'true'), ['0', 'false', 'no', 'off'], true),
+            elasticsearchKeywordSuffix: is_string($committedKeywordSuffix) ? $committedKeywordSuffix : self::DEFAULT_ES_KEYWORD_SUFFIX,
+            elasticsearchLocationField: static::stringSetting('elasticsearchLocationField') ?? self::DEFAULT_ES_LOCATION_FIELD,
+            elasticsearchWorkspaceField: static::stringSetting('elasticsearchWorkspaceField') ?? self::DEFAULT_ES_WORKSPACE_FIELD,
+            sentryDsn: self::readEnv(self::ENV_SENTRY_DSN),
             queryEnvironments: static::readQueryEnvironments(),
             defaultEnvironment: self::readEnv('APP_STAGE') ?? self::readEnv('APP_ENV') ?? self::FALLBACK_ENVIRONMENT_NAME,
         );
     }
 
-    /**
-     * The deprecated ISSUES_QUERY_ENVIRONMENTS (JSON) when set (it wins until the next major, as before 3.60.0), else the
-     * committed map `queryEnvironments` (environment => selector), else null
-     */
+    /** The committed map `queryEnvironments` (environment => selector), else null */
     protected static function readQueryEnvironments(): ?IssuesQueryEnvironments
     {
-        $queryEnvironments = Config::getSettingPreferringLegacyEnv(
-            IssuesLogSettings::CONFIG_PATH . '.queryEnvironments',
-            self::ENV_QUERY_ENVIRONMENTS,
-            static fn(string $legacyEnvName): ?string => self::readEnv($legacyEnvName),
-            static function (): ?array {
-                $committedQueryEnvironments = static::readCommittedSettings()['queryEnvironments'] ?? null;
-                return is_array($committedQueryEnvironments) && $committedQueryEnvironments !== []
-                    ? $committedQueryEnvironments
-                    : null;
-            }
-        );
-        if (is_string($queryEnvironments)) {
-            return IssuesQueryEnvironments::fromJson($queryEnvironments);
-        }
-        return is_array($queryEnvironments) ? IssuesQueryEnvironments::fromSelectorsByEnvironmentName($queryEnvironments) : null;
+        $queryEnvironments = static::readCommittedSettings()['queryEnvironments'] ?? null;
+        return is_array($queryEnvironments) && $queryEnvironments !== []
+            ? IssuesQueryEnvironments::fromSelectorsByEnvironmentName($queryEnvironments)
+            : null;
     }
 
     /**
@@ -242,40 +172,14 @@ class IssuesRegistrySettings extends ValueObject
         return is_array($committedSettings) ? $committedSettings : [];
     }
 
-    /**
-     * The deprecated environment variable when set (it wins until the next major, as before 3.60.0; reported once per
-     * process), else the committed value (a string, number or bool), else null
-     */
-    protected static function stringSetting(string $configKey, string $envName): ?string
-    {
-        return static::readSettingPreferringLegacyEnv($configKey, $envName);
-    }
-
     /** The committed value of a key as a string (a string, number or bool); null when not set, empty or a list */
-    protected static function readCommittedString(string $configKey): ?string
+    protected static function stringSetting(string $configKey): ?string
     {
         $value = static::readCommittedSettings()[$configKey] ?? null;
         if ($value === null || $value === '' || is_array($value)) {
             return null;
         }
         return is_bool($value) ? ($value ? 'true' : 'false') : (string)$value;
-    }
-
-    /**
-     * A setting of `Common.Issues` by {@see Config::getSettingPreferringLegacyEnv()}: the deprecated env variable when
-     * set (reported once per process), else $readCommittedValue (default: the committed value as a string), else null.
-     */
-    protected static function readSettingPreferringLegacyEnv(
-        string $configKey,
-        string $envName,
-        ?Closure $readCommittedValue = null
-    ): ?string {
-        return Config::getSettingPreferringLegacyEnv(
-            IssuesLogSettings::CONFIG_PATH . '.' . $configKey,
-            $envName,
-            static fn(string $legacyEnvName): ?string => self::readEnv($legacyEnvName),
-            $readCommittedValue ?? static fn(): ?string => static::readCommittedString($configKey)
-        );
     }
 
     public function isElasticsearch(): bool
@@ -301,8 +205,8 @@ class IssuesRegistrySettings extends ValueObject
     }
 
     /**
-     * The environments the registry watches: ISSUES_QUERY_ENVIRONMENTS, else one — {@see self::$defaultEnvironment}
-     * with ISSUES_QUERY_SELECTOR.
+     * The environments the registry watches: `queryEnvironments`, else one — {@see self::$defaultEnvironment} with
+     * `querySelector`.
      */
     public function getQueryEnvironments(): IssuesQueryEnvironments
     {
@@ -315,7 +219,7 @@ class IssuesRegistrySettings extends ValueObject
         return $issuesQueryEnvironments;
     }
 
-    /** Whether several environments are configured (ISSUES_QUERY_ENVIRONMENTS) */
+    /** Whether several environments are configured (`queryEnvironments`) */
     public function hasSeveralEnvironments(): bool
     {
         return $this->getQueryEnvironments()->count() > 1;
@@ -330,16 +234,6 @@ class IssuesRegistrySettings extends ValueObject
         }
         $constructorArguments['querySelector'] = $querySelector;
         return new static(...$constructorArguments);
-    }
-
-    /** The variable as set, also when set to an empty string; null = not set at all */
-    protected static function readRawEnv(string $name): ?string
-    {
-        if (array_key_exists($name, $_ENV)) {
-            return is_bool($_ENV[$name]) ? ($_ENV[$name] ? 'true' : 'false') : (string)$_ENV[$name];
-        }
-        $value = $_SERVER[$name] ?? getenv($name);
-        return $value === false || $value === null ? null : (string)$value;
     }
 
     /** The variable from .env (Config) or the process environment */

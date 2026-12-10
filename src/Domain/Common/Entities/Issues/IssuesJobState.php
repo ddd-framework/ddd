@@ -31,7 +31,7 @@ class IssuesJobState extends Entity
     /** @var DateTime|null Events up to here are counted */
     public ?DateTime $watermark = null;
 
-    /** @var DateTime|null First run in this database: seed mode lasts ISSUES_SEED_HOURS from here */
+    /** @var DateTime|null First run in this database: seed mode lasts Common.Issues.seedHours from here */
     public ?DateTime $activatedAt = null;
 
     /** @var DateTime|null Seed mode until (set on demand, e.g. `app:issues:sync-registry-from-log-backend --seed=24`) */

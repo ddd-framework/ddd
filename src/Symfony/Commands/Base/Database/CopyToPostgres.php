@@ -48,6 +48,12 @@ class CopyToPostgres extends Command
 
     public const string DEFAULT_TARGET_DB_ALLOW_PATTERN = '*_sandbox_1';
 
+    /** @var string Guard of the deployment: fnmatch() pattern the target database name must match */
+    public const string ENV_TARGET_DB_ALLOW_PATTERN = 'PLATFORM_DB_COPY_TARGET_ALLOW_PATTERN';
+
+    /** @var string The source MariaDB: `PLATFORM_DB_COPY_SOURCE_{HOST,PORT,USER,PASSWORD,DATABASE}` */
+    public const string ENV_SOURCE_PREFIX = 'PLATFORM_DB_COPY_SOURCE_';
+
     /**
      * @param string[]|null $entityClassNames Test-only override of entity discovery (EntityModelGeneratorService
      *      never scans tests/ — see ShowEntitySql's own pattern). Null means production discovery: every
@@ -61,7 +67,7 @@ class CopyToPostgres extends Command
     protected function configure(): void
     {
         $this
-            ->addOption('source-dsn', null, InputOption::VALUE_OPTIONAL, 'mysql://user:pass@host:port/dbname — overrides DB_COPY_SOURCE_* env vars.')
+            ->addOption('source-dsn', null, InputOption::VALUE_OPTIONAL, 'mysql://user:pass@host:port/dbname — overrides the PLATFORM_DB_COPY_SOURCE_* env vars.')
             ->addOption('phase', null, InputOption::VALUE_OPTIONAL, 'schema|data|finalise|verify|all', self::PHASE_ALL)
             ->addOption('table', null, InputOption::VALUE_OPTIONAL | InputOption::VALUE_IS_ARRAY, 'Limit to this table (repeatable); default is every DB-mapped entity.')
             ->addOption('chunk-size', null, InputOption::VALUE_OPTIONAL, 'Rows per COPY chunk.', '5000')
@@ -70,7 +76,7 @@ class CopyToPostgres extends Command
                 'target-db-allow-pattern',
                 null,
                 InputOption::VALUE_OPTIONAL,
-                'fnmatch() pattern the target database name must match (fail-closed refusal of the wrong target); default DB_COPY_TARGET_ALLOW_PATTERN env or ' . self::DEFAULT_TARGET_DB_ALLOW_PATTERN,
+                'fnmatch() pattern the target database name must match (fail-closed refusal of the wrong target); default the env ' . self::ENV_TARGET_DB_ALLOW_PATTERN . ' (a guard of the deployment) or ' . self::DEFAULT_TARGET_DB_ALLOW_PATTERN,
             );
     }
 
@@ -97,7 +103,7 @@ class CopyToPostgres extends Command
 
         $targetDbName = (string)$targetConnection->getDatabase();
         $allowPattern = (string)($input->getOption('target-db-allow-pattern')
-            ?: (Config::getSetting('Base.Database.copyToPostgresTargetAllowPattern', 'DB_COPY_TARGET_ALLOW_PATTERN')
+            ?: (Config::getEnv(self::ENV_TARGET_DB_ALLOW_PATTERN)
                 ?: self::DEFAULT_TARGET_DB_ALLOW_PATTERN));
         if (!fnmatch($allowPattern, $targetDbName)) {
             $symfonyStyle->error(
@@ -168,11 +174,11 @@ class CopyToPostgres extends Command
         } else {
             $params = [
                 'driver' => 'pdo_mysql',
-                'host' => Config::getEnv('DB_COPY_SOURCE_HOST') ?: '127.0.0.1',
-                'port' => (int)(Config::getEnv('DB_COPY_SOURCE_PORT') ?: 3306),
-                'user' => Config::getEnv('DB_COPY_SOURCE_USER') ?: 'root',
-                'password' => Config::getEnv('DB_COPY_SOURCE_PASSWORD') ?: '',
-                'dbname' => Config::getEnv('DB_COPY_SOURCE_NAME') ?: '',
+                'host' => Config::getEnv(self::ENV_SOURCE_PREFIX . 'HOST') ?: '127.0.0.1',
+                'port' => (int)(Config::getEnv(self::ENV_SOURCE_PREFIX . 'PORT') ?: 3306),
+                'user' => Config::getEnv(self::ENV_SOURCE_PREFIX . 'USER') ?: 'root',
+                'password' => Config::getEnv(self::ENV_SOURCE_PREFIX . 'PASSWORD') ?: '',
+                'dbname' => Config::getEnv(self::ENV_SOURCE_PREFIX . 'DATABASE') ?: '',
                 'charset' => 'utf8mb4',
             ];
         }

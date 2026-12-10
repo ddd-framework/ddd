@@ -8,9 +8,10 @@ declare(strict_types=1);
  * {@see DDD\Infrastructure\Logging\IssuesLogSettings::fromEnvironment()} and
  * {@see DDD\Infrastructure\Logging\IssuesRegistrySettings::fromEnvironment()} via `Config::get('Common.Issues')`.
  *
- * Keys are the settings' property names. An environment variable (ISSUES_*, ES_LOGS_*) overrides the committed value —
- * for what differs per host (URLs, users). Secrets are environment only and are NOT read from here: ISSUES_QUERY_TOKEN
- * (or ES_LOGS_PASSWORD), ISSUES_ALERT_WEBHOOK, ISSUES_SENTRY_DSN (or SENTRY_DSN).
+ * Keys are the settings' property names; a value per stage goes into a stage file. Never in here (environment only):
+ * the backend's URL PLATFORM_LOGGING_QUERY_URL (platform), the secrets PLATFORM_LOGGING_QUERY_USER,
+ * PLATFORM_LOGGING_QUERY_TOKEN, PLATFORM_LOGGING_ALERT_WEBHOOK_URL, PLATFORM_LOGGING_SENTRY_DSN, and the platform values
+ * ISSUES_RELEASE, ISSUES_WORKSPACE.
  *
  * Example (commented):
  *

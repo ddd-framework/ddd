@@ -29,11 +29,11 @@ use Throwable;
  *
  * - uncaught HTTP exceptions (priority 100, before {@see ExceptionListener} renders DDD exceptions and stops the event):
  *   the status is the DDD exception's code, else the HttpException's status, else 500; ≥ 500 is logged CRITICAL with
- *   `error.handled=false`, 4xx only when `ISSUES_LOG_4XX_LEVEL` is set;
+ *   `error.handled=false`, 4xx only when `Common.Issues.clientErrorLevel` is set;
  * - console errors (CRITICAL) and failed messenger messages (CRITICAL);
  * - PHP fatal errors, through a shutdown handler registered with the first request or command.
  *
- * `ISSUES_CAPTURE_ENABLED=0` switches all of it off, for an application that still runs its own capture.
+ * `Common.Issues.captureEnabled = false` switches all of it off, for an application that still runs its own capture.
  */
 class IssuesCaptureSubscriber implements EventSubscriberInterface
 {

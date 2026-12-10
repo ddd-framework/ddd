@@ -10,7 +10,7 @@ use ReflectionProperty;
 
 /**
  * Base of the Config tests that build their own config roots: keeps the static state of Config (roots, tree, stage,
- * caches, reported env names) and the environment variables a test touches, and puts them back afterwards. Files are
+ * caches, test overrides) and the environment variables a test touches, and puts them back afterwards. Files are
  * written below a fresh temporary directory.
  */
 abstract class ConfigStateTestCase extends TestCase
@@ -18,7 +18,7 @@ abstract class ConfigStateTestCase extends TestCase
     protected const array CONFIG_STATE_PROPERTIES = [
         'appRootDirectories', 'moduleRootDirectories', 'configTree', 'configNodeRootRanksByPath',
         'configNodePathsWithoutOwnFile', 'stage', 'isStageResolved', 'isInvalidStageReported', 'stageRootDirectories',
-        'reportedLegacyEnvNames', 'settingValuesByTierKey', 'configTreesByTierKey', 'configNodeRootRanksByTierKey',
+        'settingOverridesForTest', 'settingValuesByTierKey', 'configTreesByTierKey', 'configNodeRootRanksByTierKey',
         'configNodePathsWithoutOwnFileByTierKey', 'env',
     ];
 
@@ -37,7 +37,7 @@ abstract class ConfigStateTestCase extends TestCase
             $this->configStateBefore[$propertyName] = $property->isInitialized() ? $property->getValue() : null;
         }
         foreach (['appRootDirectories', 'moduleRootDirectories', 'configTree', 'configNodeRootRanksByPath',
-            'configNodePathsWithoutOwnFile', 'stageRootDirectories', 'reportedLegacyEnvNames',
+            'configNodePathsWithoutOwnFile', 'stageRootDirectories', 'settingOverridesForTest',
             'settingValuesByTierKey', 'configTreesByTierKey', 'configNodeRootRanksByTierKey',
             'configNodePathsWithoutOwnFileByTierKey'] as $propertyName) {
             (new ReflectionProperty(Config::class, $propertyName))->setValue(null, []);

@@ -20,28 +20,28 @@ class HttpClientService extends Service
     /** @var string Dot path of the client's settings ({@see Config::getSetting()}, `config/app/Common/HttpClient.php`) */
     public const string CONFIG_PATH = 'Common.HttpClient';
 
-    /** @var string[] Header => its legacy env variable (deprecated: the header is set under `headers` in the config) */
-    public const array LEGACY_ENV_NAMES_BY_HEADER = [
-        'Connection' => 'HTTP_CLIENT_HEADERS_CONNECTION',
-        'Keep-Alive' => 'HTTP_CLIENT_HEADERS_KEEP_ALIVE',
-        'Accept-Charset' => 'HTTP_CLIENT_HEADERS_ACCEPT_CHARSET',
-        'Accept-Language' => 'HTTP_CLIENT_HEADERS_ACCEPT_LANGUAGE',
-        'Accept' => 'HTTP_CLIENT_HEADERS_ACCEPT',
-        'Content-Encoding' => 'HTTP_CLIENT_HEADERS_CONTENT_ENCODING',
-        'Accept-Encoding' => 'HTTP_CLIENT_HEADERS_ACCEPT_ENCODING',
+    /** @var string[] The headers read from `headers` of the config, each key by key (application, then package default) */
+    public const array HEADER_NAMES = [
+        'Connection',
+        'Keep-Alive',
+        'Accept-Charset',
+        'Accept-Language',
+        'Accept',
+        'Content-Encoding',
+        'Accept-Encoding',
     ];
 
     /** The Guzzle options from the settings `Common.HttpClient` (headers, httpErrors, timeoutSeconds) */
     protected static function getRequestSettings(): array
     {
         $headers = [];
-        foreach (self::LEGACY_ENV_NAMES_BY_HEADER as $headerName => $legacyEnvName) {
-            $headers[$headerName] = Config::getSetting(self::CONFIG_PATH . '.headers.' . $headerName, $legacyEnvName);
+        foreach (self::HEADER_NAMES as $headerName) {
+            $headers[$headerName] = Config::getSetting(self::CONFIG_PATH . '.headers.' . $headerName);
         }
         return [
             'headers' => $headers,
-            'http_errors' => Config::getSetting(self::CONFIG_PATH . '.httpErrors', 'HTTP_CLIENT_HTTP_ERRORS'),
-            'timeout' => Config::getSetting(self::CONFIG_PATH . '.timeoutSeconds', 'HTTP_CLIENT_HTTP_TIMEOUT'),
+            'http_errors' => Config::getSetting(self::CONFIG_PATH . '.httpErrors'),
+            'timeout' => Config::getSetting(self::CONFIG_PATH . '.timeoutSeconds'),
         ];
     }
 

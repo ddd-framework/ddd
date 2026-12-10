@@ -16,7 +16,7 @@ use Psr\Log\LoggerInterface;
  * A driver implements at least {@see BasicObjectStorage} (put, get, delete, exists); one that implements
  * {@see ObjectStorage} also serves {@see \DDD\Infrastructure\Services\ObjectStorageService::getObjectStorage()}.
  * Its own settings (a gateway URL, a token) come from {@see ObjectStorageSettings::getOption()}: the store's
- * committed key, overridden by `OBJECT_STORAGE_<NAME>_<OPTION>`.
+ * committed key, overridden by the platform value `PLATFORM_STORAGE_<NAME>_<OPTION>`.
  */
 interface ObjectStorageDriver extends BasicObjectStorage
 {

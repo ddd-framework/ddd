@@ -13,7 +13,7 @@ class PhpFiles extends Cache
     public function getCacheAdapter(): PhpFilesAdapter
     {
         if (!isset($this->adapter)) {
-            // Directory default: without CACHE_<GROUP>_DIRECTORY, null lets Symfony place the files under the
+            // Directory default: without the group's `directory` setting, null lets Symfony place the files under the
             // system temp dir — a missing env var must not fatal a group routed to phpfiles (e.g. a chain tier).
             $this->adapter = new PhpFilesAdapter(
                 $this->config['namespace'] ?? '',

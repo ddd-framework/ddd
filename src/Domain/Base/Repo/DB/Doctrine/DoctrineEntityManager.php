@@ -466,7 +466,7 @@ class DoctrineEntityManager extends EntityManager
                 }
             }
         } catch (\Throwable $t) {
-            // Revert ONLY what WE opened above — NEVER a caller's transaction (the DB_USE_READ_AFTER_WRITE
+            // Revert ONLY what WE opened above — NEVER a caller's transaction (the Base.Database.useReadAfterWrite
             // wrapper in DatabaseRepoEntity::update(), or an application-level transaction around update()).
             if ($checkInsertRightsInOwnTransaction) {
                 if ($connection->isTransactionActive()) {

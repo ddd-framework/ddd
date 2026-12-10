@@ -99,7 +99,7 @@ AND `web_profiler.yaml` collects nothing by default.
 
 1. Build log: both execs exit 0, no `Access denied for user 'op://…'`.
 2. `supervisorctl status | awk '{print $2}' | sort | uniq -c` → N RUNNING; a minute later uptime grew.
-3. `tr '\0' '\n' < /proc/$(cat /var/run/supervisord.pid)/environ | grep -c '^DB_DEFAULT_CONNECTION_USER=[^o]'` → 1.
+3. `tr '\0' '\n' < /proc/$(cat /var/run/supervisord.pid)/environ | grep -c '^PLATFORM_DB_DEFAULT_USER=[^o]'` → 1.
 4. Run the cron line by hand once without the `/dev/null` redirect.
 5. `find <app>/src <app>/var -user root | head` → empty.
 6. `php -i | grep variables_order` in the container → contains `E`.

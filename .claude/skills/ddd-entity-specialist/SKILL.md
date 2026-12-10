@@ -1204,9 +1204,7 @@ return [
     'entityTranslationsDefaultLanguageCode' => 'en',
 ];
 ```
-The former env variables (`TRANSLATABLE_ACTIVE_LANGUAGE_CODES` as a comma list, `TRANSLATABLE_ACTIVE_LOCALES`,
-`TRANSLATABLE_DEFAULT_LANGUAGE_CODE`, `TRANSLATABLE_DEFAULT_WRITING_STYLE`, `TRANSLATABLE_FALLBACK_TO_*`,
-`ENTITY_TRANSLATIONS_DEFAULT_LANGUAGE`) are deprecated fallbacks, read only while the config leaves the key out.
+These settings are read from the config only, never from the environment.
 
 **Working with translations:**
 ```php

@@ -64,7 +64,7 @@ def check(lines):
         if val == "" or val.startswith("op://"):
             continue
         # Policy: database usernames are secrets (the other half of the credential pair).
-        if re.match(r'^DB_.*_USER$', key):
+        if re.match(r'^(PLATFORM_)?DB_.*_USER$', key):
             findings.append((n, key, "DB username must be an op:// reference (policy: DB users are secrets)"))
             continue
         if SECRET_NAME.search(key) and not NAME_EXEMPT.search(key):

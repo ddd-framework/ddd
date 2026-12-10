@@ -19,7 +19,7 @@ use DDD\Infrastructure\Services\Service;
  * Runtime errors straight from an Elasticsearch / OpenSearch log index, grouped in Elasticsearch: the groups, the
  * overall trend and one group's detail — the read side of a runtime-error dashboard and of
  * `app:runtime-errors:extract`. Independent of the issues registry (no tables); configured by the same
- * `ISSUES_QUERY_*` variables with the `ES_LOGS_*` fallback, whatever `ISSUES_QUERY_BACKEND` says.
+ * settings (`Common.Issues`) and `PLATFORM_LOGGING_QUERY_*` variables, whatever `Common.Issues.queryBackend` says.
  */
 class RuntimeErrorsService extends Service
 {

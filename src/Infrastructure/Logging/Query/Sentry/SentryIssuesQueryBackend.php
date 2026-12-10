@@ -26,9 +26,9 @@ use Throwable;
  * reach Sentry through `app:issues:forward-sentry`, which sets the tags `group_hash`, `issue_hash`, `entry_point`,
  * `route`, `account_id` and `section` this backend reads.
  *
- * - `ISSUES_QUERY_URL`: `https://sentry.io` (default) or the self-hosted / regional base URL.
- * - `ISSUES_QUERY_SELECTOR`: `<organization slug>/<project slug>`.
- * - `ISSUES_QUERY_TOKEN`: an auth token with `event:read` (and `org:read` for the probe).
+ * - `PLATFORM_LOGGING_QUERY_URL`: `https://sentry.io` (default) or the self-hosted / regional base URL.
+ * - `Common.Issues.querySelector`: `<organization slug>/<project slug>`.
+ * - `PLATFORM_LOGGING_QUERY_TOKEN`: an auth token with `event:read` (and `org:read` for the probe).
  *
  * Aggregation: `count()` per (group_hash, issue_hash, entry_point), paged through the `Link` header cursors.
  */
@@ -231,7 +231,7 @@ class SentryIssuesQueryBackend implements IssuesQueryBackend
     {
         $organizationSlug = explode('/', $this->settings->querySelector, 2)[0];
         if ($organizationSlug === '') {
-            throw new InternalErrorException('Sentry backend: set ISSUES_QUERY_SELECTOR to "<organization>/<project>"');
+            throw new InternalErrorException('Sentry backend: set Common.Issues.querySelector to "<organization>/<project>"');
         }
         return $organizationSlug;
     }

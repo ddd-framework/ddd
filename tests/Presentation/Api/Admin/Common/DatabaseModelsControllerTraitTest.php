@@ -56,7 +56,7 @@ class DatabaseModelsControllerTraitTest extends AdminControllerTraitTestCase
 
     protected function tearDown(): void
     {
-        putenv('APP_SCHEMA_WRITES_DISABLED');
+        putenv('PLATFORM_DB_SCHEMA_WRITES_DISABLED');
     }
 
     protected function buildExpectedDiffSignatures(string ...$sqlTableNames): DBExpectedDiffSignatures
@@ -265,11 +265,11 @@ class DatabaseModelsControllerTraitTest extends AdminControllerTraitTestCase
 
     public function testTheEnvironmentSwitchDisablesSchemaWrites(): void
     {
-        putenv('APP_SCHEMA_WRITES_DISABLED');
+        putenv('PLATFORM_DB_SCHEMA_WRITES_DISABLED');
         $this->assertFalse($this->controller->areSchemaWritesDisabledByEnvironment());
-        putenv('APP_SCHEMA_WRITES_DISABLED=1');
+        putenv('PLATFORM_DB_SCHEMA_WRITES_DISABLED=1');
         $this->assertTrue($this->controller->areSchemaWritesDisabledByEnvironment());
-        putenv('APP_SCHEMA_WRITES_DISABLED=0');
+        putenv('PLATFORM_DB_SCHEMA_WRITES_DISABLED=0');
         $this->assertFalse($this->controller->areSchemaWritesDisabledByEnvironment());
     }
 }

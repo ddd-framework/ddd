@@ -274,20 +274,29 @@ class IssuesLogServiceTest extends TestCase
         $this->assertCount(1, $requestHandler->getRecords());
         $this->assertSame('not logged', $requestHandler->getRecords()[0]->context['exception']->getMessage());
     }
-    /** A container sets ISSUES_* as process environment variables, which do not always reach $_ENV */
-    public function testTheSettingsReadTheProcessEnvironment(): void
+    /**
+     * A container sets its platform values as process environment variables, which do not always reach $_ENV; a former
+     * env variable of a setting is not read
+     */
+    public function testThePlatformValuesComeFromTheProcessEnvironmentAndSettingsNot(): void
     {
+        putenv('ISSUES_RELEASE=2026.1');
+        putenv('ISSUES_WORKSPACE=preview');
         putenv('ISSUES_LOG_TARGET=file');
         putenv('ISSUES_CAPTURE_ENABLED=0');
         try {
             $settings = IssuesLogSettings::fromEnvironment('/var/log/app/issues');
         } finally {
+            putenv('ISSUES_RELEASE');
+            putenv('ISSUES_WORKSPACE');
             putenv('ISSUES_LOG_TARGET');
             putenv('ISSUES_CAPTURE_ENABLED');
         }
 
-        $this->assertSame(IssuesLogSettings::TARGET_FILE, $settings->target);
-        $this->assertFalse($settings->captureEnabled);
+        $this->assertSame('2026.1', $settings->release);
+        $this->assertSame('preview', $settings->workspace);
+        $this->assertNull($settings->target);
+        $this->assertTrue($settings->captureEnabled);
         $this->assertSame('/var/log/app/issues', $settings->path);
     }
 

@@ -71,7 +71,7 @@ class GenericMediaItem extends ValueObject
             return $this->publicUrl;
         }
 
-        // If the URL is relative, prepend the PUBLIC_URL
-        return Config::getEnv('PUBLIC_URL') . $this->publicUrl;
+        // If the URL is relative, prepend APP_PUBLIC_URL
+        return Config::getEnv('APP_PUBLIC_URL') . $this->publicUrl;
     }
 }

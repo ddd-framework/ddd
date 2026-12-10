@@ -46,9 +46,10 @@ abstract class Cache
 
     protected const string CACHE_TYPE_REDIS_SENTINEL = 'redisSentinel';
 
-    /** @var string A TIERED group: a ChainAdapter over other groups' adapters ({@see Chain}) — tiers from CACHE_<GROUP>_TIERS. */
+    /** @var string A TIERED group: a ChainAdapter over other groups' adapters ({@see Chain}) — tiers from the group's `tiers` setting. */
     protected const string CACHE_TYPE_CHAIN = 'chain';
 
+    /** @var string[] The group name as it appears in the env names `PLATFORM_CACHE_<GROUP>_*`; other groups: upper case */
     protected const array CACHE_GROUP_TO_ENV_ALLOCATION = [
         self::CACHE_GROUP_APC => 'APC',
         self::CACHE_GROUP_PHPFILES => 'PHPFILES',
@@ -56,20 +57,37 @@ abstract class Cache
         self::CACHE_GROUP_REDIS_SENTINEL => 'REDIS_SENTINEL',
     ];
 
+    /** @var string Prefix of a group's platform values and password: `PLATFORM_CACHE_<GROUP>_<NAME>` */
+    public const string ENV_PREFIX = 'PLATFORM_CACHE_';
+
     /** @var string Dot path of the per-group settings ({@see Config::getSetting()}, `config/app/Common/Cache.php`) */
     public const string CONFIG_PATH_GROUPS = 'Common.Cache.groups';
 
     /**
-     * Env index of a setting => its key under `Common.Cache.groups.<group>`. The other indexes (HOST, PORT, DATABASE,
-     * SENTINELS: platform; PASSWORD: secret) stay env variables.
+     * Setting key under `Common.Cache.groups.<group>` => the key of the group's cache config.
      * @var string[]
      */
-    public const array CACHE_SETTING_NAMES_BY_ENV_INDEX = [
-        'CACHE_GROUP' => 'cacheType',
+    public const array CACHE_CONFIG_KEYS_BY_SETTING_NAME = [
+        'cacheType' => 'cacheGroup',
+        'namespace' => 'namespace',
+        'defaultTTL' => 'defaultTTL',
+        'directory' => 'directory',
+        'tiers' => 'tiers',
+    ];
+
+    /**
+     * Env name suffix (`PLATFORM_CACHE_<GROUP>_<SUFFIX>`) => the key of the group's cache config. HOST, PORT, DATABASE
+     * and HOSTS (the Sentinel hosts, comma-separated `host:port`) are platform values, PASSWORD a secret, NAMESPACE a
+     * platform value that wins over the committed `namespace` (a deployment that shares a Redis keeps its own keys).
+     * @var string[]
+     */
+    public const array CACHE_CONFIG_KEYS_BY_ENV_SUFFIX = [
+        'HOST' => 'host',
+        'PORT' => 'port',
+        'DATABASE' => 'database',
+        'PASSWORD' => 'password',
+        'HOSTS' => 'sentinels',
         'NAMESPACE' => 'namespace',
-        'TTL' => 'defaultTTL',
-        'DIRECTORY' => 'directory',
-        'TIERS' => 'tiers',
     ];
 
     // Types
@@ -92,12 +110,20 @@ abstract class Cache
         if (!$cacheGroup) {
             $cacheGroup = self::CACHE_GROUP_APC;
         }
+        // the instance a group already has (also one a test installed) is the group's cache
+        if (isset(static::$instances[$cacheGroup]) && static::$instances[$cacheGroup] instanceof static) {
+            return static::$instances[$cacheGroup];
+        }
         $cacheGroupConfig = self::getCacheConfig($cacheGroup);
         if (empty($cacheGroupConfig)) {
             $cacheGroupConfig = self::getCacheConfig(self::CACHE_GROUP_APC);
         }
 
         $cacheType = $cacheGroupConfig['cacheGroup'] ?? self::CACHE_TYPE_APC;
+        // a Sentinel group without Sentinel hosts runs as plain Redis on its host and port
+        if ($cacheType === self::CACHE_TYPE_REDIS_SENTINEL && empty($cacheGroupConfig['sentinels'])) {
+            $cacheType = self::CACHE_TYPE_REDIS;
+        }
 
         return match ($cacheType) {
             self::CACHE_TYPE_REDIS => Redis::getInstance($cacheGroup, $cacheGroupConfig),
@@ -108,53 +134,60 @@ abstract class Cache
         };
     }
 
+    /**
+     * The cache config of a group: its settings from `Common.Cache.groups.<group>` (cacheType, namespace, defaultTTL,
+     * directory, tiers) and its platform values and password from `PLATFORM_CACHE_<GROUP>_*`
+     * ({@see self::CACHE_CONFIG_KEYS_BY_ENV_SUFFIX}); `PLATFORM_CACHE_<GROUP>_NAMESPACE` wins over the committed
+     * namespace. `<GROUP>` is APC, REDIS, REDIS_SENTINEL, PHPFILES or the group name in upper case.
+     *
+     * @return array<string, mixed>
+     */
     public static function getCacheConfig(string $cacheGroup): array
     {
         $cacheConfig = [];
-        if (isset(self::CACHE_GROUP_TO_ENV_ALLOCATION[$cacheGroup])) {
-            $cacheGroupIndex = self::CACHE_GROUP_TO_ENV_ALLOCATION[$cacheGroup];
-        } else {
-            $cacheGroupIndex = strtoupper($cacheGroup);
-        }
-        $allocation = [
-            'NAMESPACE' => 'namespace',
-            'TTL' => 'defaultTTL',
-            'DIRECTORY' => 'directory',
-            'PASSWORD' => 'password',
-            'HOST' => 'host',
-            'PORT' => 'port',
-            'DATABASE' => 'database',
-            'SENTINELS' => 'sentinels',
-            'CACHE_GROUP' => 'cacheGroup',
-            'TIERS' => 'tiers',
-        ];
-        foreach ($allocation as $envIndex => $variableIndex) {
-            $legacyEnvName = "CACHE_{$cacheGroupIndex}_{$envIndex}";
-            // settings come from Common.Cache.groups.<group> (the env variable is their deprecated fallback); where
-            // Redis runs and its password stay env variables (platform, secret)
-            $settingName = self::CACHE_SETTING_NAMES_BY_ENV_INDEX[$envIndex] ?? null;
-            $envVariable = $settingName !== null
-                ? Config::getSetting(self::CONFIG_PATH_GROUPS . '.' . $cacheGroup . '.' . $settingName, $legacyEnvName)
-                : Config::getEnv($legacyEnvName);
-            if (is_array($envVariable)) {
-                $envVariable = $envVariable !== [] ? implode(',', array_map('strval', $envVariable)) : null;
+        foreach (self::CACHE_CONFIG_KEYS_BY_SETTING_NAME as $settingName => $cacheConfigKey) {
+            $settingValue = Config::getSetting(self::CONFIG_PATH_GROUPS . '.' . $cacheGroup . '.' . $settingName);
+            if (is_array($settingValue)) {
+                $settingValue = $settingValue !== [] ? implode(',', array_map('strval', $settingValue)) : null;
             }
-            if ($envVariable) {
-                if (is_string($envVariable)) {
-                    $envVariable = str_replace('%APP_PREFIX%', APP_PREFIX, $envVariable);
-                    $envVariable = str_replace('%APP_ROOT_DIR%', APP_ROOT_DIR, $envVariable);
+            if ($settingValue !== null && $settingValue !== '' && $settingValue !== false) {
+                $cacheConfig[$cacheConfigKey] = $settingValue;
+            }
+        }
+        foreach (self::CACHE_CONFIG_KEYS_BY_ENV_SUFFIX as $envSuffix => $cacheConfigKey) {
+            $envValue = Config::getEnv(self::getEnvName($cacheGroup, $envSuffix));
+            if ($envValue === null || $envValue === '' || $envValue === false) {
+                continue;
+            }
+            $cacheConfig[$cacheConfigKey] = $cacheConfigKey === 'sentinels'
+                ? array_values(array_filter(array_map('trim', explode(',', (string)$envValue)), static fn(string $hostAndPort): bool => $hostAndPort !== ''))
+                : $envValue;
+        }
+        foreach (['namespace', 'directory'] as $cacheConfigKey) {
+            if (!isset($cacheConfig[$cacheConfigKey]) || !is_string($cacheConfig[$cacheConfigKey])) {
+                continue;
+            }
+            foreach (['APP_PREFIX', 'APP_ROOT_DIR'] as $placeholderConstant) {
+                if (str_contains($cacheConfig[$cacheConfigKey], '%' . $placeholderConstant . '%') && defined($placeholderConstant)) {
+                    $cacheConfig[$cacheConfigKey] = str_replace(
+                        '%' . $placeholderConstant . '%',
+                        (string)constant($placeholderConstant),
+                        $cacheConfig[$cacheConfigKey]
+                    );
                 }
-                if ($envIndex == 'SENTINELS') {
-                    $envVariable = explode(',', $envVariable);
-                }
-                $cacheConfig[$variableIndex] = $envVariable;
             }
         }
         return $cacheConfig;
     }
 
+    /** `PLATFORM_CACHE_<GROUP>_<SUFFIX>`, `<GROUP>` from {@see self::CACHE_GROUP_TO_ENV_ALLOCATION} or the group in upper case */
+    public static function getEnvName(string $cacheGroup, string $envSuffix): string
+    {
+        return self::ENV_PREFIX . (self::CACHE_GROUP_TO_ENV_ALLOCATION[$cacheGroup] ?? strtoupper($cacheGroup)) . '_' . $envSuffix;
+    }
+
     /**
-     * Whether $cacheGroup has any configuration of its own (`Common.Cache.groups.<group>` or its `CACHE_<GROUP>_*`
+     * Whether $cacheGroup has any configuration of its own (`Common.Cache.groups.<group>` or its `PLATFORM_CACHE_<GROUP>_*`
      * variables). {@see instance()} answers an unconfigured group with the `apc` group, so a package that needs a
      * shared store (Redis) asks this first instead of comparing {@see getCacheConfig()} with `[]`.
      *

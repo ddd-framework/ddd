@@ -92,7 +92,7 @@ class DDDBundle extends Bundle
     /**
      * The issues channel's sink and the filter that keeps Symfony's own record of an already logged uncaught exception
      * out of the `request` channel — both first in their channel's handler stack (priority 100). Prepended, so an
-     * application's own monolog configuration still applies; with ISSUES_LOG_TARGET unset the sink handles nothing and
+     * application's own monolog configuration still applies; with Common.Issues.target unset the sink handles nothing and
      * the issues records reach the application's handlers as before.
      */
     protected function prependIssuesLogMonologConfiguration(ContainerBuilder $container): void

@@ -23,45 +23,45 @@ $driver = getenv('DDD_TEST_DRIVER') ?: ($_SERVER['DDD_TEST_DRIVER'] ?? 'pdo_mysq
 
 $integrationEnvironment = match ($driver) {
     'pdo_pgsql' => [
-        'DB_DEFAULT_CONNECTION_DRIVER' => 'pdo_pgsql',
-        'DB_DEFAULT_CONNECTION_HOST' => '127.0.0.1',
-        'DB_DEFAULT_CONNECTION_HOST_PORT' => (string)($_SERVER['DDD_TEST_PG_PORT'] ?? getenv('DDD_TEST_PG_PORT') ?: '5433'),
-        'DB_DEFAULT_CONNECTION_USER' => 'postgres',
-        'DB_DEFAULT_CONNECTION_PASSWORD' => 'ddd-test',
-        'DB_DEFAULT_CONNECTION_DB_NAME' => 'ddd_test',
-        // The apps' production value (D4.4: PostgresDialect::connectionParams() maps this to `serverVersion`).
-        'DB_DEFAULT_CONNECTION_DB_SERVER_VERSION' => '18.0',
-        // Deliberately NO charset env var here: PostgresDialect::connectionParams() unsets it regardless (D4.4,
-        // "charset" is always passed; DBAL's pgsql driver sends `SET NAMES` for ANY isset charset, "" included) —
-        // the harness exercises the real refusal path instead of avoiding it by never setting the key.
-        'DB_DEFAULT_DOCTRINE_PROXY_GENERATION_MODE' => 'AUTOGENERATE_EVAL',
-        'DATABASE_TABLE_PREFIX' => '',
-        'CACHE_APC_TTL' => '60',
-        'CACHE_APC_NAMESPACE' => 'ddd_it',
-        // §4.12 (locks, D3): PostgresLockService refuses to run without a direct, non-pooled connection — the
-        // harness has no PgBouncer in front of its throwaway PostgreSQL (T3 pooler is its own compose, not this
-        // one), so the "direct" host/port here are simply the same single-node server the pooled connection
-        // above already uses. DDD_TEST_PG_DIRECT_PORT defaults to the same value as DDD_TEST_PG_PORT so a lock
-        // test needs no extra env when the two happen to coincide, but can still be pointed elsewhere.
-        'DB_DEFAULT_DIRECT_HOST' => '127.0.0.1',
-        'DB_DEFAULT_DIRECT_PORT' => (string)($_SERVER['DDD_TEST_PG_DIRECT_PORT'] ?? getenv('DDD_TEST_PG_DIRECT_PORT') ?: ($_SERVER['DDD_TEST_PG_PORT'] ?? getenv('DDD_TEST_PG_PORT') ?: '5433')),
+        'PLATFORM_DB_DEFAULT_HOST' => '127.0.0.1',
+        'PLATFORM_DB_DEFAULT_PORT' => (string)($_SERVER['DDD_TEST_PG_PORT'] ?? getenv('DDD_TEST_PG_PORT') ?: '5433'),
+        'PLATFORM_DB_DEFAULT_USER' => 'postgres',
+        'PLATFORM_DB_DEFAULT_PASSWORD' => 'ddd-test',
+        'PLATFORM_DB_DEFAULT_DATABASE' => 'ddd_test',
+        // The apps' production value (PostgresDialect::connectionParams() maps this to `serverVersion`).
+        'PLATFORM_DB_DEFAULT_SERVER_VERSION' => '18.0',
+        // PostgresLockService refuses to run without a direct, non-pooled connection — the harness has no pooler in
+        // front of its throwaway PostgreSQL, so the "direct" host/port are the same single-node server the pooled
+        // connection above uses. DDD_TEST_PG_DIRECT_PORT defaults to DDD_TEST_PG_PORT.
+        'PLATFORM_DB_DEFAULT_DIRECT_HOST' => '127.0.0.1',
+        'PLATFORM_DB_DEFAULT_DIRECT_PORT' => (string)($_SERVER['DDD_TEST_PG_DIRECT_PORT'] ?? getenv('DDD_TEST_PG_DIRECT_PORT') ?: ($_SERVER['DDD_TEST_PG_PORT'] ?? getenv('DDD_TEST_PG_PORT') ?: '5433')),
     ],
     default => [
-        'DB_DEFAULT_CONNECTION_DRIVER' => 'pdo_mysql',
-        'DB_DEFAULT_CONNECTION_HOST' => '127.0.0.1',
-        'DB_DEFAULT_CONNECTION_HOST_PORT' => (string)($_SERVER['DDD_TEST_DB_PORT'] ?? getenv('DDD_TEST_DB_PORT') ?: '3317'),
-        'DB_DEFAULT_CONNECTION_USER' => 'root',
-        'DB_DEFAULT_CONNECTION_PASSWORD' => 'ddd-test',
-        'DB_DEFAULT_CONNECTION_DB_NAME' => 'ddd_test',
+        'PLATFORM_DB_DEFAULT_HOST' => '127.0.0.1',
+        'PLATFORM_DB_DEFAULT_PORT' => (string)($_SERVER['DDD_TEST_DB_PORT'] ?? getenv('DDD_TEST_DB_PORT') ?: '3317'),
+        'PLATFORM_DB_DEFAULT_USER' => 'root',
+        'PLATFORM_DB_DEFAULT_PASSWORD' => 'ddd-test',
+        'PLATFORM_DB_DEFAULT_DATABASE' => 'ddd_test',
         // the apps' value: DBAL resolves it to the same platform as production
-        'DB_DEFAULT_CONNECTION_DB_SERVER_VERSION' => '10.6',
-        'DB_DEFAULT_CONNECTION_DB_SERVER_CHARSET' => 'utf8mb4',
-        'DB_DEFAULT_DOCTRINE_PROXY_GENERATION_MODE' => 'AUTOGENERATE_EVAL',
-        'DATABASE_TABLE_PREFIX' => '',
-        'CACHE_APC_TTL' => '60',
-        'CACHE_APC_NAMESPACE' => 'ddd_it',
+        'PLATFORM_DB_DEFAULT_SERVER_VERSION' => '10.6',
     ],
 };
 foreach ($integrationEnvironment as $environmentName => $environmentValue) {
     $_ENV[$environmentName] = $environmentValue;
+}
+
+// Settings of the harness (never env variables). Deliberately NO charset on PostgreSQL: PostgresDialect::connectionParams()
+// unsets it regardless (DBAL's pgsql driver sends `SET NAMES` for any set charset), the harness exercises that path.
+$integrationSettings = [
+    'Base.Database.scopes.DEFAULT.driver' => $driver === 'pdo_pgsql' ? 'pdo_pgsql' : 'pdo_mysql',
+    'Base.Database.scopes.DEFAULT.doctrineProxyGenerationMode' => 'AUTOGENERATE_EVAL',
+    'Base.Database.tablePrefix' => '',
+    'Common.Cache.groups.apc.defaultTTL' => 60,
+    'Common.Cache.groups.apc.namespace' => 'ddd_it',
+];
+if ($driver !== 'pdo_pgsql') {
+    $integrationSettings['Base.Database.scopes.DEFAULT.charset'] = 'utf8mb4';
+}
+foreach ($integrationSettings as $settingPath => $settingValue) {
+    \DDD\Infrastructure\Libs\Config::overrideSettingForTest($settingPath, $settingValue);
 }

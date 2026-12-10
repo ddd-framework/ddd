@@ -270,14 +270,14 @@ trait DatabaseModelsControllerTrait
 
     /**
      * Whether this process must not write the schema: it shares another stage's database (a testing stack on the
-     * production database, a development workspace pointed at production). Set `APP_SCHEMA_WRITES_DISABLED=1` in the
-     * process environment or `.env`; an application with its own signal overrides this method.
+     * production database, a development workspace pointed at production). Set `PLATFORM_DB_SCHEMA_WRITES_DISABLED=1`
+     * in the process environment or `.env`; an application with its own signal overrides this method.
      */
     protected function areSchemaWritesDisabled(): bool
     {
-        $schemaWritesDisabled = getenv('APP_SCHEMA_WRITES_DISABLED');
+        $schemaWritesDisabled = getenv('PLATFORM_DB_SCHEMA_WRITES_DISABLED');
         if ($schemaWritesDisabled === false || $schemaWritesDisabled === '') {
-            $schemaWritesDisabled = Config::getEnv('APP_SCHEMA_WRITES_DISABLED');
+            $schemaWritesDisabled = Config::getEnv('PLATFORM_DB_SCHEMA_WRITES_DISABLED');
         }
         return in_array(strtolower(trim((string)$schemaWritesDisabled)), ['1', 'true', 'yes', 'on'], true);
     }

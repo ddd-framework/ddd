@@ -12,6 +12,7 @@ use DDD\Infrastructure\Cache\Chain;
 use DDD\Infrastructure\Cache\PhpFiles;
 use DDD\Infrastructure\Cache\Redis;
 use DDD\Infrastructure\Cache\RedisSentinel;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Quota\ApcRedisSyncingQuotaConsumer;
 use DDD\Infrastructure\Quota\QuotaLimiterSpec;
 use DDD\Testing\Cache\InMemoryRedisSentinelCache;
@@ -143,16 +144,21 @@ class CacheCapabilitiesTest extends TestCase
         $this->assertSame($redis, $chain->getChosenLockTier());
     }
 
-    public function testIsGroupConfiguredAnswersFromTheGroupsSettings(): void
+    public function testIsGroupConfiguredAnswersFromTheGroupsSettingsAndPlatformValues(): void
     {
-        $environmentKey = 'CACHE_CAPABILITYTESTGROUP_TTL';
+        $environmentKey = 'PLATFORM_CACHE_CAPABILITYTESTGROUP_HOST';
         $previousValue = $_ENV[$environmentKey] ?? null;
         unset($_ENV[$environmentKey]);
         try {
             $this->assertFalse(Cache::isGroupConfigured('capabilityTestGroup'));
-            $_ENV[$environmentKey] = '120';
+            Config::overrideSettingForTest('Common.Cache.groups.capabilityTestGroup.defaultTTL', 120);
+            $this->assertTrue(Cache::isGroupConfigured('capabilityTestGroup'));
+            Config::resetSettingOverridesForTest();
+            $this->assertFalse(Cache::isGroupConfigured('capabilityTestGroup'));
+            $_ENV[$environmentKey] = 'cache.internal';
             $this->assertTrue(Cache::isGroupConfigured('capabilityTestGroup'));
         } finally {
+            Config::resetSettingOverridesForTest();
             if ($previousValue === null) {
                 unset($_ENV[$environmentKey]);
             } else {

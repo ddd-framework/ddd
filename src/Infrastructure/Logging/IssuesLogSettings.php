@@ -13,38 +13,15 @@ use Throwable;
 
 /**
  * The issues-log configuration. Committed in the application's `config/app/Common/Issues.php`
- * (`Config::get('Common.Issues')`, keys = the property names, e.g. `captureEnabled`, `headerPrefixes` as a list); an
- * environment variable overrides a committed value — for what differs per host. Nothing set = today's behaviour: the
+ * (`Config::get('Common.Issues')`, keys = the property names, e.g. `captureEnabled`, `headerPrefixes` as a list); a value
+ * per stage goes into a stage file. Release and workspace are platform values of the environment. Nothing set: the
  * `issues` channel goes through the application's own Monolog handlers ({@see self::$target} null), the capture
  * subscriber is on.
  */
 class IssuesLogSettings extends ValueObject
 {
-    public const string ENV_TARGET = 'ISSUES_LOG_TARGET';
-    public const string ENV_PATH = 'ISSUES_LOG_PATH';
-    public const string ENV_FILE_NAME = 'ISSUES_LOG_FILE_NAME';
-    public const string ENV_LEVEL = 'ISSUES_LOG_LEVEL';
-    public const string ENV_USE_LOCKING = 'ISSUES_LOG_USE_LOCKING';
-    public const string ENV_CAPTURE_ENABLED = 'ISSUES_CAPTURE_ENABLED';
-    public const string ENV_CLIENT_ERROR_LEVEL = 'ISSUES_LOG_4XX_LEVEL';
-    public const string ENV_HEADER_PREFIXES = 'ISSUES_LOG_HEADER_PREFIXES';
-    public const string ENV_INCLUDE_REQUEST_BODY = 'ISSUES_LOG_INCLUDE_REQUEST_BODY';
-    public const string ENV_INCLUDE_QUERY = 'ISSUES_LOG_INCLUDE_QUERY';
-    public const string ENV_MAX_EVENT_BYTES = 'ISSUES_LOG_MAX_EVENT_BYTES';
-    public const string ENV_SERVICE_NAME = 'ISSUES_SERVICE_NAME';
     public const string ENV_RELEASE = 'ISSUES_RELEASE';
     public const string ENV_WORKSPACE = 'ISSUES_WORKSPACE';
-    public const string ENV_SANITIZE_NUMBER_MIN_DIGITS = 'ISSUES_LOG_SANITIZE_NUMBER_MIN_DIGITS';
-    public const string ENV_CLIENT_INGEST_ENABLED = 'ISSUES_CLIENT_INGEST_ENABLED';
-    public const string ENV_CLIENT_IGNORE_PATTERNS = 'ISSUES_CLIENT_IGNORE_PATTERNS';
-    public const string ENV_CLIENT_IGNORE_USER_AGENTS = 'ISSUES_CLIENT_IGNORE_USER_AGENTS';
-    public const string ENV_REDACT_PATH_SEGMENTS = 'ISSUES_REDACT_PATH_SEGMENTS';
-    public const string ENV_MAX_EVENT_BYTES_WEB = 'ISSUES_LOG_MAX_EVENT_BYTES_WEB';
-    public const string ENV_SOURCE_MAPS_STORE = 'ISSUES_SOURCE_MAPS_STORE';
-    public const string ENV_SOURCE_MAPS_CACHE_DIR = 'ISSUES_SOURCE_MAPS_CACHE_DIR';
-    public const string ENV_SOURCE_MAPS_CACHE_MB = 'ISSUES_SOURCE_MAPS_CACHE_MB';
-    public const string ENV_SOURCE_MAPS_DEVELOPMENT_RELEASE = 'ISSUES_SOURCE_MAPS_DEVELOPMENT_RELEASE';
-    public const string ENV_SOURCE_MAPS_DEVELOPMENT_STORE = 'ISSUES_SOURCE_MAPS_DEVELOPMENT_STORE';
 
     /** The release a development client reports; its maps come from the build output, never cached */
     public const string DEFAULT_SOURCE_MAPS_DEVELOPMENT_RELEASE = 'dev';
@@ -148,54 +125,53 @@ class IssuesLogSettings extends ValueObject
     }
 
     /**
-     * Each setting: its deprecated environment variable when set (it wins until the next major, as before 3.60.0), else
-     * the committed configuration ({@see self::CONFIG_PATH}), else the default. Release and workspace come from the
-     * environment only (platform values).
+     * Each setting: the committed configuration ({@see self::CONFIG_PATH}), else the default. Release and workspace
+     * come from the environment only (platform values).
      */
     public static function fromEnvironment(string $defaultPath = ''): static
     {
-        $target = static::stringSetting('target', self::ENV_TARGET);
+        $target = static::stringSetting('target');
         $target = $target !== null && in_array(strtolower($target), self::TARGETS, true) ? strtolower($target) : null;
-        $headerPrefixes = static::readSetting('headerPrefixes', self::ENV_HEADER_PREFIXES);
+        $headerPrefixes = static::readSetting('headerPrefixes');
         $headerPrefixes = array_values(array_filter(array_map(
             static fn(mixed $prefix): string => strtolower(trim((string)$prefix)),
             is_array($headerPrefixes) ? $headerPrefixes : explode(',', (string)$headerPrefixes)
         )));
         return new static(
             target: $target,
-            path: rtrim(static::stringSetting('path', self::ENV_PATH) ?? $defaultPath, '/'),
-            fileName: static::stringSetting('fileName', self::ENV_FILE_NAME) ?? self::DEFAULT_FILE_NAME,
-            level: strtolower(static::stringSetting('level', self::ENV_LEVEL) ?? LogLevel::WARNING),
-            useLocking: static::boolSetting('useLocking', self::ENV_USE_LOCKING, true),
-            captureEnabled: static::boolSetting('captureEnabled', self::ENV_CAPTURE_ENABLED, true),
-            clientErrorLevel: ($clientErrorLevel = static::stringSetting('clientErrorLevel', self::ENV_CLIENT_ERROR_LEVEL)) !== null
+            path: rtrim(static::stringSetting('path') ?? $defaultPath, '/'),
+            fileName: static::stringSetting('fileName') ?? self::DEFAULT_FILE_NAME,
+            level: strtolower(static::stringSetting('level') ?? LogLevel::WARNING),
+            useLocking: static::boolSetting('useLocking', true),
+            captureEnabled: static::boolSetting('captureEnabled', true),
+            clientErrorLevel: ($clientErrorLevel = static::stringSetting('clientErrorLevel')) !== null
                 ? strtolower($clientErrorLevel)
                 : null,
             headerPrefixes: $headerPrefixes,
-            includeRequestBody: static::boolSetting('includeRequestBody', self::ENV_INCLUDE_REQUEST_BODY, false),
-            includeQueryString: static::boolSetting('includeQueryString', self::ENV_INCLUDE_QUERY, false),
-            maxEventBytes: (int)(static::stringSetting('maxEventBytes', self::ENV_MAX_EVENT_BYTES) ?? self::DEFAULT_MAX_EVENT_BYTES),
-            serviceName: static::stringSetting('serviceName', self::ENV_SERVICE_NAME),
+            includeRequestBody: static::boolSetting('includeRequestBody', false),
+            includeQueryString: static::boolSetting('includeQueryString', false),
+            maxEventBytes: (int)(static::stringSetting('maxEventBytes') ?? self::DEFAULT_MAX_EVENT_BYTES),
+            serviceName: static::stringSetting('serviceName'),
             release: self::stringEnv(self::ENV_RELEASE) ?? self::stringEnv('APP_VERSION'),
             workspace: self::stringEnv(self::ENV_WORKSPACE) ?? self::detectWorkspaceName() ?? self::stringEnv('APP_STAGE'),
-            sanitizeNumberMinDigits: (int)(static::stringSetting('sanitizeNumberMinDigits', self::ENV_SANITIZE_NUMBER_MIN_DIGITS)
+            sanitizeNumberMinDigits: (int)(static::stringSetting('sanitizeNumberMinDigits')
                 ?? self::DEFAULT_SANITIZE_NUMBER_MIN_DIGITS),
-            clientIngestEnabled: static::boolSetting('clientIngestEnabled', self::ENV_CLIENT_INGEST_ENABLED, true),
-            clientIgnorePatterns: static::listSetting('clientIgnorePatterns', self::ENV_CLIENT_IGNORE_PATTERNS)
+            clientIngestEnabled: static::boolSetting('clientIngestEnabled', true),
+            clientIgnorePatterns: static::listSetting('clientIgnorePatterns')
                 ?? self::DEFAULT_CLIENT_IGNORE_PATTERNS,
-            clientIgnoreUserAgents: static::listSetting('clientIgnoreUserAgents', self::ENV_CLIENT_IGNORE_USER_AGENTS)
+            clientIgnoreUserAgents: static::listSetting('clientIgnoreUserAgents')
                 ?? self::DEFAULT_CLIENT_IGNORE_USER_AGENTS,
-            redactPathSegments: static::listSetting('redactPathSegments', self::ENV_REDACT_PATH_SEGMENTS)
+            redactPathSegments: static::listSetting('redactPathSegments')
                 ?? self::DEFAULT_REDACT_PATH_SEGMENTS,
-            maxEventBytesWeb: (int)(static::stringSetting('maxEventBytesWeb', self::ENV_MAX_EVENT_BYTES_WEB)
+            maxEventBytesWeb: (int)(static::stringSetting('maxEventBytesWeb')
                 ?? self::DEFAULT_MAX_EVENT_BYTES_WEB),
-            sourceMapsStore: static::stringSetting('sourceMapsStore', self::ENV_SOURCE_MAPS_STORE) ?? self::DEFAULT_SOURCE_MAPS_STORE,
-            sourceMapsCacheDirectory: static::stringSetting('sourceMapsCacheDirectory', self::ENV_SOURCE_MAPS_CACHE_DIR),
-            sourceMapsCacheMegabytes: (int)(static::stringSetting('sourceMapsCacheMegabytes', self::ENV_SOURCE_MAPS_CACHE_MB)
+            sourceMapsStore: static::stringSetting('sourceMapsStore') ?? self::DEFAULT_SOURCE_MAPS_STORE,
+            sourceMapsCacheDirectory: static::stringSetting('sourceMapsCacheDirectory'),
+            sourceMapsCacheMegabytes: (int)(static::stringSetting('sourceMapsCacheMegabytes')
                 ?? self::DEFAULT_SOURCE_MAPS_CACHE_MB),
-            sourceMapsDevelopmentRelease: static::stringSetting('sourceMapsDevelopmentRelease', self::ENV_SOURCE_MAPS_DEVELOPMENT_RELEASE)
+            sourceMapsDevelopmentRelease: static::stringSetting('sourceMapsDevelopmentRelease')
                 ?? self::DEFAULT_SOURCE_MAPS_DEVELOPMENT_RELEASE,
-            sourceMapsDevelopmentStore: static::stringSetting('sourceMapsDevelopmentStore', self::ENV_SOURCE_MAPS_DEVELOPMENT_STORE)
+            sourceMapsDevelopmentStore: static::stringSetting('sourceMapsDevelopmentStore')
                 ?? self::DEFAULT_SOURCE_MAPS_DEVELOPMENT_STORE,
         );
     }
@@ -212,14 +188,14 @@ class IssuesLogSettings extends ValueObject
     }
 
     /**
-     * A list setting: the environment variable as a comma list, else the committed list; null = not set (the default
-     * applies). An explicitly empty list is a value (nothing is ignored).
+     * A list setting: the committed list (or comma list); null = not set (the default applies). An explicitly empty
+     * list is a value (nothing is ignored).
      *
      * @return string[]|null
      */
-    protected static function listSetting(string $configKey, string $envName): ?array
+    protected static function listSetting(string $configKey): ?array
     {
-        $value = static::readSetting($configKey, $envName);
+        $value = static::readSetting($configKey);
         if ($value === null) {
             return null;
         }
@@ -246,33 +222,24 @@ class IssuesLogSettings extends ValueObject
         return is_array($committedSettings) ? $committedSettings : [];
     }
 
-    /**
-     * The deprecated legacy env variable when set (it wins, as before 3.60.0; reported once per process), else the
-     * committed value (the application's config, its stage file included), else null (the default applies).
-     * {@see Config::getSettingPreferringLegacyEnv()}
-     */
-    protected static function readSetting(string $configKey, string $envName): mixed
+    /** The committed value (the application's config, its stage file included), else null (the default applies) */
+    protected static function readSetting(string $configKey): mixed
     {
-        return Config::getSettingPreferringLegacyEnv(
-            self::CONFIG_PATH . '.' . $configKey,
-            $envName,
-            static fn(string $legacyEnvName): mixed => self::readEnv($legacyEnvName),
-            static fn(): mixed => static::readCommittedSettings()[$configKey] ?? null
-        );
+        return static::readCommittedSettings()[$configKey] ?? null;
     }
 
-    protected static function stringSetting(string $configKey, string $envName): ?string
+    protected static function stringSetting(string $configKey): ?string
     {
-        $value = static::readSetting($configKey, $envName);
+        $value = static::readSetting($configKey);
         if ($value === null || $value === '' || is_array($value)) {
             return null;
         }
         return is_bool($value) ? ($value ? 'true' : 'false') : (string)$value;
     }
 
-    protected static function boolSetting(string $configKey, string $envName, bool $default): bool
+    protected static function boolSetting(string $configKey, bool $default): bool
     {
-        $value = static::readSetting($configKey, $envName);
+        $value = static::readSetting($configKey);
         if ($value === null || $value === '' || is_array($value)) {
             return $default;
         }
@@ -300,7 +267,7 @@ class IssuesLogSettings extends ValueObject
 
     /**
      * The variable from the application's environment (.env via Config), else the process environment — a container
-     * sets ISSUES_* as real environment variables, which do not always reach $_ENV.
+     * sets platform values as real environment variables, which do not always reach $_ENV.
      */
     protected static function readEnv(string $name): bool|int|float|string|null
     {

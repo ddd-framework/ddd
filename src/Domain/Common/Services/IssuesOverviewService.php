@@ -530,7 +530,7 @@ class IssuesOverviewService extends Service
         $eventPayloads = is_array($showPayload->events ?? null) ? $showPayload->events : [];
         $eventsError = isset($showPayload->eventsError) && is_string($showPayload->eventsError) ? $showPayload->eventsError : null;
         if ($eventsError === null && !$this->getIssuesRegistryJobService()->getSettings()->hasQueryBackend()) {
-            $eventsError = 'No log backend is configured (ISSUES_QUERY_BACKEND), so recent events cannot be shown.';
+            $eventsError = 'No log backend is configured (Common.Issues.queryBackend), so recent events cannot be shown.';
         }
         $maxEventBytes = $this->getMaxEventBytes();
         foreach ($eventPayloads as $eventPayload) {

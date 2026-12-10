@@ -271,7 +271,7 @@ class PostgresDialect implements SqlDialect
             $charset = $params['charset'];
             if (is_string($charset) && strcasecmp($charset, 'utf8mb4') === 0) {
                 throw new DatabaseConfigurationException(
-                    'DB_<SCOPE>_CONNECTION_DB_SERVER_CHARSET=utf8mb4 is a MariaDB-only setting; a PostgreSQL scope '
+                    'The charset utf8mb4 (setting Base.Database.scopes.<SCOPE>.charset) is MariaDB-only; a PostgreSQL scope '
                     . 'must leave it unset — DBAL\'s pgsql driver sends `SET NAMES` for ANY isset charset, "" included.'
                 );
             }

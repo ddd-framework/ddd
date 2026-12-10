@@ -59,6 +59,8 @@ New Core dependencies (a `require` change) must be in the copy's vendor as well 
 `APP_CACHE_DIR` (absolute path, read by `DDDKernel`) keeps the app's own `var/cache` untouched. The cache dir must
 start EMPTY — a dump left by an earlier build keeps its error tags.
 
+**Moving an app to ddd 4.0:** follow [references/ddd-4.0-migration.md](references/ddd-4.0-migration.md) — every env variable is renamed (no fallback), settings are read from config only; carry the JWT signing key's value over.
+
 **Moving an app to ddd 3.0:** follow [references/ddd-3.0-migration.md](references/ddd-3.0-migration.md) — a root filter on an expanded collection no longer cuts the collection down; where that shows up and how to keep the old output.
 
 **Moving an app to Symfony 7.4 / ddd 2.70.x:** follow [references/symfony-7.4-migration.md](references/symfony-7.4-migration.md) — every trap the first production upgrades hit, in order.

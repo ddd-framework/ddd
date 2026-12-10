@@ -1,5 +1,8 @@
 # Moving an app to mgamadeus/ddd 3.0
 
+> Env and setting names in this file are the ones of their release. 4.0.0 renamed every env variable and stopped
+> reading settings from the environment: after this file, follow [ddd-4.0-migration.md](ddd-4.0-migration.md).
+
 3.0 has one breaking change: a root filter on an expanded collection no longer cuts that collection down. Everything
 else behaves as in 2.71.x. Raise the constraint to `"mgamadeus/ddd": "^3.0"` (and every `ddd-*` module to a release
 that allows 3.0), then `composer update mgamadeus/ddd -W`.

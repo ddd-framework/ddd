@@ -60,7 +60,7 @@ abstract class MediaItem extends Entity
      */
     public function getFullPublicUrl(): string
     {
-        $baseUrl = rtrim(Config::getEnv('PUBLIC_URL'), '/');
+        $baseUrl = rtrim(Config::getEnv('APP_PUBLIC_URL'), '/');
         $path = ltrim($this->publicUrl, '/');
 
         return $baseUrl . '/' . $path;

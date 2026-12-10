@@ -19,10 +19,10 @@ would be the placeholder `.env`.
 
 | Key | Rotate? | Effect |
 |---|---|---|
-| `APP_SECRET`, `ENCRYPTION_COOKIE_PASSWORD` | yes | sessions/cookies invalid → everyone logged out once |
-| `JWT_HASH_KEY` (also the base of every purpose token: open signed links die too) | yes | all JWTs invalid → everyone logged out once |
-| `AUTH_PASSWORD_HASH_KEY` | only if passwords are `password_hash` (Argon2id/bcrypt) | if the app does `hash_hmac(method, plaintext, AUTH_PASSWORD_HASH_KEY)` the key is a live pepper: rotating it invalidates every password — reset them (`app:accounts:set-password`) or keep the key |
-| `PASSWORD_HASH` | only if no entity column uses `enryptionScope` (sic) | it salts the `Encrypt` helper for DB column encryption |
+| `APP_SECRET`, `APP_SECURITY_COOKIE_PASSWORD` | yes | sessions/cookies invalid → everyone logged out once |
+| `APP_SECURITY_JWT_SIGNING_KEY` (also the base of every purpose token: open signed links die too) | yes | all JWTs invalid → everyone logged out once |
+| `APP_SECURITY_PASSWORD_HASH_KEY` | only if passwords are `password_hash` (Argon2id/bcrypt) | if the app does `hash_hmac(method, plaintext, APP_SECURITY_PASSWORD_HASH_KEY)` the key is a live pepper: rotating it invalidates every password — reset them (`app:accounts:set-password`) or keep the key |
+| `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` | only if no entity column uses `enryptionScope` (sic) | it salts the `Encrypt` helper for DB column encryption |
 
 Check before rotating: `grep -rn "hash_hmac\|password_verify\|enryptionScope" src vendor/mgamadeus/ddd/src`.
 A docblock mentioning "legacy HMAC rehash" is not proof — read the code path.
@@ -38,7 +38,7 @@ usage log for foreign source IPs. Confluence/Jira tokens: new token, revoke old,
 ## 4 Infrastructure credentials
 
 DB: create a NEW user with the new password, deploy, drop the old user (Galera replicates the DROP).
-DB usernames are secrets too (half of the credential pair) — `op://` reference, checker rule `^DB_.*_USER$`.
+DB usernames are secrets too (half of the credential pair) — `op://` reference, checker rule `^(PLATFORM_)?DB_.*_USER$`.
 Redis `requirepass`/Sentinel auth: change in one go with the deploy. RabbitMQ DSN: new user, and
 **restart the workers** — a compiled container keeps the old DSN (`--no-debug` stale-container trap).
 

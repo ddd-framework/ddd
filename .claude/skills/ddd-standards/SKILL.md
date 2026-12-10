@@ -1,9 +1,9 @@
 ---
 name: ddd-standards
-description: "Mandatory cross-cutting standards of the DDD ecosystem: one standard per concern for Core, every package and every application; never roll your own, a missing piece is raised with Core. Covers signed tokens and links (JWTPayload with a purpose: a key derived per purpose from JWT_HASH_KEY, the jwtPurpose claim, reads with and without a purpose, expired vs forged, third-party webhook signatures do not count, migrating an own HMAC format) and settings vs secrets (secrets in env from the secret manager, settings in config files via Config::getSetting: application config, then a deprecated legacy env variable, then the package default; stage files config/app/@stages/APP_STAGE merged key by key). Use when signing a link, a download URL, a callback, an OAuth state or any short-lived token, writing hash_hmac for a token, adding any env variable, adding or reading a setting, moving settings out of .env, a value differs per stage, a deprecation names a legacy env variable, or before building shared infrastructure."
+description: "Mandatory cross-cutting standards of the DDD ecosystem: one standard per concern for Core, every package and every application; never roll your own, a missing piece is raised with Core. Covers signed tokens and links (JWTPayload with a purpose: a key derived per purpose from APP_SECURITY_JWT_SIGNING_KEY, the jwtPurpose claim, expired vs forged, migrating an own HMAC format) and settings vs secrets (secrets in env from the secret manager, settings in config via Config::getSetting, never env; stage files config/app/@stages/APP_STAGE merged key by key, null removes; env naming APP_, APP_SECURITY_, PLATFORM_, DEV_; Config::overrideSettingForTest). Use when signing a link, a download URL, a callback, an OAuth state or any short-lived token, writing hash_hmac for a token, adding, naming or renaming any env variable, adding or reading a setting, moving settings out of .env, a value differs per stage, setting a config value in a test, or before building shared infrastructure."
 metadata:
   author: mgamadeus
-  version: 1.1.0
+  version: 1.2.0
   framework: mgamadeus/ddd >= 3.60.0
 ---
 
@@ -28,7 +28,7 @@ code of a concern listed here.
 | Short-lived signed tokens and links | `JWTPayload` with a purpose; no own HMAC formats, no secret per feature | [signed-tokens.md](references/signed-tokens.md) |
 | Foreign input (uploads, URLs, XML, archives, model output) | the `DDD\Infrastructure\Untrusted` helpers and the sink scan | skill `ddd-untrusted-input-specialist` |
 | Errors of production code | `IssuesLogService` | skill `ddd-issues-log-specialist` |
-| Settings vs secrets | secrets in env from the secret manager; every setting in a config file (`Config::getSetting()`, stage files `config/app/@stages/<APP_STAGE>/`); no env variable for a setting | [settings-and-secrets.md](references/settings-and-secrets.md) |
+| Settings vs secrets | secrets in env from the secret manager; every setting in a config file (`Config::getSetting()`, stage files `config/app/@stages/<APP_STAGE>/`); no env variable for a setting; env names `APP_` / `APP_SECURITY_` / `PLATFORM_` / `DEV_` | [settings-and-secrets.md](references/settings-and-secrets.md) |
 | Secrets and env files | `op://` references, no plaintext secrets | skill `ddd-secrets-and-env-hardening-specialist` |
 
 Not a standard here: verifying a third party's signature (Stripe, Twilio, Slack or GitHub webhooks) follows that

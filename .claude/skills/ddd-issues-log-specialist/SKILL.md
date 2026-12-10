@@ -17,9 +17,9 @@ Three parts, each optional on top of the previous one:
 1. **Write side** — `IssuesLogService`, the capture subscriber, the sink, the two hashes. Always on.
 2. **Shipping** — a collector (Alloy, Filebeat) moves the lines into a log backend. Infrastructure, no code.
 3. **Registry** — a job queries the backend, keeps one row per root cause in the database, alerts a Slack webhook on new
-   causes and regressions, and serves the discovery CLI. On with `ISSUES_QUERY_BACKEND`.
+   causes and regressions, and serves the discovery CLI. On with the setting `queryBackend`.
 
-Query backends: Loki, Elasticsearch / OpenSearch (with the `ES_LOGS_*` configuration and the
+Query backends: Loki, Elasticsearch / OpenSearch (with the
 `app:runtime-errors:*` commands of an existing runtime-error dashboard) and Sentry (fed by `app:issues:forward-sentry`).
 
 ## Logging in code
@@ -53,16 +53,19 @@ default). Keys are the settings' property names — `target`, `level`, `captureE
 `headerPrefixes` (a list), `maxEventBytes`, `sanitizeNumberMinDigits`, `queryBackend`, `querySelector`,
 `querySelectorDevelopment`, `queryEnvironments` (a map environment => selector), `queryTimeoutSeconds`,
 `elasticsearchKeywordSuffix` / `LocationField` / `WorkspaceField`, `alertLinkTemplate`, `seedHours`,
-`groupExplosionLimit`, `jobStaleMinutes`, `collectorSilentMinutes`, … The variables in the tables below are
-deprecated (reported once per process) but, as before 3.60.0, a set variable still WINS over the committed value until
-the next major (`ES_LOGS_INDEX` / `_INDEX_DEV` after the `ISSUES_*` name; standard: `ddd-standards` ›
-`references/settings-and-secrets.md` › "Readers whose env variable still wins"). To let the config decide, move the
-value into it and remove the env line. A value per stage goes
-into `config/app/@stages/<APP_STAGE>/Common/Issues.php`, merged key by key. The environment carries only what differs
-per host (`ISSUES_QUERY_URL`, `ES_LOGS_HOST` / `_PORT` / `_SCHEME`: env first, the committed `queryUrl` as fallback;
-`ISSUES_QUERY_USER`) and the **secrets, which are read from the environment only**: `ISSUES_QUERY_TOKEN` (or `ES_LOGS_PASSWORD`),
-`ISSUES_ALERT_WEBHOOK`, `ISSUES_SENTRY_DSN` (or `SENTRY_DSN`). `ISSUES_RELEASE` and `ISSUES_WORKSPACE` are environment
-only as well.
+`groupExplosionLimit`, `jobStaleMinutes`, `collectorSilentMinutes`, … Settings are read from the config only, never
+from the environment (standard: `ddd-standards` › `references/settings-and-secrets.md`). A value per stage goes into
+`config/app/@stages/<APP_STAGE>/Common/Issues.php`, merged key by key. The environment carries only the backend's URL
+and the secrets (env only, one name each):
+
+| Env variable | Kind | Meaning |
+|---|---|---|
+| `PLATFORM_LOGGING_QUERY_URL` | platform | base URL of the query backend (Loki, Elasticsearch / OpenSearch, Sentry) |
+| `PLATFORM_LOGGING_QUERY_USER` / `PLATFORM_LOGGING_QUERY_TOKEN` | secret | user + token = basic auth, token alone = bearer (a token with a space, e.g. `ApiKey …`, is sent as given) |
+| `PLATFORM_LOGGING_ALERT_WEBHOOK_URL` | secret | Slack-compatible webhook; unset = no alerts |
+| `PLATFORM_LOGGING_SENTRY_DSN` | secret | target of `app:issues:forward-sentry` |
+| `ISSUES_RELEASE` | platform | `service.version` (fallback `APP_VERSION`) |
+| `ISSUES_WORKSPACE` | platform | `service.workspace` (fallback: the dev workspace of the checkout path, else `APP_STAGE`) |
 
 ```php
 // config/app/Common/Issues.php
@@ -77,27 +80,24 @@ return [
 ];
 ```
 
-The settings (config key = the property name, e.g. `ISSUES_LOG_LEVEL` → `level`, `ISSUES_LOG_4XX_LEVEL` →
-`clientErrorLevel`; the variable is deprecated but still wins over the committed value until the next major):
+The settings of the write side (`Common.Issues`):
 
-| Legacy variable | Values | Default |
+| Key | Values | Default |
 |---|---|---|
-| `ISSUES_LOG_TARGET` | unset: the application's own Monolog handlers (unchanged behaviour) · `file`: ECS JSON lines · `stderr` · `none` | unset |
-| `ISSUES_LOG_PATH` | directory of the file (`file`) | `%kernel.logs_dir%/issues` |
-| `ISSUES_LOG_FILE_NAME` | file name; `{environment}` = kernel environment, `{date}` = Y-m-d (a new file per day; no size rotation — many FPM children append to one file) | `issues_{environment}.log` |
-| `ISSUES_LOG_LEVEL` | lowest PSR-3 level written | `warning` |
-| `ISSUES_LOG_USE_LOCKING` | `flock()` per write | on |
-| `ISSUES_CAPTURE_ENABLED` | the capture subscriber (`0` while an app runs its own) | on |
-| `ISSUES_LOG_4XX_LEVEL` | level for uncaught 4xx; unset = not logged | unset |
-| `ISSUES_LOG_HEADER_PREFIXES` | comma list of request header prefixes copied into `request_headers` (e.g. `x-`) | none |
-| `ISSUES_LOG_INCLUDE_QUERY` / `ISSUES_LOG_INCLUDE_REQUEST_BODY` | add `url.query` / `http.request.body.content` | off |
-| `ISSUES_LOG_MAX_EVENT_BYTES` | size cap of one event | 8192 |
-| `ISSUES_LOG_SANITIZE_NUMBER_MIN_DIGITS` | digit runs of this length in free text become `[NUMBER]`; `0` keeps them (Google/GBP ids, ms timestamps) | 9 |
-| `ISSUES_SERVICE_NAME` | `service.name` | `APP_NAME`, else `symfony` |
-| `ISSUES_RELEASE` | `service.version` | `APP_VERSION` |
-| `ISSUES_WORKSPACE` | `service.workspace` | the dev workspace of the checkout path (`/dev-workspaces/<name>/`), else `APP_STAGE` |
+| `target` | unset: the application's own Monolog handlers (unchanged behaviour) · `file`: ECS JSON lines · `stderr` · `none` | unset |
+| `path` | directory of the file (`file`) | `%kernel.logs_dir%/issues` |
+| `fileName` | file name; `{environment}` = kernel environment, `{date}` = Y-m-d (a new file per day; no size rotation — many FPM children append to one file) | `issues_{environment}.log` |
+| `level` | lowest PSR-3 level written | `warning` |
+| `useLocking` | `flock()` per write | on |
+| `captureEnabled` | the capture subscriber (`false` while an app runs its own) | on |
+| `clientErrorLevel` | level for uncaught 4xx; unset = not logged | unset |
+| `headerPrefixes` | list of request header prefixes copied into `request_headers` (e.g. `x-`) | none |
+| `includeQueryString` / `includeRequestBody` | add `url.query` / `http.request.body.content` | off |
+| `maxEventBytes` | size cap of one event | 8192 |
+| `sanitizeNumberMinDigits` | digit runs of this length in free text become `[NUMBER]`; `0` keeps them (Google/GBP ids, ms timestamps) | 9 |
+| `serviceName` | `service.name` | `APP_NAME`, else `symfony` |
 
-Variables are read from `.env` (Config) and from the process environment.
+The env variables are read from `.env` (Config) and from the process environment.
 An application subclass `App\Infrastructure\Services\IssuesLogService` is the ONE instance: the framework's service id is
 an alias of it (`ApplicationServiceSubclassAliasPass`), so typed injections (the capture subscriber, `app:issues:test`)
 get the subclass, which inherits the `issues` logger channel.
@@ -149,7 +149,7 @@ the message is cut.
 `IssuesCaptureSubscriber` (on unless `'captureEnabled' => false`):
 - **HTTP**, priority 100 (before `ExceptionListener` renders DDD exceptions): status = DDD exception code, else the
   HttpException status, else 500. ≥ 500 → `CRITICAL`, `error.handled=false`, `http_status`. 4xx only with
-  `ISSUES_LOG_4XX_LEVEL`. Symfony's own "Uncaught PHP Exception" record of the same exception is dropped
+  `clientErrorLevel`. Symfony's own "Uncaught PHP Exception" record of the same exception is dropped
   (`IssuesDuplicateRequestRecordFilterHandler`, first handler of the `request` channel) — one line per error.
 - **Console** errors → `CRITICAL`, `command`, `exit_code`.
 - **Messenger** failures (`WorkerMessageFailedEvent`) → `CRITICAL`, `messenger.message_class`, `transports`, `will_retry`, and the worker fields above (handler, message keys, attempt / final, origin, age).
@@ -228,10 +228,8 @@ bearer / JWT tokens and UUIDs. **Size:** a client event may take `maxEventBytesW
 breadcrumbs go first (oldest first), then frames beyond 10; the stderr sink stays at 8 KB because containerd splits a
 stderr line at 16 KB.
 
-**Configuration** (`Common.Issues`; the variables are deprecated, a set one still wins until the next major): `clientIngestEnabled` / `ISSUES_CLIENT_INGEST_ENABLED`,
-`clientIgnorePatterns` / `ISSUES_CLIENT_IGNORE_PATTERNS`, `clientIgnoreUserAgents` / `ISSUES_CLIENT_IGNORE_USER_AGENTS`,
-`redactPathSegments` / `ISSUES_REDACT_PATH_SEGMENTS`, `maxEventBytesWeb` / `ISSUES_LOG_MAX_EVENT_BYTES_WEB` (lists as
-comma lists in the environment).
+**Configuration** (`Common.Issues`): `clientIngestEnabled`, `clientIgnorePatterns`, `clientIgnoreUserAgents`,
+`redactPathSegments` (lists), `maxEventBytesWeb`.
 
 **The application's controller** — thin; the checks belong to the app because they depend on its hosts and proxies:
 
@@ -393,7 +391,7 @@ No host mount, one extra container per pod.
 
 ### 3. Kubernetes, stderr
 
-`ISSUES_LOG_TARGET=stderr`, Alloy (or any node agent) reads the container logs. PHP-FPM discards worker stdout and
+`'target' => 'stderr'`, Alloy (or any node agent) reads the container logs. PHP-FPM discards worker stdout and
 mangles stderr unless the pool sets:
 
 ```ini
@@ -407,7 +405,7 @@ containerd splits lines at 16 KB — the 8 KB event cap stays below it.
 
 ### 4. VM / Docker host, Filebeat
 
-`ISSUES_LOG_TARGET=file` + Filebeat:
+`'target' => 'file'` + Filebeat:
 
 ```yaml
 filebeat.inputs:
@@ -439,8 +437,8 @@ containers:
     #   'queryBackend' => 'loki', 'querySelector' => '{service="shop", environment="prod"}',
     #   'alertLinkTemplate' => 'https://admin.example.com/issues/{group_hash}'
     env:
-      - { name: ISSUES_QUERY_URL, value: "http://loki-gateway.monitoring.svc:80" }   # platform
-      - { name: ISSUES_ALERT_WEBHOOK, valueFrom: { secretKeyRef: { name: issues, key: slack-webhook } } }   # secret
+      - { name: PLATFORM_LOGGING_QUERY_URL, value: "http://loki-gateway.monitoring.svc:80" }   # platform
+      - { name: PLATFORM_LOGGING_ALERT_WEBHOOK_URL, valueFrom: { secretKeyRef: { name: issues, key: slack-webhook } } }   # secret
     livenessProbe:
       exec: { command: ["php", "bin/console", "app:issues:check-registry-job-and-collector-health", "--job-only"] }
       periodSeconds: 300
@@ -464,24 +462,24 @@ after pointing the selector at a new environment: `app:issues:sync-registry-from
   line sent twice is one event), the hashes, entry point, route, account and section are tags. Read positions per file
   in a state file next to the logs (inode + offset: rotation and truncation start over, a file seen first starts at its
   end unless `--from-start`, a half-written line waits). A rate limit or outage stops the pass; the rest follows.
-  `ISSUES_SENTRY_DSN` (or `SENTRY_DSN`), `--min-level=error` (uncaught errors always). As the registry's query
-  backend: `ISSUES_QUERY_BACKEND=sentry`, `ISSUES_QUERY_URL=https://sentry.io` (or self-hosted),
-  `ISSUES_QUERY_SELECTOR=<organization>/<project>`, `ISSUES_QUERY_TOKEN` with `event:read`.
+  `PLATFORM_LOGGING_SENTRY_DSN`, `--min-level=error` (uncaught errors always). As the registry's query
+  backend: `'queryBackend' => 'sentry'`, `'querySelector' => '<organization>/<project>'`,
+  `PLATFORM_LOGGING_QUERY_URL=https://sentry.io` (or self-hosted), `PLATFORM_LOGGING_QUERY_TOKEN` with `event:read`.
 
 ### 8. Slack alerts
 
-`ISSUES_ALERT_WEBHOOK` is a Slack (or Mattermost / Rocket.Chat-compatible) incoming webhook. One message per new root
+`PLATFORM_LOGGING_ALERT_WEBHOOK_URL` is a Slack (or Mattermost / Rocket.Chat-compatible) incoming webhook. One message per new root
 cause (`:new: New error`) and per regression (`:repeat: Regression`) — never per event, never per entry point. A message
-carries type, message, slug, entry points, release, environment, event count and the `ISSUES_ALERT_LINK_TEMPLATE` link.
+carries type, message, slug, entry points, release, environment, event count and the `alertLinkTemplate` link.
 The message is sent after the database write; a failed send stays pending (`alertPending`) and is retried every run.
-Above `ISSUES_GROUP_EXPLOSION_LIMIT` new causes within an hour (a deploy that breaks fingerprints, a dependency outage)
+Above `groupExplosionLimit` new causes within an hour (a deploy that breaks fingerprints, a dependency outage)
 the causes are registered silently and one `:rotating_light:` message is sent instead, at most hourly.
 
 ### 9. Monitoring the pipeline
 
 `app:issues:check-registry-job-and-collector-health` (exit 1 = unhealthy, `--format=json`) checks two things the registry itself cannot alert on:
-**job stalled** (no successful run within `ISSUES_JOB_STALE_MINUTES`, 10) and **collector silent** (no event of any level
-within `ISSUES_COLLECTOR_SILENT_MINUTES`, 60 — set it above the quietest hour of the application). The job records
+**job stalled** (no successful run within `jobStaleMinutes`, 10) and **collector silent** (no event of any level
+within `collectorSilentMinutes`, 60 — set it above the quietest hour of the application). The job records
 the newest line of **any** level, so an environment without errors is not silent as long as it logs at all; a
 collector-silent finding comes with a hint to prove the path with `app:issues:test`. Wire the full check into the
 external uptime monitor and `--job-only` (exit code from the job alone, collector findings still printed) into the
@@ -494,7 +492,7 @@ the output.
 lines with Alloy or `curl` to `/loki/api/v1/push`, then run the job against it:
 
 ```php
-// config/app/@stages/dev/Common/Issues.php (the URL stays ISSUES_QUERY_URL=http://127.0.0.1:3110 in .env.local)
+// config/app/@stages/dev/Common/Issues.php (the URL stays PLATFORM_LOGGING_QUERY_URL=http://127.0.0.1:3110 in .env.local)
 return ['queryBackend' => 'loki', 'querySelector' => '{service="myapp"}'];
 ```
 
@@ -509,7 +507,7 @@ the commands run without rights restrictions.
 **One run of `IssuesRegistryJobService::run()`:**
 
 1. **Discovery** — the backend aggregates the error events (error and above, or uncaught) per hash over the last
-   `ISSUES_DISCOVERY_WINDOW_MINUTES` (120: set it to the collector's maximum buffer age). An unknown group hash becomes
+   `discoveryWindowMinutes` (120: set it to the collector's maximum buffer age). An unknown group hash becomes
    a group (with one sample event), an unknown issue hash an issue. Lines a collector replays late under their original
    timestamp are still found; the unique hashes make it idempotent.
 2. **Regression** — a RESOLVED group with an event after its `resolvedAt` is reopened. A replay of older lines is not.
@@ -523,7 +521,7 @@ Counts are approximate under collector replays; first seen, the group set and th
 of its own:
 
 ```php
-// config/app/Common/Issues.php (legacy: ISSUES_QUERY_ENVIRONMENTS as JSON)
+// config/app/Common/Issues.php
 'queryEnvironments' => [
     'prod' => '{project="shop", workspace="prod"}',
     'testing' => '{project="shop", workspace="testing"}',
@@ -542,29 +540,23 @@ open.
 From a release before environments: with one environment the job adopts the `default` job state (no new seed period)
 and the groups and issues without environment. With several, rows without environment stay as they are.
 
-Config key = the property name (`ISSUES_QUERY_BACKEND` → `queryBackend`, `ISSUES_ES_KEYWORD_SUFFIX` →
-`elasticsearchKeywordSuffix`, `ISSUES_QUERY_ENVIRONMENTS` → `queryEnvironments` as a map); the variables of settings are
-deprecated but a set one still wins over the committed value until the next major. URL, user, token, webhook and DSN stay environment variables.
+The registry's settings (`Common.Issues`; URL, user, token, webhook and DSN are the env variables above):
 
-| Variable | Default | Purpose |
+| Key | Default | Purpose |
 |---|---|---|
-| `ISSUES_QUERY_BACKEND` | `none` | `loki`, `elasticsearch`, `opensearch`, `sentry`; `none` = no registry, the application only logs |
-| `ISSUES_QUERY_URL` | | base URL (Loki, Elasticsearch, Sentry) |
-| `ISSUES_QUERY_SELECTOR` | | Loki stream selector / Elasticsearch index pattern / Sentry `<organization>/<project>` |
-| `ISSUES_QUERY_SELECTOR_DEVELOPMENT` | | Elasticsearch index pattern of `--logstashEnv=DEVELOPMENT`; unset = a DEVELOPMENT query fails (`InternalErrorException`), it never falls back to production |
-| `ISSUES_QUERY_USER` / `_TOKEN` | | user + token = basic auth, token alone = bearer (a token with a space, e.g. `ApiKey …`, is sent as given) |
-| `ISSUES_QUERY_TENANT` | | Loki `X-Scope-OrgID` |
-| `ISSUES_QUERY_TIMEOUT_SECONDS` / `ISSUES_QUERY_TLS_VERIFY` | 10 / true | |
-| `ISSUES_ES_KEYWORD_SUFFIX` | `.keyword` | sub-field of string fields; empty = mapped as keyword |
-| `ISSUES_ES_LOCATION_FIELD` / `ISSUES_ES_WORKSPACE_FIELD` | `lastLocationId` / `workspace` | "affected locations" field; the ONE workspace field of `--workspace` in the runtime-error queries AND `app:issues:search` / the registry's event search. The default `workspace` is a legacy field of existing indices; for the issues log's own lines set `service.workspace` |
-| `ISSUES_SENTRY_DSN` | `SENTRY_DSN` | target of `app:issues:forward-sentry` |
-| `ISSUES_ALERT_WEBHOOK` | | Slack-compatible webhook; unset = no alerts |
-| `ISSUES_ALERT_LINK_TEMPLATE` | | link in the alert, `{group_hash}` and `{environment}` replaced |
-| `ISSUES_QUERY_ENVIRONMENTS` | | JSON `{"<environment>": "<selector>", …}`; replaces `ISSUES_QUERY_SELECTOR` |
-| `ISSUES_DISCOVERY_WINDOW_MINUTES` | 120 | |
-| `ISSUES_SEED_HOURS` | 24 | seed mode after the first run |
-| `ISSUES_GROUP_EXPLOSION_LIMIT` | 50 | new causes per hour before the explosion message |
-| `ISSUES_JOB_STALE_MINUTES` / `ISSUES_COLLECTOR_SILENT_MINUTES` | 10 / 60 | health thresholds |
+| `queryBackend` | `none` | `loki`, `elasticsearch`, `opensearch`, `sentry`; `none` = no registry, the application only logs |
+| `querySelector` | | Loki stream selector / Elasticsearch index pattern / Sentry `<organization>/<project>` |
+| `querySelectorDevelopment` | | Elasticsearch index pattern of `--logstashEnv=DEVELOPMENT`; unset = a DEVELOPMENT query fails (`InternalErrorException`), it never falls back to production |
+| `queryTenant` | | Loki `X-Scope-OrgID` |
+| `queryTimeoutSeconds` / `queryTlsVerify` | 10 / true | |
+| `elasticsearchKeywordSuffix` | `.keyword` | sub-field of string fields; `''` = mapped as keyword |
+| `elasticsearchLocationField` / `elasticsearchWorkspaceField` | `lastLocationId` / `workspace` | "affected locations" field; the ONE workspace field of `--workspace` in the runtime-error queries AND `app:issues:search` / the registry's event search. The default `workspace` is a field of existing indices; for the issues log's own lines set `service.workspace` |
+| `alertLinkTemplate` | | link in the alert, `{group_hash}` and `{environment}` replaced |
+| `queryEnvironments` | | map `<environment> => <selector>`; replaces `querySelector` |
+| `discoveryWindowMinutes` | 120 | |
+| `seedHours` | 24 | seed mode after the first run |
+| `groupExplosionLimit` | 50 | new causes per hour before the explosion message |
+| `jobStaleMinutes` / `collectorSilentMinutes` | 10 / 60 | health thresholds |
 
 ## Discovery CLI — the agent workflow
 
@@ -683,9 +675,8 @@ rendering: [references/admin-error-detail.md](references/admin-error-detail.md).
 
 Next to the registry, `RuntimeErrorsService` groups the errors directly in Elasticsearch / OpenSearch — no tables, no
 job; the read side of an existing runtime-error dashboard, with the same query bodies (byte for byte), result objects
-and JSON. Configuration: the `ISSUES_QUERY_*` variables, falling back to `ES_LOGS_HOST` / `_PORT` (9200) / `_SCHEME`
-(https) / `_USER` / `_PASSWORD` / `_INDEX` / `_INDEX_DEV`, whatever `ISSUES_QUERY_BACKEND` says (`ES_LOGS_*` alone does
-not turn the registry on).
+and JSON. Configuration: `PLATFORM_LOGGING_QUERY_URL` / `_USER` / `_TOKEN` and the settings `querySelector` /
+`querySelectorDevelopment`, whatever `queryBackend` says (they alone do not turn the registry on).
 
 - `findErrorGroups($hours, $levels, $size, $groupingDimension, $logstashEnvironment, $accountId, $locationId,
   $searchTerm, $workspace, $minutes)` → `RuntimeErrorGroups`. COARSE (default) groups by error type + throw-site file
@@ -746,24 +737,24 @@ Its own Monolog processors on the `issues` channel keep working (they run before
 own capture subscriber, it sets `'captureEnabled' => false` — from the DDD bump on, because its `logThrowable` override
 bypasses the log-once mark and both subscribers would log every uncaught error.
 
-Its runtime-error dashboard can move onto the framework: the `ES_LOGS_*` variables already configure it (the index
-patterns, bound as service parameters there, become `ES_LOGS_INDEX` / `ES_LOGS_INDEX_DEV` or `ISSUES_QUERY_SELECTOR` /
-`_DEVELOPMENT`). Then `App\…\RuntimeErrors\*` → `DDD\Infrastructure\Logging\Query\Elasticsearch\*` (same class
+Its runtime-error dashboard can move onto the framework: the Elasticsearch URL and credentials become
+`PLATFORM_LOGGING_QUERY_URL` / `_USER` / `_TOKEN`, the index patterns (bound as service parameters there) the settings
+`querySelector` / `querySelectorDevelopment`. Then `App\…\RuntimeErrors\*` → `DDD\Infrastructure\Logging\Query\Elasticsearch\*` (same class
 names and public properties), `RuntimeErrorsService` → `DDD\Domain\Common\Services\RuntimeErrorsService` (same
 methods), and its two commands and `ElasticsearchLogReaderService` are deleted — the framework's commands take over.
-For the registry on top: `ISSUES_QUERY_BACKEND=elasticsearch`.
+For the registry on top: `'queryBackend' => 'elasticsearch'`.
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| Nothing in the file | `target` really set for the PHP process (config, or its legacy `ISSUES_LOG_TARGET`) (`app:issues:test` prints the target); the directory writable |
+| Nothing in the file | `target` really set for the PHP process (config) (`app:issues:test` prints the target); the directory writable |
 | Every error twice | two capture subscribers (`'captureEnabled' => false` for the app's own), or a `logThrowable` override that skips `wasLogged()` |
 | "Uncaught PHP Exception" lines next to the issues line | the request-channel filter is not first: an app handler on `request` with a priority above 100 |
 | Lines cut at 1024 bytes (stderr) | the FPM `log_limit` |
 | Registry stays empty | `queryBackend` set (config) for the job process; `app:issues:search --since=24h` finds lines (selector, auth); only error and above or uncaught lines are registered |
 | A sync right after an event counts 0 | expected: discovery and counting stop at now − 1 min (events may still be in the collector's buffer); an event younger than a minute is registered and counted in the next run. `app:issues:search` sees it at once |
-| No alerts | seed mode (first `ISSUES_SEED_HOURS` after the first run); `ISSUES_ALERT_WEBHOOK` set; group IGNORED; explosion guard (`app:issues:sync-registry-from-log-backend` prints it) |
+| No alerts | seed mode (first `seedHours` after the first run); `PLATFORM_LOGGING_ALERT_WEBHOOK_URL` set; group IGNORED; explosion guard (`app:issues:sync-registry-from-log-backend` prints it) |
 | Frames stay minified (`--resolve`) | the `note` of the frame: `source map store not configured` (no driver for `sourceMapsStore`), `no source map` (key `sourcemaps/<release>/<chunk path>.map` absent — release of the event vs the uploaded folder, chunk path), `no release` (the client sent none), `source map store error` (credentials, endpoint; logged once) |
 | Web / mobile errors missing | the kill switch (`clientIngestEnabled`); the controller answers 403 (origin not allowed) or 429 (rate limit); the event matches an ignore pattern (`dropReasons` of the response); a `manual` warning is not registered — `app:issues:search --text=…` finds it; `app:issues:test --client` proves the path |
 | `app:issues:check-registry-job-and-collector-health` fails | `lastError` in its output; the job not running; the collector not shipping (collector silent: `app:issues:test` writes one line per level, then `app:issues:search --since=10m` must find it) |

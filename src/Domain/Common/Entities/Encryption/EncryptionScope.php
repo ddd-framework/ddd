@@ -51,7 +51,7 @@ class EncryptionScope extends Entity
     /**
      * @var string Access to the credentials of the agent's communication channels — the spoken phone key an
      * account authenticates with, and the tokens/logins with which a mailbox or calendar is operated. Unlocked
-     * headlessly via `ENCRYPTION_SCOPE_PASSWORD_AI_CHANNELS_CREDENTIALS`
+     * headlessly via `APP_SECURITY_ENCRYPTION_SCOPE_AI_CHANNELS_CREDENTIALS_PASSWORD`
      * ({@see \DDD\Infrastructure\Libs\Encrypt::getEnvironmentPasswordForScope()}), because the inbound webhook
      * and the mailbox worker have no admin cookie to read.
      */

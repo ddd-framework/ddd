@@ -2,6 +2,113 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+**BREAKING: major release 4.0.0.** Every env variable Core reads has a new name, and no setting is read from the
+environment any more. Old names are not read beside the new ones: no alias, no fallback. The renames ship in
+`renames.json` (kind `envVar`, `configKey`); `vendor/bin/ddd-renames` finds and rewrites them in an application.
+
+- **Renamed env variables** (naming rules: skill `ddd-standards` › `references/settings-and-secrets.md`; `<SCOPE>` is a
+  database scope such as `DEFAULT`, `<GROUP>` a cache group in upper snake case such as `REDIS_SENTINEL`, `<STORE>` an
+  object store name in upper snake case):
+
+  | Old | New |
+  |---|---|
+  | `DB_<SCOPE>_CONNECTION_HOST` / `_HOST_PORT` / `_DB_NAME` / `_USER` / `_PASSWORD` | `PLATFORM_DB_<SCOPE>_HOST` / `_PORT` / `_DATABASE` / `_USER` / `_PASSWORD` |
+  | `DB_<SCOPE>_CONNECTION_DB_SERVER_VERSION` | `PLATFORM_DB_<SCOPE>_SERVER_VERSION` |
+  | `DB_<SCOPE>_DIRECT_HOST` / `_PORT` | `PLATFORM_DB_<SCOPE>_DIRECT_HOST` / `_PORT` |
+  | `DB_COPY_SOURCE_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_NAME` | `PLATFORM_DB_COPY_SOURCE_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_DATABASE` |
+  | `DB_COPY_TARGET_ALLOW_PATTERN` | `PLATFORM_DB_COPY_TARGET_ALLOW_PATTERN` |
+  | `APP_SCHEMA_WRITES_DISABLED` | `PLATFORM_DB_SCHEMA_WRITES_DISABLED` |
+  | `CACHE_<GROUP>_HOST` / `_PORT` / `_DATABASE` / `_PASSWORD` / `_NAMESPACE` | `PLATFORM_CACHE_<GROUP>_HOST` / `_PORT` / `_DATABASE` / `_PASSWORD` / `_NAMESPACE` |
+  | `CACHE_<GROUP>_SENTINELS` | `PLATFORM_CACHE_<GROUP>_HOSTS` (comma-separated `host:port`) |
+  | `ISSUES_QUERY_URL` / `ISSUES_QUERY_USER` / `ISSUES_QUERY_TOKEN` | `PLATFORM_LOGGING_QUERY_URL` / `PLATFORM_LOGGING_QUERY_USER` / `PLATFORM_LOGGING_QUERY_TOKEN` |
+  | `ISSUES_SENTRY_DSN` | `PLATFORM_LOGGING_SENTRY_DSN` |
+  | `ISSUES_ALERT_WEBHOOK` | `PLATFORM_LOGGING_ALERT_WEBHOOK_URL` |
+  | `OBJECT_STORAGE_<STORE>_ENDPOINT` / `_REGION` / `_BUCKET` / `_ACCESS_KEY` / `_SECRET_KEY` / `_PATH` | `PLATFORM_STORAGE_<STORE>_URL` / `_REGION` / `_BUCKET` / `_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` / `_DIR` |
+  | `OBJECT_STORAGE_<STORE>_<OPTION>` (a driver option) | `PLATFORM_STORAGE_<STORE>_<OPTION>` |
+  | `JWT_HASH_KEY` | `APP_SECURITY_JWT_SIGNING_KEY` |
+  | `AUTH_PASSWORD_HASH_KEY` | `APP_SECURITY_PASSWORD_HASH_KEY` |
+  | `ENCRYPTION_COOKIE_PASSWORD` | `APP_SECURITY_COOKIE_PASSWORD` |
+  | `ENCRYPTION_SCOPE_PASSWORD_<SCOPE>` | `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD` |
+  | `PASSWORD_HASH` | `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` |
+  | `PUBLIC_URL` | `APP_PUBLIC_URL` |
+
+  Dropped without a successor: `ES_LOGS_HOST` / `_PORT` / `_SCHEME` / `_USER` / `_PASSWORD` / `_INDEX` / `_INDEX_DEV`
+  (the URL and credentials are `PLATFORM_LOGGING_QUERY_*`, the index patterns the settings `querySelector` /
+  `querySelectorDevelopment`), `SENTRY_DSN` (use `PLATFORM_LOGGING_SENTRY_DSN`). Unchanged: `APP_NAME`, `APP_ENV`,
+  `APP_DEBUG`, `APP_STAGE`, `APP_VERSION`, `APP_CACHE_DIR`, `APP_LOG_DIR`, `ISSUES_RELEASE`, `ISSUES_WORKSPACE`,
+  `DB_PRODUCTION_HOSTS` / `DB_PRODUCTION_PORTS`.
+- **Settings are no longer read from the environment.** Every env variable of a setting deprecated in 3.60.0 is gone:
+  `HTTP_CLIENT_*`, `CACHE_<GROUP>_CACHE_GROUP` / `_TTL` / `_DIRECTORY` / `_TIERS`, `AUTH_JWT_HASH_TOKEN_TYPE_JWT`,
+  `JWT_HASH_METHOD`, `AUTH_PASSWORD_HASH_METHOD`, `AUTH_*_TOKEN_TTL` / `_SHORT_TTL`, `AUTH_SESSION_*`,
+  `CLI_DEFAULT_ACCOUNT_ID_FOR_CLI_OPERATIONS`, `DATABASE_TABLE_PREFIX`, `DB_USE_READ_AFTER_WRITE`,
+  `DB_<SCOPE>_DOCTRINE_PROXY_GENERATION_MODE`, `DB_DIFF_IGNORED_TABLES`, `DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT`,
+  `TRANSLATABLE_*`, `ENTITY_TRANSLATIONS_DEFAULT_LANGUAGE`, `LAZYLOAD_DEFAULT_REPO_TYPE`,
+  `QUERY_OPTIONS_EXPAND_ON_PARENT_ELEMENTS`, every `ISSUES_*` setting (`ISSUES_LOG_*`, `ISSUES_CAPTURE_ENABLED`,
+  `ISSUES_CLIENT_*`, `ISSUES_REDACT_PATH_SEGMENTS`, `ISSUES_SOURCE_MAPS_*`, `ISSUES_QUERY_BACKEND` / `_SELECTOR` /
+  `_SELECTOR_DEVELOPMENT` / `_TENANT` / `_TIMEOUT_SECONDS` / `_TLS_VERIFY` / `_ENVIRONMENTS`, `ISSUES_ES_*`,
+  `ISSUES_ALERT_LINK_TEMPLATE`, `ISSUES_DISCOVERY_WINDOW_MINUTES`, `ISSUES_SEED_HOURS`, `ISSUES_GROUP_EXPLOSION_LIMIT`,
+  `ISSUES_JOB_STALE_MINUTES`, `ISSUES_COLLECTOR_SILENT_MINUTES`, `ISSUES_SERVICE_NAME`), every `WORKERS_*` setting and
+  the store settings `OBJECT_STORAGE_<STORE>_DRIVER` / `_PATH_STYLE` / `_PREFIX` / `_TIMEOUT_SECONDS` /
+  `_MAX_DURATION_SECONDS` / `_MAX_RETRIES` / `_HTTP_VERSION` / `_CONDITIONAL_WRITES` / `_CREDENTIALS`. Their config
+  keys are in the table of 3.60.0. The committed `queryUrl` / `queryUser` of `Common.Issues` are no longer read (the
+  URL and the user are env only).
+- **Changed (database scopes):** the driver and the charset of a scope are settings,
+  `Base.Database.scopes.<SCOPE>.driver` (default `pdo_mysql` for `DEFAULT` and `LEGACY_DB`) and `.charset` (default
+  none); they replace `DB_<SCOPE>_CONNECTION_DRIVER` / `_DB_SERVER_CHARSET`. A scope counts as configured when it has
+  a driver and `PLATFORM_DB_<SCOPE>_HOST` (`EntityManagerFactory::isScopeConfigured()`); the error of a missing one
+  names the env variable or the setting. `EntityManagerFactory::getEnvName($scope, $suffix)` builds a scope's env
+  name.
+- **Changed (settings keys):** `Base.Database.schemaDiffIgnoredTables` moved to
+  `Base.Repo.database.schemaDiffIgnoredTables` (`config/app/Base/Repo/database.php`). The setting
+  `Base.Database.copyToPostgresTargetAllowPattern` is removed: the allow pattern is a guard of the deployment, read
+  from `PLATFORM_DB_COPY_TARGET_ALLOW_PATTERN` (the option `--target-db-allow-pattern` still wins).
+- **Changed (cache groups):** `PLATFORM_CACHE_<GROUP>_NAMESPACE`, when set, wins over the committed namespace (several
+  deployments on one Redis). A group of cache type `redisSentinel` without `PLATFORM_CACHE_<GROUP>_HOSTS` runs as plain
+  Redis on its `_HOST` / `_PORT` (a host without Sentinel no longer needs a cache-type override). `Cache::getEnvName()`
+  builds a group's env name. `Cache::instance()` answers a group with the instance it already holds.
+  `InMemoryRedisSentinelCache` no longer pins the cache type in `$_ENV`.
+- **Added (`Config::overrideSettingForTest($configPath, $value)`, `Config::resetSettingOverridesForTest()`):** a test
+  sets an application value by dot path (read by `getSetting()`, `getApplicationValue()` and `get()`) and removes
+  every override in `tearDown()`. Documented in `references/settings-and-secrets.md`.
+- **Documented:** a null in a stage file removes the committed value for that stage (`getSetting()` then answers the
+  package default); an empty env value counts as not set (a renamed key left empty runs as if it were missing); the
+  env naming rules (`APP_`, `APP_SECURITY_`, `PLATFORM_`, `DEV_`).
+- **Added (`ddd-renames`):** an `envVar` rename may carry placeholders (`DB_<SCOPE>_CONNECTION_HOST` →
+  `PLATFORM_DB_<SCOPE>_HOST`): a placeholder matches name characters or a written placeholder and is carried into the
+  new name; old and new must carry the same placeholders (`ddd-renames validate`).
+- **Removed APIs:** `Config::getSettingPreferringLegacyEnv()`, `Config::reportSettingReadFromLegacyEnv()`,
+  `Config::LEGACY_ENV_SETTING_DEPRECATED_SINCE`, the second parameter `$legacyEnvName` of `Config::getSetting()` (a
+  call with two arguments fails); `JWTPayload::ENV_HASH_METHOD`; `DDDService::MEMORY_RELEASE_STEP_PERCENT_ENV_NAME`;
+  `WorkersSettings::ENV_PREFIX` / `getEnvName()`; the `ENV_*` constants of `IssuesLogSettings` (but `ENV_RELEASE`,
+  `ENV_WORKSPACE`) and of `IssuesRegistrySettings` (but `ENV_QUERY_URL`, `ENV_QUERY_USER`, `ENV_QUERY_TOKEN`,
+  `ENV_ALERT_WEBHOOK`, `ENV_SENTRY_DSN`, which now hold the new names); `Cache::CACHE_SETTING_NAMES_BY_ENV_INDEX`;
+  `HttpClientService::LEGACY_ENV_NAMES_BY_HEADER` (now `HEADER_NAMES`); `ObjectStorageSettings::DEPRECATED_ENV_SETTINGS`
+  (now `SETTINGS_WITHOUT_ENV`). Constants that keep their name hold the new env names (`JWTPayload::ENV_HASH_KEY`,
+  `Encrypt::ENVIRONMENT_SCOPE_PASSWORD_PREFIX` / `_SUFFIX`, `Encrypt::ENVIRONMENT_HASH_SALT`,
+  `EncryptedCookie::ENV_COOKIE_PASSWORD`, `ObjectStorageSettings::ENV_PREFIX` and its `SETTING_*` env suffixes).
+
+Host steps:
+
+1. **Rename the env variables** in `.env`, `.env.local`, the CI and container values and the secret manager entries
+   (vault field names, Kubernetes secret keys, `op://` references) after the table above. `vendor/bin/ddd-renames`
+   lists every hit in the repository (dry run), `--apply` writes them; the cluster and the secret manager are renamed by
+   hand.
+2. **Carry the VALUE of `JWT_HASH_KEY` over to `APP_SECURITY_JWT_SIGNING_KEY` unchanged** — a new value invalidates
+   every login token, refresh token and signed link. The same holds for `APP_SECURITY_PASSWORD_HASH_KEY` (a live
+   pepper when passwords are hashed with `hash_hmac`), `APP_SECURITY_COOKIE_PASSWORD`,
+   `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD` and `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` (encrypted columns).
+3. **Move every setting that still lives only in the environment into config** (`config/app/<Area>/<File>.php`, a stage
+   file for a value per stage; keys in the table of 3.60.0) and delete its env line. A MariaDB scope with a charset
+   sets `'scopes' => ['DEFAULT' => ['charset' => 'utf8mb4']]` in `config/app/Base/Database.php`; a PostgreSQL scope sets
+   `'driver' => 'pdo_pgsql'`; a scope other than `DEFAULT` / `LEGACY_DB` sets its driver. A schema-diff ignore list
+   moves to `config/app/Base/Repo/database.php`.
+4. **Leave no renamed key empty:** an empty value counts as not set, there is no fallback to the old name. Check a
+   deploy with `php bin/console app:db:read "SELECT 1"` and the logs of the first requests.
+5. A host on plain Redis whose group is a Sentinel group in config drops any cache-type override and leaves
+   `PLATFORM_CACHE_<GROUP>_HOSTS` unset.
+
 ## 3.64.1
 
 - **Fixed (`GuardedHttpFetchService`):** a fetch no longer fails when the one address it pinned is unreachable while

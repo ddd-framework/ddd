@@ -25,10 +25,9 @@ use Throwable;
  * alike; no client library). Read-only: only `_search` is called, also by {@see self::probe()} — a read-only user may
  * not see the cluster APIs.
  *
- * - `ISSUES_QUERY_URL` (or `ES_LOGS_SCHEME://ES_LOGS_HOST:ES_LOGS_PORT`), user + token = basic auth, token alone =
+ * - `PLATFORM_LOGGING_QUERY_URL` (scheme://host:port), user + token = basic auth, token alone =
  *   bearer (an API key as `ApiKey …` is passed through as given).
- * - `ISSUES_QUERY_SELECTOR` (or `ES_LOGS_INDEX`) is the index pattern, `ISSUES_QUERY_SELECTOR_DEVELOPMENT` (or
- *   `ES_LOGS_INDEX_DEV`) the development one.
+ * - `Common.Issues.querySelector` is the index pattern, `Common.Issues.querySelectorDevelopment` the development one.
  * - Field names per mapping: {@see ElasticsearchFieldNames}.
  *
  * The registry aggregation is a `composite` aggregation paged with `after_key`, so no group is cut off by a size cap.
@@ -79,7 +78,7 @@ class ElasticsearchIssuesQueryBackend implements IssuesQueryBackend
     public function getDefaultLogIndexPattern(): string
     {
         if ($this->settings->querySelector === '') {
-            throw new InternalErrorException('No Elasticsearch index pattern: set ISSUES_QUERY_SELECTOR (or ES_LOGS_INDEX)');
+            throw new InternalErrorException('No Elasticsearch index pattern: set querySelector in Common.Issues');
         }
         return $this->settings->querySelector;
     }
@@ -94,8 +93,7 @@ class ElasticsearchIssuesQueryBackend implements IssuesQueryBackend
     {
         if ($this->settings->querySelectorDevelopment === '') {
             throw new InternalErrorException(
-                'No development Elasticsearch index pattern: set querySelectorDevelopment in Common.Issues '
-                . '(or ISSUES_QUERY_SELECTOR_DEVELOPMENT / ES_LOGS_INDEX_DEV)'
+                'No development Elasticsearch index pattern: set querySelectorDevelopment in Common.Issues'
             );
         }
         return $this->settings->querySelectorDevelopment;

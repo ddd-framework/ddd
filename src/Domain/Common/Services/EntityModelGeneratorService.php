@@ -104,7 +104,7 @@ class EntityModelGeneratorService
      *    mode for the **Doctrine model generator**: each entity (app AND vendor) must get its own
      *    regenerated DB*Model so that framework-internal code referencing the vendor repo directly
      *    (e.g. `new DBCacheScopeInvalidation()`) still resolves a model carrying the consumer's
-     *    DATABASE_TABLE_PREFIX. Filtering here was the root cause of vendor models silently keeping
+     *    `Base.Database.tablePrefix`. Filtering here was the root cause of vendor models silently keeping
      *    the upstream (prefix-less) table name after an override was introduced.
      *  - **true** — collapse vendor-side duplicates. Correct for the schema-diff and SQL-create paths,
      *    where two classes mapping to the same `sqlTableName` must not produce two competing
@@ -336,7 +336,7 @@ class EntityModelGeneratorService
     /**
      * The table name this application gives an entity class in its config `config/app/Base/Repo/database.php` →
      * `tableNames` (`[Entity::class => 'TableName']`), or null when it names none. The name is taken verbatim (no
-     * `DATABASE_TABLE_PREFIX`) and wins over a `#[DatabaseTableName]` on the entity. An entry covers the listed class,
+     * `Base.Database.tablePrefix`) and wins over a `#[DatabaseTableName]` on the entity. An entry covers the listed class,
      * a subclass that shares its EntitySet class and the application's subclass of the same short name (all the same
      * table); the entry of the class itself wins over the entry of a parent. A key that is no entity class is reported as a warning and ignored.
      *

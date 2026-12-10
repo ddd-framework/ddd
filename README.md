@@ -727,7 +727,7 @@ Details: skill `ddd-untrusted-input-specialist`; changes per version: `CHANGELOG
 
 ```php
 Config::get('database.host');                          // Hierarchical config (dot-notation)
-Config::getSetting('Base.Database.tablePrefix', 'DATABASE_TABLE_PREFIX'); // A setting: app config > legacy env > package default
+Config::getSetting('Base.Database.tablePrefix');       // A setting: app config > package default (never env)
 Config::getEnv('DATABASE_URL');                        // Secrets and platform values only (type coercion)
 Cache::instance();                                     // Auto-selects APC/Redis/PhpFiles
 Encrypt::encrypt($data, $password);                    // AES-256-CBC
@@ -742,11 +742,20 @@ __('key', 'de', 'DE', 'FORMAL', ['%name%' => 'Max']); // Translation
 Credentials come from a secret manager into the environment; every other setting lives in a config file of the
 repository. The environment holds secrets and platform values (hosts, ports, URLs, `APP_ENV`, `APP_STAGE`) only.
 
-- **Settings** are read with `Config::getSetting('<Area>.<File>.<key>', '<LEGACY_ENV_NAME>')`: the application's
-  config, else the legacy env variable (deprecated since 3.60.0, reported once per process, removed in the next major),
-  else the package's default (`config/app/…` of the module or the framework). Core's settings: `Common.Auth`,
-  `Common.Cache`, `Common.Cli`, `Common.HttpClient`, `Base.Database`, `Base.LazyLoad`, `Base.QueryOptions`,
-  `Base.Translatable` (the table "env → config key" is in the CHANGELOG, 3.60.0).
+- **Settings** are read with `Config::getSetting('<Area>.<File>.<key>')`: the application's config, else the
+  package's default (`config/app/…` of the module or the framework); never from the environment. Core's settings:
+  `Common.Auth`, `Common.Cache`, `Common.Cli`, `Common.HttpClient`, `Common.Issues`, `Common.ObjectStorage`,
+  `Common.Workers`, `Base.Database` (with the driver and charset per scope: `scopes.<SCOPE>.driver` / `.charset`),
+  `Base.Repo.database`, `Base.LazyLoad`, `Base.QueryOptions`, `Base.Translatable`.
+- **Env names:** `APP_` for the application itself (`APP_PUBLIC_URL`), `APP_SECURITY_` for its key material
+  (`APP_SECURITY_JWT_SIGNING_KEY`, `APP_SECURITY_PASSWORD_HASH_KEY`, `APP_SECURITY_COOKIE_PASSWORD`,
+  `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD`, `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`), `PLATFORM_` for what
+  several domains stand on (`PLATFORM_DB_<SCOPE>_HOST` / `_PORT` / `_DATABASE` / `_USER` / `_PASSWORD` /
+  `_SERVER_VERSION` / `_DIRECT_HOST` / `_DIRECT_PORT`, `PLATFORM_CACHE_<GROUP>_*`, `PLATFORM_LOGGING_*`,
+  `PLATFORM_STORAGE_<STORE>_*`), `DEV_` for per-process developer switches never set on a server. The rules: skill
+  `ddd-standards` › `references/settings-and-secrets.md`. An empty env value counts as not set.
+- **Tests** set a setting with `Config::overrideSettingForTest('<dot.path>', $value)` and remove every override with
+  `Config::resetSettingOverridesForTest()`.
 - **Stage files:** `config/app/@stages/<APP_STAGE>/<same path>.php` is merged key by key (recursively; a list replaces)
   over the file at the same path — in the application, a module or the framework. `APP_STAGE` must be one safe path
   segment (`[A-Za-z0-9][A-Za-z0-9_-]{0,63}`); an invalid one switches the stage layer off.
@@ -784,19 +793,17 @@ return [
   application registers its own under `drivers`: a class implementing `ObjectStorageDriver` (the static factory
   `fromSettings(ObjectStorageSettings $settings, ?LoggerInterface $logger = null): static` plus at least the four methods
   of `BasicObjectStorage`). It reads its own keys with `$settings->getOption('gatewayUrl')` (env
-  `OBJECT_STORAGE_PICTURES_GATEWAY_URL` overrides the committed key). An unknown driver name throws, naming the
+  `PLATFORM_STORAGE_PICTURES_GATEWAY_URL` overrides the committed key). An unknown driver name throws, naming the
   registered drivers.
 - **Two levels:** `BasicObjectStorage` (put, get, delete, exists) and `ObjectStorage` (extends it: list, temporary
   URLs, presigned uploads, multipart, ranges, head, copy). `getObjectStorage()` refuses a store whose driver is narrow;
   type a consumer that only keeps files by key against `BasicObjectStorage`.
-- **Credentials (s3):** `OBJECT_STORAGE_<NAME>_ACCESS_KEY` and `_SECRET_KEY` from the environment. Without both the
-  store is not configured (null, the reason logged once) unless it declares `'credentials' => 'ambient'`
-  (`OBJECT_STORAGE_<NAME>_CREDENTIALS=ambient`): then async-aws's credential chain of the host is used (environment,
-  profile, instance metadata).
-- `OBJECT_STORAGE_<NAME>_<SETTING>` overrides the platform values (endpoint, region, bucket, path, driver options) per
-  host; for the settings (driver, pathStyle, prefix, timeouts, retries, HTTP version, conditionalWrites, credentials)
-  the variable is deprecated but still wins over the committed value until the next major (move the value into the
-  config and remove the env line to switch);
+- **Credentials (s3):** `PLATFORM_STORAGE_<NAME>_ACCESS_KEY_ID` and `_SECRET_ACCESS_KEY` from the environment. Without
+  both the store is not configured (null, the reason logged once) unless it declares `'credentials' => 'ambient'`:
+  then async-aws's credential chain of the host is used (environment, profile, instance metadata).
+- `PLATFORM_STORAGE_<NAME>_URL` / `_REGION` / `_BUCKET` / `_DIR` / `_<OPTION>` set the platform values (endpoint,
+  region, bucket, path, driver options) per host, before the committed key; the settings (driver, pathStyle, prefix,
+  timeouts, retries, HTTP version, conditionalWrites, credentials) are committed only;
   `getObjectStorageNotConfiguredReason($name)` says what is missing.
 
 ### Files and file sources

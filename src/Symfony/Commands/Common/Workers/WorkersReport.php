@@ -149,7 +149,7 @@ abstract class WorkersReport extends Command
     protected function noteWhenMonitoringIsOff(SymfonyStyle $symfonyStyle): void
     {
         if (!WorkersSettings::fromEnvironment()->enabled) {
-            $symfonyStyle->getErrorStyle()->note('The worker monitoring is switched off (Common.Workers enabled / WORKERS_ENABLED): statistics, processes and message runs are not written.');
+            $symfonyStyle->getErrorStyle()->note('The worker monitoring is switched off (Common.Workers enabled): statistics, processes and message runs are not written.');
         }
     }
 

@@ -63,12 +63,12 @@ class LockServiceTest extends TestCase
     {
         $dialect = EntityManagerFactory::getDialect();
         $params = $dialect->connectionParams([
-            'driver' => (string)Config::getEnv('DB_DEFAULT_CONNECTION_DRIVER'),
-            'host' => (string)Config::getEnv('DB_DEFAULT_CONNECTION_HOST'),
-            'port' => (int)Config::getEnv('DB_DEFAULT_CONNECTION_HOST_PORT'),
-            'user' => (string)Config::getEnv('DB_DEFAULT_CONNECTION_USER'),
-            'password' => (string)Config::getEnv('DB_DEFAULT_CONNECTION_PASSWORD'),
-            'dbname' => (string)Config::getEnv('DB_DEFAULT_CONNECTION_DB_NAME'),
+            'driver' => (string)Config::getSetting('Base.Database.scopes.DEFAULT.driver'),
+            'host' => (string)Config::getEnv('PLATFORM_DB_DEFAULT_HOST'),
+            'port' => (int)Config::getEnv('PLATFORM_DB_DEFAULT_PORT'),
+            'user' => (string)Config::getEnv('PLATFORM_DB_DEFAULT_USER'),
+            'password' => (string)Config::getEnv('PLATFORM_DB_DEFAULT_PASSWORD'),
+            'dbname' => (string)Config::getEnv('PLATFORM_DB_DEFAULT_DATABASE'),
         ]);
         $connection = DriverManager::getConnection($params);
         $this->openedConnections[] = $connection;

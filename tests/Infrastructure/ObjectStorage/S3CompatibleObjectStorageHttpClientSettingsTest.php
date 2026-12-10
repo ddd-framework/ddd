@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\Infrastructure\ObjectStorage;
 
 use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\ObjectStorage\ObjectStorageSettings;
 use DDD\Tests\Infrastructure\ObjectStorage\Fixtures\MockHttpClientS3CompatibleObjectStorage;
 use PHPUnit\Framework\TestCase;
@@ -12,7 +13,7 @@ use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
 /**
- * Per-store timeout and retries: read from the configuration / environment, unset keeps async-aws's own client, set
+ * Per-store timeout and retries: read from the committed configuration, unset keeps async-aws's own client, set
  * reaches every request of the S3 client.
  */
 class S3CompatibleObjectStorageHttpClientSettingsTest extends TestCase
@@ -21,18 +22,16 @@ class S3CompatibleObjectStorageHttpClientSettingsTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach ([ObjectStorageSettings::SETTING_TIMEOUT_SECONDS, ObjectStorageSettings::SETTING_MAX_DURATION_SECONDS, ObjectStorageSettings::SETTING_MAX_RETRIES, ObjectStorageSettings::SETTING_HTTP_VERSION] as $setting) {
-            $envName = ObjectStorageSettings::getEnvName(self::STORE_NAME, $setting);
-            putenv($envName);
-            unset($_SERVER[$envName], $_ENV[$envName]);
-        }
+        Config::resetSettingOverridesForTest();
     }
 
-    protected function setEnv(string $setting, string $value): void
+    /** A setting of the store, committed (a setting is never read from the environment) */
+    protected function setSetting(string $configKey, string $value): void
     {
-        $envName = ObjectStorageSettings::getEnvName(self::STORE_NAME, $setting);
-        putenv("{$envName}={$value}");
-        $_SERVER[$envName] = $value;
+        Config::overrideSettingForTest(
+            ObjectStorageSettings::CONFIG_PATH . '.' . ObjectStorageSettings::CONFIG_KEY_STORES . '.' . self::STORE_NAME . '.' . $configKey,
+            $value
+        );
     }
 
     public function testUnsetSettingsKeepTheDefaults(): void
@@ -48,12 +47,17 @@ class S3CompatibleObjectStorageHttpClientSettingsTest extends TestCase
         self::assertNull($objectStorage->getHttpClientForS3Client(), 'unset: async-aws builds its default client');
     }
 
-    public function testSettingsAreReadFromTheEnvironment(): void
+    public function testSettingsAreReadFromTheCommittedConfigNeverFromTheEnvironment(): void
     {
-        $this->setEnv(ObjectStorageSettings::SETTING_TIMEOUT_SECONDS, '5');
-        $this->setEnv(ObjectStorageSettings::SETTING_MAX_DURATION_SECONDS, '12.5');
-        $this->setEnv(ObjectStorageSettings::SETTING_MAX_RETRIES, '0');
-        $objectStorageSettings = ObjectStorageSettings::fromEnvironment(self::STORE_NAME);
+        $this->setSetting('timeoutSeconds', '5');
+        $this->setSetting('maxDurationSeconds', '12.5');
+        $this->setSetting('maxRetries', '0');
+        putenv('PLATFORM_STORAGE_THUMBS_TIMEOUT_TEST_TIMEOUT_SECONDS=99');
+        try {
+            $objectStorageSettings = ObjectStorageSettings::fromEnvironment(self::STORE_NAME);
+        } finally {
+            putenv('PLATFORM_STORAGE_THUMBS_TIMEOUT_TEST_TIMEOUT_SECONDS');
+        }
         self::assertSame(5.0, $objectStorageSettings->timeoutSeconds);
         self::assertSame(12.5, $objectStorageSettings->maxDurationSeconds);
         self::assertSame(0, $objectStorageSettings->maxRetries);
@@ -62,8 +66,8 @@ class S3CompatibleObjectStorageHttpClientSettingsTest extends TestCase
 
     public function testInvalidValuesFallBackToTheDefault(): void
     {
-        $this->setEnv(ObjectStorageSettings::SETTING_TIMEOUT_SECONDS, '0');
-        $this->setEnv(ObjectStorageSettings::SETTING_MAX_RETRIES, '-1');
+        $this->setSetting('timeoutSeconds', '0');
+        $this->setSetting('maxRetries', '-1');
         $objectStorageSettings = ObjectStorageSettings::fromEnvironment(self::STORE_NAME);
         self::assertNull($objectStorageSettings->timeoutSeconds);
         self::assertNull($objectStorageSettings->maxRetries);
@@ -115,13 +119,13 @@ class S3CompatibleObjectStorageHttpClientSettingsTest extends TestCase
 
     public function testHttpVersionIsReadAndReachesEveryRequest(): void
     {
-        $this->setEnv(ObjectStorageSettings::SETTING_HTTP_VERSION, '1.1');
+        $this->setSetting('httpVersion', '1.1');
         $objectStorageSettings = ObjectStorageSettings::fromEnvironment(self::STORE_NAME);
         self::assertSame('1.1', $objectStorageSettings->httpVersion);
         self::assertTrue($objectStorageSettings->hasHttpClientSettings(), 'an HTTP version alone gives the store its own client');
-        $this->setEnv(ObjectStorageSettings::SETTING_HTTP_VERSION, '2');
+        $this->setSetting('httpVersion', '2');
         self::assertSame('2.0', ObjectStorageSettings::fromEnvironment(self::STORE_NAME)->httpVersion);
-        $this->setEnv(ObjectStorageSettings::SETTING_HTTP_VERSION, 'h2');
+        $this->setSetting('httpVersion', 'h2');
         self::assertNull(ObjectStorageSettings::fromEnvironment(self::STORE_NAME)->httpVersion, 'unknown: the client chooses');
 
         $recordedHttpVersions = [];

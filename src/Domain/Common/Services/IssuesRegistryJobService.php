@@ -28,21 +28,21 @@ use Throwable;
 /**
  * The issues registry job — one instance (a lock), never on the request path. Each run:
  *
- * 1. **Discovery** over a wide trailing window (the collector's maximum buffer age, ISSUES_DISCOVERY_WINDOW_MINUTES):
+ * 1. **Discovery** over a wide trailing window (the collector's maximum buffer age, Common.Issues.discoveryWindowMinutes):
  *    the backend aggregates the error events per hash; every unknown group hash becomes a group (one sample event
  *    fetched for it), every unknown issue hash an issue. Idempotent through the unique hashes — late lines a collector
  *    replays under their original timestamp are still found. A known RESOLVED group with an event after its
  *    `resolvedAt` is reopened (regression) — a replay of older lines never reopens it.
  * 2. **Counting** over [watermark, now − 1 min]: event counts and last seen (approximate under replays).
  * 3. **Alerts**: one Slack message per new root-cause group or regression, after the database write; a failed send stays
- *    pending and is retried next run. Not in **seed mode** (ISSUES_SEED_HOURS after the first run, or on demand), not
- *    for IGNORED groups, and above ISSUES_GROUP_EXPLOSION_LIMIT new groups per hour one "explosion" message instead.
+ *    pending and is retried next run. Not in **seed mode** (Common.Issues.seedHours after the first run, or on demand), not
+ *    for IGNORED groups, and above Common.Issues.groupExplosionLimit new groups per hour one "explosion" message instead.
  * 4. Its own state: watermark, last successful run, newest event seen, last error ({@see self::getHealth()}).
  *
- * **Environments** (ISSUES_QUERY_ENVIRONMENTS, e.g. `prod`, `testing`, `mgn`): each is a selector of its own; a run
+ * **Environments** (Common.Issues.queryEnvironments, e.g. `prod`, `testing`, `mgn`): each is a selector of its own; a run
  * goes through them one after the other. Everything is per environment — the registry key (environment + hash),
  * status, alerts, regressions, the watermark and the job state, seed mode and the explosion guard. A failure in one
- * environment does not stop the others. With one environment (the default: ISSUES_QUERY_SELECTOR under the name of
+ * environment does not stop the others. With one environment (the default: Common.Issues.querySelector under the name of
  * APP_STAGE / APP_ENV) the run adopts the state and the rows from before environments.
  *
  * Without a query backend it does nothing: the application only logs.
@@ -185,7 +185,7 @@ class IssuesRegistryJobService
     {
         $result = new IssuesRegistryJobResult();
         if (!$this->getSettings()->hasQueryBackend()) {
-            $result->skippedReason = 'no query backend (ISSUES_QUERY_BACKEND)';
+            $result->skippedReason = 'no query backend (Common.Issues.queryBackend)';
             return $result;
         }
         $lockService = EntityManagerFactory::getDialect()->locks(EntityManagerFactory::getInstance()->getConnection());
@@ -532,8 +532,8 @@ class IssuesRegistryJobService
 
     /**
      * Whether the job and the pipeline are alive, per environment and overall (unhealthy when one environment is):
-     * stalled = no successful run within ISSUES_JOB_STALE_MINUTES, silent = no event at all within
-     * ISSUES_COLLECTOR_SILENT_MINUTES.
+     * stalled = no successful run within Common.Issues.jobStaleMinutes, silent = no event at all within
+     * Common.Issues.collectorSilentMinutes.
      */
     public function getHealth(?DateTime $now = null): IssuesRegistryHealth
     {

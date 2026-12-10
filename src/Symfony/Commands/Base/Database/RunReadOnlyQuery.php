@@ -87,9 +87,9 @@ class RunReadOnlyQuery extends Command
 
         if (!EntityManagerFactory::isScopeConfigured($scope)) {
             $output->writeln(sprintf(
-                '<error>The database scope %s is not configured in this environment (no DB_%s_CONNECTION_* variables)%s.</error>',
+                '<error>The database scope %s is not configured in this environment (no %s* variables)%s.</error>',
                 $scope,
-                $scope,
+                EntityManagerFactory::getEnvName($scope, ''),
                 $scope !== EntityManagerFactory::SCOPE_DEFAULT
                     ? ' — where its tables live in the default database, read them with --scope=' . EntityManagerFactory::SCOPE_DEFAULT
                     : ''

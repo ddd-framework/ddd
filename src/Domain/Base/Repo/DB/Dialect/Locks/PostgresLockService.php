@@ -6,6 +6,7 @@ namespace DDD\Domain\Base\Repo\DB\Dialect\Locks;
 
 use DDD\Domain\Base\Repo\DB\Dialect\DatabaseConfigurationException;
 use DDD\Domain\Base\Repo\DB\Dialect\SqlDialect;
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Infrastructure\Libs\Config;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
@@ -15,8 +16,8 @@ use Doctrine\DBAL\DriverManager;
  * pooled connection: production PostgreSQL sits behind PgBouncer in transaction mode, where a session-scoped
  * `pg_advisory_lock` would be silently released (or worse, migrate to a different backend mid-hold) the moment the
  * pooler recycles the session between statements. Instead this opens its OWN connection straight to
- * `DB_<SCOPE>_DIRECT_HOST`/`DB_<SCOPE>_DIRECT_PORT` (the CNPG `-rw` service, bypassing the pooler), reusing the
- * scope's normal user/password/dbname. A missing `DB_<SCOPE>_DIRECT_HOST` is refused at boot by
+ * `PLATFORM_DB_<SCOPE>_DIRECT_HOST`/`PLATFORM_DB_<SCOPE>_DIRECT_PORT` (the CNPG `-rw` service, bypassing the pooler), reusing the
+ * scope's normal user/password/dbname. A missing `PLATFORM_DB_<SCOPE>_DIRECT_HOST` is refused at boot by
  * `EntityManagerFactory::create()`, before any lock is ever attempted — this class's own check is a defensive
  * second line for a `PostgresLockService` built without going through that boot path (e.g. a unit test).
  *
@@ -93,23 +94,25 @@ class PostgresLockService extends AbstractLockService
             return $this->directConnection;
         }
 
-        $host = Config::getEnv("DB_{$this->scope}_DIRECT_HOST");
+        $host = Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DIRECT_HOST'));
         if (!$host) {
             throw new DatabaseConfigurationException(
-                "DB_{$this->scope}_DIRECT_HOST is required for PostgreSQL named locks: LockService takes a "
+                EntityManagerFactory::getEnvName($this->scope, 'DIRECT_HOST') . " is required for PostgreSQL named locks: LockService takes a "
                 . 'dedicated, non-pooled connection, because a session-scoped advisory lock on a PgBouncer '
                 . 'transaction-mode connection leaks and loses mutual exclusion (architecture plan §4.12).'
             );
         }
-        $port = Config::getEnv("DB_{$this->scope}_DIRECT_PORT") ?: Config::getEnv("DB_{$this->scope}_CONNECTION_HOST_PORT") ?: 5432;
+        $port = Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DIRECT_PORT'))
+            ?: Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'PORT'))
+            ?: 5432;
 
         $params = $this->dialect->connectionParams([
             'driver' => 'pdo_pgsql',
             'host' => (string)$host,
             'port' => (int)$port,
-            'user' => Config::getEnv("DB_{$this->scope}_CONNECTION_USER"),
-            'password' => Config::getEnv("DB_{$this->scope}_CONNECTION_PASSWORD"),
-            'dbname' => Config::getEnv("DB_{$this->scope}_CONNECTION_DB_NAME"),
+            'user' => Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'USER')),
+            'password' => Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'PASSWORD')),
+            'dbname' => Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DATABASE')),
         ]);
 
         $connection = DriverManager::getConnection($params);

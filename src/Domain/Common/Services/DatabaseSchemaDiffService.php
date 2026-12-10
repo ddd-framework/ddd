@@ -72,6 +72,9 @@ use ReflectionException;
  */
 class DatabaseSchemaDiffService
 {
+    /** @var string The application's live tables the diff leaves alone (a list), beside its excluded tables */
+    public const string IGNORED_TABLES_CONFIG_KEY = 'Base.Repo.database.schemaDiffIgnoredTables';
+
     /** @var string[] Live tables to ignore (Doctrine/Symfony bookkeeping that the entity generator does not own). */
     public const array DEFAULT_IGNORED_LIVE_TABLES = [
         'doctrine_migration_versions',
@@ -901,8 +904,8 @@ class DatabaseSchemaDiffService
             self::DEFAULT_IGNORED_LIVE_TABLES,
             EntityModelGeneratorService::getExcludedSqlTableNames()
         );
-        // the setting Base.Database.schemaDiffIgnoredTables: a list (a comma list from the legacy env variable)
-        $configuredIgnoredTables = Config::getSetting('Base.Database.schemaDiffIgnoredTables', 'DB_DIFF_IGNORED_TABLES');
+        // the setting Base.Repo.database.schemaDiffIgnoredTables: a list (or a comma list)
+        $configuredIgnoredTables = Config::getSetting(self::IGNORED_TABLES_CONFIG_KEY);
         if ($configuredIgnoredTables) {
             $ignoredLiveTables = array_merge(
                 $ignoredLiveTables,

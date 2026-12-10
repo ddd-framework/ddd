@@ -383,7 +383,7 @@ When the decision depends on a **derived count or several rows** (e.g. "settle a
 
 ## Partial-entity write — `updatePartialIgnoringRights(...$propertyNames)` (VO/JSON/vector columns, no detach)
 
-The atomic-SQL form above is right for a scalar/flag/counter. When the column you must persist is a **VO/JSON column, a `VECTOR` column, or a `Date`/`DateTime`**, hand-written SQL would have to re-implement the EntityManager's per-type encoding (JSON for VO, `VEC_FromText(...)` for vectors, the datetime format). And `$entity->update()` is wrong here: it writes the **whole row** (clobbers a column a concurrent writer just set) and, with `Base.Database.useReadAfterWrite` on (legacy env `DB_USE_READ_AFTER_WRITE`), does `EntityManager::clear()` + `find()` afterwards — **detaching your live entity** (next lazy-load throws) and polluting the registry.
+The atomic-SQL form above is right for a scalar/flag/counter. When the column you must persist is a **VO/JSON column, a `VECTOR` column, or a `Date`/`DateTime`**, hand-written SQL would have to re-implement the EntityManager's per-type encoding (JSON for VO, `VEC_FromText(...)` for vectors, the datetime format). And `$entity->update()` is wrong here: it writes the **whole row** (clobbers a column a concurrent writer just set) and, with `Base.Database.useReadAfterWrite` on, does `EntityManager::clear()` + `find()` afterwards — **detaching your live entity** (next lazy-load throws) and polluting the registry.
 
 Use **`$entity->updatePartialIgnoringRights('colA', 'colB')`** (instance method on every entity; repo twin `DBEntity::updatePartialIgnoringRights($entity, ...$names)`). It maps ONLY id + the named properties via `mapToRepository($entity, $names)` (reusing the per-type / translation / change-history handling) and writes **strictly those columns** with `UPDATE … WHERE id = ?` (`DoctrineEntityManager::updateColumnsById()`) — independent of the generated model's inline column defaults. No read-after-write, no detach, no rights applied (system write of a row the caller already loaded under rights). No-op if the entity has no id, and **never an insert**: a row deleted meanwhile stays deleted (the repo method returns null). An `onUpdateAction` reading `VALUES(<own column>)` gets the written value, as in an upsert.
 
@@ -753,19 +753,20 @@ Message handlers live in `Domain/{Domain}/MessageHandlers/` and process dispatch
 use DDD\Infrastructure\Libs\Config;
 
 $dbHost = Config::get('database.host');              // Dot-notation path through config files
-$timeoutSeconds = Config::getSetting('Common.HttpClient.timeoutSeconds', 'HTTP_CLIENT_HTTP_TIMEOUT');  // a SETTING
+$timeoutSeconds = Config::getSetting('Common.HttpClient.timeoutSeconds');  // a SETTING (never read from env)
+// default headers of HttpClientService: Common.HttpClient.headers.<name>, names in HttpClientService::HEADER_NAMES
 $apiKey = Config::getEnv('API_KEY');                  // a SECRET or PLATFORM value only (type coercion)
 $seedData = Config::get('Catalog.Allergens');         // Load seed data arrays from config
 ```
 
 **Settings vs secrets (standard, skill `ddd-standards` › `references/settings-and-secrets.md`):** a secret (key,
 password, token) or a platform value (host, port, URL, `APP_ENV`, `APP_STAGE`) is `Config::getEnv()`; every other
-setting is a config key read with `Config::getSetting($dotPath, $legacyEnvName = null)`: the application's config
-(stage file, then base file), else the legacy env variable (deprecated, reported once per process), else the package's
-config default — per key, so an application file that leaves a key out keeps the default. Never add an env variable for
-a setting. `Config::getApplicationValue()` / `getPackageValue()` read one tier. `Config::getSettingPreferringLegacyEnv()`
-(env first, then config) is only for the few readers whose env variable won before 3.60.0 (issues, workers,
-object-store settings, memory release step) and goes with the next major; new code never uses it.
+setting is a config key read with `Config::getSetting($dotPath)`: the application's config (stage file, then base
+file), else the package's config default — per key, so an application file that leaves a key out keeps the default.
+The environment is never read for a setting; never add an env variable for one. `Config::getApplicationValue()` /
+`getPackageValue()` read one tier. Env names follow the naming rules of the standard (`APP_`, `APP_SECURITY_`,
+`PLATFORM_`, `DEV_`). In tests: `Config::overrideSettingForTest($dotPath, $value)` and
+`Config::resetSettingOverridesForTest()` in `tearDown()`.
 
 **Stage files:** `<root>/@stages/<APP_STAGE>/<same path>.php` in any config root is merged key by key (recursively; a
 list replaces) over the file that won at that path; stage files of that root and every higher root apply, lowest first
@@ -847,10 +848,18 @@ try {
 }
 ```
 
+**Groups, settings and env:** a group's settings live in `Common.Cache.groups.<group>` (`cacheType`, `namespace`,
+`defaultTTL`, `directory`, `tiers`; `Cache::CACHE_CONFIG_KEYS_BY_SETTING_NAME`); its platform values and password
+come from `PLATFORM_CACHE_<GROUP>_HOST` / `_PORT` / `_DATABASE` / `_PASSWORD` (`Cache::ENV_PREFIX`, `<GROUP>` = the
+group name in upper snake case, `Cache::getEnvName()`, suffixes in `Cache::CACHE_CONFIG_KEYS_BY_ENV_SUFFIX`).
+`PLATFORM_CACHE_<GROUP>_NAMESPACE`, when set, wins over the committed namespace (several deployments on one Redis).
+A Sentinel group reads its sentinels from `PLATFORM_CACHE_<GROUP>_HOSTS` (comma-separated `host:port`); without it the
+group runs as plain Redis on `_HOST` / `_PORT`.
+
 **Tests without a Redis Sentinel:** `DDD\Testing\Cache\InMemoryRedisSentinelCache::installForCacheGroup()` puts an
 in-process double in place of the `redisSentinel` group (`Cache::instance(Cache::CACHE_GROUP_REDIS_SENTINEL)` answers
-it; no connection, every key in `$writtenKeys` / `$deletedKeys`), `restore()` puts back the instance and the
-environment's cache type. For an application test whose write path sends a cache DEL to the sentinel group. Locks
+it whatever cache type the group's settings name; no connection, every key in `$writtenKeys` / `$deletedKeys`),
+`restore()` puts back the instance the group had. For an application test whose write path sends a cache DEL to the sentinel group. Locks
 (`acquireLock()`) are not doubled: they fail loudly on the double instead of reaching the sentinels.
 
 ### Encryption
@@ -862,6 +871,12 @@ $encrypted = Encrypt::encrypt($sensitiveData, $password);
 $decrypted = Encrypt::decrypt($encrypted, $password);
 $hash = Encrypt::hashWithSalt($password);            // SHA256 with env salt
 ```
+
+Key material is env only, under `APP_SECURITY_`: the salt `Encrypt::ENVIRONMENT_HASH_SALT`
+(`APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`), the password of an encryption scope
+`Encrypt::ENVIRONMENT_SCOPE_PASSWORD_PREFIX` . `<SCOPE>` . `Encrypt::ENVIRONMENT_SCOPE_PASSWORD_SUFFIX`
+(`APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD`), the cookie password `EncryptedCookie::ENV_COOKIE_PASSWORD`
+(`APP_SECURITY_COOKIE_PASSWORD`).
 
 ### JWT for Secure Tokens
 
@@ -884,7 +899,7 @@ $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkToken, 'clouddrive
 - The token carries the claim `jwtPurpose` (`JWTPayload::PURPOSE_CLAIM`; not `purpose`, which plain tokens use as a
   parameter) and is signed HS256 with `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, JWTPayload::getHashKey(), true)`,
   whatever the JWT algorithm (`Common.Auth.jwtHashMethod`) is. No own secret, no config. The base key is only HMAC input, so it must be secret: with
-  an asymmetric method it is the private key; a `JWT_HASH_KEY` holding a public key or a certificate is refused
+  an asymmetric method it is the private key; a `APP_SECURITY_JWT_SIGNING_KEY` holding a public key or a certificate is refused
   (anyone with it could derive the purpose keys and forge links).
 - Only `expiresAt` decides the expiry of a purpose token; registered `exp`, `nbf`, `iat` among the parameters do not.
   `getParametersFromJWT()` returns the parameters without `expiresAt` and `jwtPurpose`; the ignoring-expiry read keeps
@@ -893,9 +908,9 @@ $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkToken, 'clouddrive
   `jwtPurpose`, so a link token never passes as a login or impersonation token. A plain token never reads for a purpose.
 - Reads return false, never throw, for a malformed, altered, oversized (`PURPOSE_MAX_JWT_LENGTH`, 4096) or foreign
   token, another algorithm (`none` included), and a token without an integer `expiresAt`. They throw
-  `InternalErrorException` only for configuration: an invalid purpose name, a base key (`JWT_HASH_KEY`) shorter than
+  `InternalErrorException` only for configuration: an invalid purpose name, a base key (`APP_SECURITY_JWT_SIGNING_KEY`) shorter than
   16 characters, or a public key as base key. Plain tokens are unchanged.
-- Changing `JWT_HASH_KEY` invalidates every purpose token with it.
+- Changing `APP_SECURITY_JWT_SIGNING_KEY` invalidates every purpose token with it.
 - Signed links are a mandatory standard (skill `ddd-standards` › signed tokens): no own HMAC format, no secret per feature.
 
 ### Structured Error Logging (IssuesLogService)
@@ -950,8 +965,8 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   `abortMultipartUpload()`. Hetzner verifies `Content-MD5` (also on parts) but ignores `x-amz-checksum-sha256` and
   `If-None-Match` on a multipart completion: send the MD5, compute the SHA-256 yourself, give every upload its own key
   (the driver also checks for an existing object before a create-only completion). A store that ignores
-  `If-None-Match` on PUT sets `conditionalWrites: false`
-  (legacy env `OBJECT_STORAGE_<NAME>_CONDITIONAL_WRITES`); `supportsConditionalWrites()` tells a caller to upload to a staging
+  `If-None-Match` on PUT sets `conditionalWrites: false`;
+  `supportsConditionalWrites()` tells a caller to upload to a staging
   key and copy on the server instead. The filesystem driver answers `file://` requests (development only).
 - **Several objects at once (`ParallelReadableObjectStorage`, both Core drivers; check `instanceof`):**
   `getObjectContents(string[] $keys)` (key => content, null for a missing object): the s3 driver sends every GET before
@@ -986,8 +1001,7 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   usually 60 s), `maxDurationSeconds` → its `max_duration` (cap of one attempt however busy; unset = none),
   `maxRetries` → the retry count of the `RetryableHttpClient` (same `AwsRetryStrategy`; unset = 3, `0` = no retry),
   `httpVersion` → its `http_version` (`"1.1"` or `"2.0"`; unset = the client's choice, HTTP/2 over https with curl).
-  Settings of the store's committed config (legacy env `OBJECT_STORAGE_<NAME>_TIMEOUT_SECONDS` / `_MAX_DURATION_SECONDS`
-  / `_MAX_RETRIES` / `_HTTP_VERSION`, deprecated, but a set one still wins over the committed value until the next major). All unset =
+  Settings of the store's committed config, never read from the environment. All unset =
   async-aws's own client, unchanged. A hanging request otherwise costs 4 × 60 s plus backoff. Keep
   `maxDurationSeconds` unset for stores with large uploads.
 - **Retry on a new connection:** with any of these settings, a retry after a transport error (timeout, reset) runs on
@@ -1008,8 +1022,8 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   `fromSettings(ObjectStorageSettings $objectStorageSettings, ?LoggerInterface $logger = null): static`, registered in
   `Common.ObjectStorage` → `'drivers' => ['<driver name>' => Class::class]` (names case-insensitive; an entry named `s3`
   or `filesystem` replaces the built-in). The driver reads its own keys with `$settings->getOption('gatewayUrl')`,
-  `getBoolOption()`, `getIntOption()`: env `OBJECT_STORAGE_<NAME>_GATEWAY_URL` (option in upper snake case), else the
-  store's committed key. An unknown driver name, or a class that is no `ObjectStorageDriver`, throws with the
+  `getBoolOption()`, `getIntOption()`: env `PLATFORM_STORAGE_<NAME>_GATEWAY_URL` (option in upper snake case, a platform
+  value per host), else the store's committed key. An unknown driver name, or a class that is no `ObjectStorageDriver`, throws with the
   registered names.
 
   ```php
@@ -1033,17 +1047,15 @@ $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.
   may list such a `.part` key while a write runs).
 - **Configuration:** `config/app/Common/ObjectStorage.php` →
   `['drivers' => ['<name>' => Class::class], 'stores' => ['<name>' => ['driver', 'endpoint', 'region', 'bucket', 'pathStyle', 'prefix', 'path', 'timeoutSeconds', 'maxDurationSeconds', 'maxRetries', 'httpVersion', 'conditionalWrites', 'credentials', …driver options]]]`;
-  `OBJECT_STORAGE_<NAME>_<SETTING>` (NAME upper case, other characters `_`): for the platform values `endpoint`,
-  `region`, `bucket`, `path` and driver options it overrides the committed value per host; for the settings `driver`,
-  `pathStyle`, `prefix`, `timeoutSeconds`, `maxDurationSeconds`, `maxRetries`, `httpVersion`, `conditionalWrites`,
-  `credentials` (`ObjectStorageSettings::DEPRECATED_ENV_SETTINGS`) the env variable is deprecated (since 3.60.0,
-  reported once per process) but still wins over the committed value until the next major — a `prefix` per workspace
-  keeps its isolation; move the value into the config and remove the env line to switch. Credentials `OBJECT_STORAGE_<NAME>_ACCESS_KEY` / `_SECRET_KEY` from the
-  environment only.
+  the platform values come from `PLATFORM_STORAGE_<NAME>_URL` (endpoint), `_REGION`, `_BUCKET`, `_DIR` (path of the
+  filesystem driver) and `_<OPTION>` for driver options (NAME upper case, other characters `_`;
+  `ObjectStorageSettings::getEnvName()`), before the committed key; the settings `driver`, `pathStyle`, `prefix`,
+  `timeoutSeconds`, `maxDurationSeconds`, `maxRetries`, `httpVersion`, `conditionalWrites`, `credentials`
+  (`ObjectStorageSettings::SETTINGS_WITHOUT_ENV`) are committed only (a `prefix` per workspace goes into a stage file).
+  Credentials `PLATFORM_STORAGE_<NAME>_ACCESS_KEY_ID` / `_SECRET_ACCESS_KEY` from the environment only.
 - **s3 credentials:** an s3 store without BOTH keys is NOT configured (null, reason names both variables) — async-aws
   would otherwise walk its credential chain (instance metadata included) on every call. A store that runs on the
-  host's credentials (IAM role, web identity, profile) declares it: `'credentials' => 'ambient'` or
-  `OBJECT_STORAGE_<NAME>_CREDENTIALS=ambient`. Hetzner: endpoint
+  host's credentials (IAM role, web identity, profile) declares it: `'credentials' => 'ambient'`. Hetzner: endpoint
   `https://<location>.your-objectstorage.com`, region = location; R2: region `auto`; MinIO / SeaweedFS: `pathStyle: true`;
   AWS: no endpoint.
 - **Consumers:** the issues log reads source maps from the store `sourcemaps` (`ddd-issues-log-specialist`); uploads,
@@ -1121,8 +1133,7 @@ entity manager, `gc_collect_cycles()`, then `noteMemoryReleased()`).
 | `memory_limit = -1` | never high, never due |
 
 - **Release step:** 10 % of the memory limit by default; the setting `Base.Repo.database.memoryReleaseStepPercentOfLimit`
-  in `config/app/Base/Repo.php` (the env variable `DDD_MEMORY_RELEASE_STEP_PERCENT_OF_LIMIT` is deprecated but,
-  when set, still wins until the next major; read once per process). Between releases the registry keeps storing, so a process that holds its memory for other reasons
+  in `config/app/Base/Repo/database.php` (read once per process). Between releases the registry keeps storing, so a process that holds its memory for other reasons
   (large payloads of a long console run) keeps its registry and does not pay a full clear per read.
 - **Memory limit:** `getMemoryLimitInBytes()` reads `memory_limit` on each call (converted when its text changes), so
   an `ini_set('memory_limit', …)` in a command is honoured.

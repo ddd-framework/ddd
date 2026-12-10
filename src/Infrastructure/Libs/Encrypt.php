@@ -13,8 +13,17 @@ class Encrypt
     /** @var string Current password used for encrpytion */
     public static ?string $password = null;
 
-    /** @var string Prefix of the per-scope environment variable a headless process authenticates with. */
-    public const string ENVIRONMENT_SCOPE_PASSWORD_PREFIX = 'ENCRYPTION_SCOPE_PASSWORD_';
+    /**
+     * @var string Prefix of the per-scope environment variable a headless process authenticates with:
+     * `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD`
+     */
+    public const string ENVIRONMENT_SCOPE_PASSWORD_PREFIX = 'APP_SECURITY_ENCRYPTION_SCOPE_';
+
+    /** @var string Suffix of the per-scope environment variable (after the scope name) */
+    public const string ENVIRONMENT_SCOPE_PASSWORD_SUFFIX = '_PASSWORD';
+
+    /** @var string The salt of {@see self::hashWithSalt()} (a secret) */
+    public const string ENVIRONMENT_HASH_SALT = 'APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT';
 
     /**
      * The password a HEADLESS process uses to unlock ONE encryption scope.
@@ -29,7 +38,7 @@ class Encrypt
      * simply becomes one more holder. Nothing about the encryption itself changes.
      *
      * DELIBERATELY PER SCOPE, never one global variable: `AI.CHANNELS.CREDENTIALS` resolves to
-     * `ENCRYPTION_SCOPE_PASSWORD_AI_CHANNELS_CREDENTIALS`, so a leak of that value leaves every other scope
+     * `APP_SECURITY_ENCRYPTION_SCOPE_AI_CHANNELS_CREDENTIALS_PASSWORD`, so a leak of that value leaves every other scope
      * (contractor data, invoices, contracts) shut.
      *
      * @param string $scopeName One of the {@see \DDD\Domain\Common\Entities\Encryption\EncryptionScope} SCOPE_* values.
@@ -38,20 +47,21 @@ class Encrypt
     public static function getEnvironmentPasswordForScope(string $scopeName): ?string
     {
         $environmentKey = self::ENVIRONMENT_SCOPE_PASSWORD_PREFIX
-            . strtoupper(str_replace(['.', '-'], '_', $scopeName));
+            . strtoupper(str_replace(['.', '-'], '_', $scopeName))
+            . self::ENVIRONMENT_SCOPE_PASSWORD_SUFFIX;
         $environmentPassword = Config::getEnv($environmentKey);
 
         return is_string($environmentPassword) && $environmentPassword !== '' ? $environmentPassword : null;
     }
 
     /**
-     * Hashes data with salt from Auth config
+     * Hashes data with the salt of the environment (`APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`, a secret)
      * @param string $data
      * @return string
      */
     public static function hashWithSalt(string $data): string
     {
-        $salt = Config::getEnv('PASSWORD_HASH');
+        $salt = Config::getEnv(self::ENVIRONMENT_HASH_SALT);
         return hash('sha256', $salt . $data);
     }
 

@@ -62,7 +62,7 @@ class IssueGroup extends Entity
     public ?string $section = null;
 
     /**
-     * @var string|null The registry environment (a key of ISSUES_QUERY_ENVIRONMENTS, e.g. `prod`, `testing`, `mgn`);
+     * @var string|null The registry environment (a key of Common.Issues.queryEnvironments, e.g. `prod`, `testing`, `mgn`);
      * null only on rows from before environments (the job adopts them)
      */
     #[DatabaseColumn(sqlType: DatabaseColumn::SQL_TYPE_VARCHAR, varCharLength: 64)]
