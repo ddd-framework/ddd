@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\Infrastructure\Libs;
 
 use DDD\Infrastructure\Libs\Config;
+use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Libs\JWTPayload;
 use Firebase\JWT\JWT;
 use PHPUnit\Framework\TestCase;
@@ -65,6 +66,16 @@ class JWTPayloadKeyTest extends TestCase
 
         $this->assertSame('', JWTPayload::getHashKey());
         $this->assertSame('', JWTPayload::getHashMethod());
+    }
+
+    public function testSigningWithoutAnAlgorithmNamesTheSetting(): void
+    {
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'a-signing-key-of-enough-length';
+        $_ENV['JWT_HASH_METHOD'] = 'HS256';
+
+        $this->expectException(InternalErrorException::class);
+        $this->expectExceptionMessage(JWTPayload::CONFIG_PATH_HASH_METHOD);
+        JWTPayload::createJWTFromParameters(['accountId' => 42], 60);
     }
 
     public function testAnAllDigitKeyIsUsedAsAString(): void

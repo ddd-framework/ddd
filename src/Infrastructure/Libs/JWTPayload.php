@@ -101,7 +101,8 @@ class JWTPayload
      * @param string|null $purpose The purpose of a purpose token; null = a plain token signed with APP_SECURITY_JWT_SIGNING_KEY / Common.Auth.jwtHashMethod
      * @return string
      * @throws InternalErrorException With a purpose: an invalid purpose name or a base key below 16 characters.
-     *     Always: a `jwtPurpose` parameter (the claim is set only through `$purpose`).
+     *     Always: a `jwtPurpose` parameter (the claim is set only through `$purpose`). Without a purpose: no
+     *     `Common.Auth.jwtHashMethod` set (the message names the setting).
      */
     public static function createJWTFromParameters(
         array $parameters,
@@ -127,7 +128,14 @@ class JWTPayload
             $parameters[self::PURPOSE_CLAIM] = $purpose;
             return JWT::encode($parameters, $signingKey, self::PURPOSE_HASH_METHOD);
         }
-        return JWT::encode($parameters, self::getHashKey(), self::getHashMethod());
+        $hashMethod = self::getHashMethod();
+        if ($hashMethod === '') {
+            throw new InternalErrorException(
+                'No JWT signing algorithm: set the setting ' . self::CONFIG_PATH_HASH_METHOD
+                . ' (config/app/Common/Auth.php, e.g. HS256); the env variable JWT_HASH_METHOD is no longer read.'
+            );
+        }
+        return JWT::encode($parameters, self::getHashKey(), $hashMethod);
     }
 
     /**

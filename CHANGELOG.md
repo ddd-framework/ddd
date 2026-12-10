@@ -11,6 +11,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   equal to the setting is harmless (old and new names side by side during a rollout). Host steps: none; a host that
   sees the message sets the driver in `config/app/Base/Database.php` (a stage file per stage). The migration guide also
   names test kernels that blank `DB_.*_HOST`: the pattern must match `PLATFORM_DB_.*_HOST`.
+- fix(auth): signing a token without `Common.Auth.jwtHashMethod` (no package default; `JWT_HASH_METHOD` is no longer
+  read since 4.0.0) throws an `InternalErrorException` naming the setting instead of the library's own error. The
+  migration guide names it and `Base.QueryOptions.expandOnParentElements` (was `QUERY_OPTIONS_EXPAND_ON_PARENT_ELEMENTS`).
 
 ## 4.0.0
 

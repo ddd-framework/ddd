@@ -51,6 +51,10 @@ Carry these VALUES over unchanged; only the name changes:
 - **Test kernels that blank database hosts by pattern:** a pattern like `DB_.*_HOST` no longer matches
   `PLATFORM_DB_<SCOPE>_HOST`, and unit tests would see the real host again. Match `PLATFORM_DB_.*_HOST` (and the
   `_DIRECT_HOST` / `_PORT` names where the kernel blanks them).
+- **Settings with no package default fail where they are used.** `JWT_HASH_METHOD` is no longer read and
+  `Common.Auth.jwtHashMethod` has no default: without it in `config/app/Common/Auth.php` (e.g. `HS256`) signing a
+  token fails (since 4.0.1 with a message naming the setting). `QUERY_OPTIONS_EXPAND_ON_PARENT_ELEMENTS` is no longer
+  read either: a host that relied on it sets `Base.QueryOptions.expandOnParentElements` (default `false`).
 - **An empty value is no value.** `PLATFORM_DB_DEFAULT_HOST=` runs as if the key were missing; there is no fallback to
   the old name.
 - **Dropped without successor:** `ES_LOGS_*` (URL and credentials → `PLATFORM_LOGGING_QUERY_URL` / `_USER` / `_TOKEN`,
