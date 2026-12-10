@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\Domain\Base\Repo\DB\Database;
 
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
+use DDD\Domain\Base\Entities\QueryOptions\FiltersDefinitions;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseModel;
 use DDD\Domain\Base\Repo\DB\Dialect\Identifiers\IdentifierPolicy;
@@ -14,6 +15,7 @@ use DDD\Tests\Domain\Base\Repo\DB\Database\Fixtures\IgnoredArrayColumnRow;
 use DDD\Tests\Domain\Base\Repo\DB\Database\Fixtures\NotPersistedArrayColumnRow;
 use DDD\Tests\Domain\Base\Repo\DB\Database\Fixtures\PersistedArrayColumnRow;
 use PHPUnit\Framework\TestCase;
+use ReflectionMethod;
 
 /**
  * A property of a builtin type without SQL allocation (`array`) that is not persisted —
@@ -65,10 +67,36 @@ class ColumnOfTypeWithoutSqlAllocationTest extends TestCase
         $this->assertStringNotContainsString('items', $postgresDdl);
     }
 
+    public function testADontPersistPropertyOfATypeWithSqlTypeKeepsItsColumn(): void
+    {
+        $databaseModel = DatabaseModel::fromEntityClass(NotPersistedArrayColumnRow::class);
+
+        $noteColumn = $databaseModel->columns->getByUniqueKey(DatabaseColumn::uniqueKeyStatic('note'));
+        $this->assertNotNull($noteColumn);
+        $this->assertFalse($noteColumn->ignoreProperty);
+        $this->assertStringContainsString('`note`', $databaseModel->getSql());
+        $this->assertStringContainsString('$note', $databaseModel->getDoctrineModelCode());
+    }
+
+    /**
+     * @dataProvider notPersistedRowClasses
+     */
+    public function testTheIgnoredArrayPropertyIsNeitherFilterableNorSortable(string $rowClass): void
+    {
+        $getFilterPropertiesForClass = new ReflectionMethod(FiltersDefinitions::class, 'getFilterPropertiesForClass');
+        $filterProperties = $getFilterPropertiesForClass->invoke(null, $rowClass);
+
+        $this->assertArrayHasKey('title', $filterProperties);
+        $this->assertArrayNotHasKey('items', $filterProperties);
+    }
+
     public function testAPersistedArrayPropertyStillThrowsTheAllocationError(): void
     {
         $this->expectException(InternalErrorException::class);
-        $this->expectExceptionMessage('no SQL TYPE allocation is present for this type');
+        $this->expectExceptionMessage(
+            'no SQL TYPE allocation is present for this type; mark it #[DatabaseColumn(ignoreProperty: true)]'
+            . ' or #[DontPersistProperty] if it is not persisted, or type it as a ValueObject to store it as JSON'
+        );
 
         DatabaseModel::fromEntityClass(PersistedArrayColumnRow::class);
     }

@@ -14,7 +14,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   instead of stopping model generation of the whole application with "no SQL TYPE allocation"; the attributes are read
   before the type lookup. A persisted `array` property still throws, with a hint to the two attributes. A
   `#[DatabaseVirtualColumn]` on such a property needs a declared `sqlType` and says so. A `#[DontPersistProperty]`
-  property of a type with an SQL type keeps its column. Host steps: none.
+  property of a type with an SQL type keeps its column. Such an ignored `array` property is no filter or orderBy
+  property either (`FiltersDefinitions`; a `#[DontPersistProperty]` one was listed and an `orderBy` on it was silently
+  dropped). Host steps: none.
 
 ## 4.0.1
 

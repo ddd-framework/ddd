@@ -21,6 +21,7 @@ use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Reflection\ReflectionClass;
 use DDD\Infrastructure\Reflection\ReflectionNamedType;
 use DDD\Infrastructure\Reflection\ReflectionProperty;
+use DDD\Infrastructure\Traits\Serializer\Attributes\DontPersistProperty;
 use DDD\Infrastructure\Traits\Serializer\Attributes\HideProperty;
 use ReflectionException;
 use ReflectionAttribute;
@@ -355,6 +356,15 @@ class FiltersDefinitions extends ObjectSet
                 }
 
                 if ($databaseColumnAttribute && $databaseColumnAttribute->ignoreProperty) {
+                    continue;
+                }
+                // A #[DontPersistProperty] property of a builtin type without SQL type (`array`) is an ignored column
+                // (DatabaseColumn::createFromReflectionProperty()): no model field, so neither filterable nor sortable
+                if (
+                    $type->isBuiltin()
+                    && !isset(DatabaseColumn::SQL_TYPE_ALLOCATION[$type->getName()])
+                    && $reflectionProperty->hasAttribute(DontPersistProperty::class)
+                ) {
                     continue;
                 }
                 $allowedFilterProperties[$propertyPrefix . $reflectionProperty->getName()] = $allowedPropertyValue;
