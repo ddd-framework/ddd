@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.0.2
 
 - fix(query-options): the rename of a read-rights base alias inside an expand's rights subquery leaves a segment of a
   namespaced class name alone (`ExpandOptions::getRightsBaseAliasPattern()`: a backslash on either side is no alias).
