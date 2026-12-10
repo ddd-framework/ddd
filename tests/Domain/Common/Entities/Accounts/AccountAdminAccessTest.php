@@ -22,7 +22,7 @@ class AccountAdminAccessTest extends TestCase
 {
     protected function setUp(): void
     {
-        // an application sets it through LAZYLOAD_DEFAULT_REPO_TYPE; the unit suite has no environment
+        // an application sets it through the setting Base.LazyLoad.defaultRepoType; the unit suite has no config
         if (!isset(LazyLoadRepo::$defaultRepoType)) {
             LazyLoadRepo::setDafaultRepoType(LazyLoadRepo::DB);
         }

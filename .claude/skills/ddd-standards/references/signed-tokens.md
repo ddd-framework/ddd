@@ -32,7 +32,7 @@ if ($claims === false) {
 - The token carries the claim `jwtPurpose` and is signed HS256 with the raw
   `hash_hmac('sha256', 'ddd-jwt-purpose:' . $purpose, APP_SECURITY_JWT_SIGNING_KEY, true)`, whatever the JWT algorithm (`Common.Auth.jwtHashMethod`) is.
 - A bad token never throws (false). Configuration throws `InternalErrorException` on mint and read: an invalid purpose
-  name, a `APP_SECURITY_JWT_SIGNING_KEY` shorter than 16 characters, or a public key or certificate as `APP_SECURITY_JWT_SIGNING_KEY`.
+  name, an `APP_SECURITY_JWT_SIGNING_KEY` shorter than 16 characters, or a public key or certificate as `APP_SECURITY_JWT_SIGNING_KEY`.
 - Never pass `jwtPurpose` as a parameter yourself (it throws); a plain parameter named `purpose` is yours to use.
 
 ## Reading without a purpose

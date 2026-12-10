@@ -751,7 +751,9 @@ repository. The environment holds secrets and platform values (hosts, ports, URL
   (`APP_SECURITY_JWT_SIGNING_KEY`, `APP_SECURITY_PASSWORD_HASH_KEY`, `APP_SECURITY_COOKIE_PASSWORD`,
   `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD`, `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`), `PLATFORM_` for what
   several domains stand on (`PLATFORM_DB_<SCOPE>_HOST` / `_PORT` / `_DATABASE` / `_USER` / `_PASSWORD` /
-  `_SERVER_VERSION` / `_DIRECT_HOST` / `_DIRECT_PORT`, `PLATFORM_CACHE_<GROUP>_*`, `PLATFORM_LOGGING_*`,
+  `_SERVER_VERSION` / `_DIRECT_HOST` / `_DIRECT_PORT`; the deployment guards `PLATFORM_DB_PRODUCTION_HOSTS` /
+  `_PORTS`, `PLATFORM_DB_SCHEMA_WRITES_DISABLED`, `PLATFORM_DB_COPY_SOURCE_*` / `PLATFORM_DB_COPY_TARGET_ALLOW_PATTERN`
+  of `app:db:copy-to-postgres`; `PLATFORM_CACHE_<GROUP>_*`, `PLATFORM_LOGGING_*`,
   `PLATFORM_STORAGE_<STORE>_*`), `DEV_` for per-process developer switches never set on a server. The rules: skill
   `ddd-standards` › `references/settings-and-secrets.md`. An empty env value counts as not set.
 - **Tests** set a setting with `Config::overrideSettingForTest('<dot.path>', $value)` and remove every override with

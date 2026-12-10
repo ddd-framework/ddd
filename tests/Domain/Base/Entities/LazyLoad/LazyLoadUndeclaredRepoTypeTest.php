@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 
 /**
- * A lazy load without a declared repo type in an application whose default repo type (LAZYLOAD_DEFAULT_REPO_TYPE) is
+ * A lazy load without a declared repo type in an application whose default repo type (Base.LazyLoad.defaultRepoType) is
  * LEGACY_DB: a target that has no LEGACY_DB repo is read through its own default repo instead of failing.
  */
 class LazyLoadUndeclaredRepoTypeTest extends TestCase
