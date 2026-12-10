@@ -61,7 +61,7 @@ binding · 5 The other layers · 6 Rights · 7 Package or host · 8 A new host �
 | Presentation, commands | `Presentation\Api\<Audience>\<Word>`, `Presentation\Mcp\<Audience>\<Word>`, `Symfony\Commands\<Word>`; inside a shared domain the short word | `Sandbox*`, not `AgentSandbox*`, in `DDD\Domain\AI` |
 | Config | own domain `config/app/<Word>/`; shared domain `config/app/<Domain>/<Word>/`; the key is the path with dots | `AI.Sandbox.runner`, `CloudDrive.*` |
 | Console | `app:<package word>:`; a renamed command keeps its old name in `AsCommand` `aliases` | `app:agent-sandbox:check-runner` |
-| Environment | `<PACKAGE_WORD>_…`, read in a config file the host can override | `AGENT_BROWSER_RENDERER_TOKEN` |
+| Environment | secrets and platform values only, named `<DOMAIN>[_<FEATURE>][_<PROVIDER>][_<MODE>]_<KIND>` (`ddd-standards` › `references/settings-and-secrets.md`); the config key that names it the host can override | `AI_BROWSER_RENDERER_TOKEN` |
 | Image | `ddd-<name>-<role>`, tag = package version | `ddd-agent-browser-renderer:0.2.0` |
 | Class, table, tool | the short word; a tool name is global and never carries the package | `Sandbox*`, `getCurrentScreen` |
 | Doc skill | follows the package word | `ddd-module-agent-sandbox-specialist` |
