@@ -6,7 +6,7 @@
 
 ## Why
 
-- One key (`APP_SECURITY_JWT_SIGNING_KEY`, the secret; its algorithm is the setting `Common.Auth.jwtHashMethod`) that every deployment already has; nothing new to provision, rotate or leak per feature.
+- One key (`APP_SECURITY_JWT_SIGNING_KEY`, the secret; its algorithm is the setting `Common.Auth.jwtHashMethod`) that every deployment already has; nothing new to provision, rotate or leak per feature. The algorithm has no package default: without it, signing a plain token throws an `InternalErrorException` naming the setting, reading one answers `false` (purpose tokens use their own fixed algorithm and need no setting).
 - A key derived per purpose: a token of one purpose never verifies for another, and never as a login token.
 - One reviewed implementation of algorithm pinning, expiry, size limits and constant-time checks.
 

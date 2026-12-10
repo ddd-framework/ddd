@@ -745,7 +745,8 @@ repository. The environment holds secrets and platform values (hosts, ports, URL
 - **Settings** are read with `Config::getSetting('<Area>.<File>.<key>')`: the application's config, else the
   package's default (`config/app/…` of the module or the framework); never from the environment. Core's settings:
   `Common.Auth`, `Common.Cache`, `Common.Cli`, `Common.HttpClient`, `Common.Issues`, `Common.ObjectStorage`,
-  `Common.Workers`, `Base.Database` (with the driver and charset per scope: `scopes.<SCOPE>.driver` / `.charset`),
+  `Common.Workers`, `Base.Database` (with the driver and charset per scope: `scopes.<SCOPE>.driver` / `.charset`;
+  a former `DB_<SCOPE>_CONNECTION_DRIVER` that differs from the driver setting stops the connection),
   `Base.Repo.database`, `Base.LazyLoad`, `Base.QueryOptions`, `Base.Translatable`.
 - **Env names:** `APP_` for the application itself (`APP_PUBLIC_URL`, `APP_RELEASE`), `APP_SECURITY_` for its key material
   (`APP_SECURITY_JWT_SIGNING_KEY`, `APP_SECURITY_PASSWORD_HASH_KEY`, `APP_SECURITY_COOKIE_PASSWORD`,

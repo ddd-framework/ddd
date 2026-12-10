@@ -130,7 +130,13 @@ column uses it), and the `ddd_*` SQL functions (`ddd_json_merge_patch` for merge
 `ddd_unaccent` for fulltext, `ddd_translatable_text` for search columns, `ddd_now` for change history, …). The schema
 diff compares tables, not these. Order for a new database:
 
-1. **Role and database** — created by the operator (not the framework); the role owns the database.
+1. **Role and database** — created by the operator (not the framework); the role owns the database. The app's scope
+   points at it: the setting `Base.Database.scopes.<SCOPE>.driver` is `pdo_pgsql` (the package default is
+   `pdo_mysql`; a stage file per stage), `PLATFORM_DB_<SCOPE>_HOST` / `_PORT` / `_DATABASE` / `_USER` / `_PASSWORD`
+   and `PLATFORM_DB_<SCOPE>_DIRECT_HOST` (named locks, refused at boot without it) in the environment. A former
+   `DB_<SCOPE>_CONNECTION_DRIVER` that differs from the setting stops the connection with a
+   `DatabaseConfigurationException` naming both (`EntityManagerFactory::LEGACY_DRIVER_ENV_NAME_FORMAT`); an equal or
+   empty one is ignored.
 2. **`php bin/console app:db:postgres:install-extensions-collation-functions`** — creates the extensions and the
    collation if missing, creates or replaces the `ddd_*` functions. PostgreSQL only (on MariaDB it does nothing),
    idempotent (`IF NOT EXISTS`, `CREATE OR REPLACE`, one transaction), `--dry-run` prints the statements. Creating
