@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.0.3
 
 - fix(openapi): an object property that is required (`#[Required]` or a required `#[Parameter]`), whose declared type
   allows null (`?SomeObject`) and that carries no `#[NotNull]` is documented as `allOf: [{$ref: …}], nullable: true`
