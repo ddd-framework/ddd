@@ -111,6 +111,8 @@ Host steps:
    deploy with `php bin/console app:db:read "SELECT 1"` and the logs of the first requests.
 5. A host on plain Redis whose group is a Sentinel group in config drops any cache-type override and leaves
    `PLATFORM_CACHE_<GROUP>_HOSTS` unset.
+- The PostgreSQL lock connection reads its port from `PLATFORM_DB_<SCOPE>_DIRECT_PORT` only (default 5432); it no
+  longer falls back to the pooled `PLATFORM_DB_<SCOPE>_PORT`. A deployment whose direct port differs from 5432 sets it.
 
 ## 3.64.1
 

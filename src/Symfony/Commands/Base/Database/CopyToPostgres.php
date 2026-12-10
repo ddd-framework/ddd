@@ -25,8 +25,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 use Throwable;
 
 /**
- * Copies one MariaDB database into PostgreSQL using the dual-dialect generator's own DDL
- * (`agentic-plans/backend/2026-10-22-postgres-migration.md` §5.1). Spike scope — see
+ * Copies one MariaDB database into PostgreSQL using the dual-dialect generator's own DDL. Spike scope — see
  * {@see \DDD\Domain\Base\Repo\DB\Copy\CopyToPostgresService}'s class docblock for exactly what is and is not
  * built yet. This class stays a thin shell: connection resolution and refusals live here, every phase's actual
  * work lives in the service so it is exercised the same way from a test and from the CLI.

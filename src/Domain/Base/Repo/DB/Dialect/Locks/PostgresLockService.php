@@ -102,9 +102,8 @@ class PostgresLockService extends AbstractLockService
                 . 'transaction-mode connection leaks and loses mutual exclusion (architecture plan §4.12).'
             );
         }
-        $port = Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DIRECT_PORT'))
-            ?: Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'PORT'))
-            ?: 5432;
+        // one value, one name: the direct connection's own port, else PostgreSQL's default (never the pooled port)
+        $port = Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DIRECT_PORT')) ?: 5432;
 
         $params = $this->dialect->connectionParams([
             'driver' => 'pdo_pgsql',
