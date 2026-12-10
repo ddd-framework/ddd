@@ -55,6 +55,9 @@ Carry these VALUES over unchanged; only the name changes:
   `Common.Auth.jwtHashMethod` has no default: without it in `config/app/Common/Auth.php` (e.g. `HS256`) signing a
   token fails (since 4.0.1 with a message naming the setting). `QUERY_OPTIONS_EXPAND_ON_PARENT_ELEMENTS` is no longer
   read either: a host that relied on it sets `Base.QueryOptions.expandOnParentElements` (default `false`).
+- **Host tooling that reads the app's env file by key:** `ddd-renames` finds names in the repository it scans, not in
+  infrastructure tools that open an application's `.env` and read a key by name (worker managers, deploy scripts,
+  dashboards). List those readers before the switch and rename their keys in the same step.
 - **An empty value is no value.** `PLATFORM_DB_DEFAULT_HOST=` runs as if the key were missing; there is no fallback to
   the old name.
 - **Dropped without successor:** `ES_LOGS_*` (URL and credentials → `PLATFORM_LOGGING_QUERY_URL` / `_USER` / `_TOKEN`,

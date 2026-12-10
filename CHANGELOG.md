@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.0.1
 
 - fix(database): a former driver env (`DB_<SCOPE>_CONNECTION_DRIVER`, no longer read since 4.0.0) that differs from
   the setting `Base.Database.scopes.<SCOPE>.driver` stops the connection with a `DatabaseConfigurationException` naming
