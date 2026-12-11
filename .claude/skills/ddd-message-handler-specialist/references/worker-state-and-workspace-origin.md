@@ -69,6 +69,11 @@ active scope key differs from the one the process state belongs to, the middlewa
 - after success the scope key is noted (`getScopeKeyOfWorkerState()`, `noteScopeOfWorkerState()`); further jobs of the
   same scope take the normal fail-soft path (`isScopeChangedSinceLastReset()` false).
 
+New static or service state that could carry one tenant's data to the next is caught by a test:
+`DDD\Testing\Isolation\ProcessStateInventoryTestCase` (one subclass per package suite) fails on every unclassified
+static property, function-local `static` and service property (skill `ddd-service-specialist` ›
+`references/database-scopes.md`, "Process-state inventory").
+
 `WorkerStateReset` is a container service injected into the middleware (fourth argument, `FreshWorkerStateMiddlewarePass`);
 a receiver that switches tenants injects the same instance. A process that never switches never takes this path. The
 worker monitoring cannot run in such a process (`references/monitoring-and-settings.md`).

@@ -83,7 +83,8 @@ EntityManagerFactory::setScopeConnectionProvider(new TenantDatabaseConnectionPro
   scope's own database; `PostgresDialect` keeps one lock service per scope key.
 - MariaDB `GET_LOCK` names are server-wide, not per database. While a scope is active, `MariaDbDialect::locks()` and
   `acquireTransactionLock()` / `releaseTransactionLock()` send `<scope>|<name>` (the scope without its generation, so two
-  generations of one tenant still exclude each other; `MariaDbLockService::buildScopedServerLockName()`, a sha1 form
+  generations of one tenant still exclude each other; separator `MariaDbLockService::SCOPED_LOCK_NAME_SEPARATOR`;
+  `MariaDbLockService::buildServerLockName()` of a lock service, `MariaDbLockService::buildScopedServerLockName()`; a sha1 form
   above `MariaDbLockService::MAX_SERVER_LOCK_NAME_LENGTH`); without a scope the names are unchanged. The prefix
   separates cooperating code only: a tenant that can run its own SQL on a shared server can take any name, so such
   tenants get a server each.
