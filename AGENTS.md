@@ -161,6 +161,15 @@ All three are gated by `$applyRightsRestrictions` (default `true`). Override the
 
 DDD modules are Composer packages that self-register via `extra.ddd-module` in `composer.json`. Modules extend `DDDModule` and declare their source paths, config directories, and service namespaces. `ModuleCompilerPass` discovers and registers them automatically.
 
+### 10. Database Scopes (several databases in one process)
+
+A process works on the scope `DEFAULT` unless it switches: a worker that serves several tenants, each with its own
+database, calls `EntityManagerFactory::setActiveScope($scope, $generation)` between jobs; connection values come from a
+`DatabaseScopeConnectionProviderInterface`; `Base.Database.requireActiveScope` makes an access without a scope fail.
+Process caches are keyed by and cleared on the scope, the worker reset between scopes fails closed (`WorkerStateReset`),
+the worker monitoring is refused there. A process that never switches is unchanged. Skill `ddd-service-specialist` ›
+`references/database-scopes.md`.
+
 ---
 
 ## Standards (mandatory)
@@ -540,6 +549,8 @@ Without the gate, a caller asking for "lite Entity without `setting`" pays an N-
 | DDDBundle | `src/DDDBundle.php` |
 | DDDKernel | `src/Symfony/Kernels/DDDKernel.php` |
 | Untrusted-input helpers | `src/Infrastructure/Untrusted/`, `src/Infrastructure/Services/GuardedHttpFetchService.php` |
+| Database scopes | `src/Domain/Base/Repo/DB/Doctrine/EntityManagerFactory.php`, `src/Domain/Base/Repo/DB/Doctrine/Scopes/`, `src/Domain/Base/Repo/DB/Dialect/Postgres/PdoPgSqlDriver.php`, `src/Symfony/Messenger/WorkerStateReset.php` |
+| Process-state inventory (tests) | `src/Testing/Isolation/`, `config/process-state-classification.php` |
 | Sink scan, behaviour tests | `src/Testing/UntrustedInput/`, `config/untrusted-sinks-allowlist.php` |
 | Unit tests | `tests/` (`vendor/bin/phpunit`) |
 | Integration tests (real MariaDB) | `tests/Integration/` — `docker compose -f tests/Integration/docker-compose.yml up -d --wait`, then `DDD_TEST_DRIVER=pdo_mysql vendor/bin/phpunit -c phpunit.integration.xml`; fixture models via `php tests/Integration/generate-fixture-models.php` |
@@ -591,6 +602,12 @@ one subclass in every module suite and every host suite (`getProjectDirectory()`
 packages ship one class name or one `config/app/` file, or a package that declares owned namespaces has a class outside
 them. It reads the source files (no kernel, no class loaded); the application is no package there (its same-path
 classes and config files override on purpose).
+
+**Process state:** `DDD\Testing\Isolation\ProcessStateInventoryTestCase` — one subclass in a suite whose package keeps
+state in a process that may switch database scopes (`getPackageRootDirectory()` only) — fails on every static property,
+function-local `static` and (with a container) service property not classified in the package's
+`config/process-state-classification.php`, and on a `'DEFAULT'` scope literal (skill `ddd-service-specialist` ›
+`references/database-scopes.md`).
 
 **Shipped models:** a package commits the `DB*Model.php` of every concrete DB repository, generated with an empty table
 prefix (an application installed with `--no-scripts` never generates them). `DDD\Testing\Modules\ShippedDoctrineModelsTestCase`

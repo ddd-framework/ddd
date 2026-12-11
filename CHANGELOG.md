@@ -4,6 +4,32 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+- feat(database): database scopes for processes that serve several databases (one per tenant).
+  `EntityManagerFactory::setActiveScope($scope, $generation)` switches the scope every access without one works on
+  (`resolveScope()`); a `DatabaseScopeConnectionProviderInterface` (`setScopeConnectionProvider()`) answers connection
+  values per scope (`DatabaseScopeConnectionValues`), a scope with a generation only from it (fail closed);
+  `closeScope()` retires a scope or generation (`DatabaseScopeInUseException` inside a transaction or with a named lock
+  held). Entity managers, dialects and PostgreSQL lock services are kept per scope key; the entity registries put the
+  scope in their keys and a switch empties them, the serializer's instance caches, the signed-in accounts
+  (`AuthService::clearAuthenticatedAccounts()`), the cache-scope invalidations and the scope passwords
+  (`EntityManagerFactory::clearScopeBoundProcessCaches()`). New setting `Base.Database.requireActiveScope` (default
+  `false`): an access without a scope or on `DEFAULT` throws `NoActiveDatabaseScopeException`. Without an active scope
+  everything is as before: cache keys byte-identical, `DEFAULT` everywhere. Host steps: none.
+- feat(database): PostgreSQL connections run through `PdoPgSqlDriver` (DBAL `driverClass`, set by `PostgresDialect`
+  unless the application sets its own): `connect_timeout` 5 s (setting
+  `Base.Database.scopes.<SCOPE>.connectTimeoutSeconds`), TCP keepalives (30 s idle, 10 s interval, 3 probes) and, when
+  `Base.Database.scopes.<SCOPE>.tcpUserTimeoutMilliseconds` is set, `tcp_user_timeout`. A stalled handshake or a
+  vanished peer no longer hangs a worker. Host steps: none; an application with a `driverClass` of its own keeps it.
+- feat(messenger): a worker whose active scope changed resets fail-closed (`WorkerStateReset`, fourth argument of
+  `FreshWorkerStateMiddleware`): every part must succeed, a failure (`WorkerStateResetFailedException`) stops the job,
+  the handler's opt-out does not count. A worker that never switches keeps the fail-soft reset.
+- feat(workers): the worker monitoring is refused where `Base.Database.requireActiveScope` is on
+  (`WorkerMonitoringService::isRefusedForMultipleDatabaseScopes()`, `assertAllowedInThisProcess()`;
+  `WorkerMonitoringNotAllowedException` stops the worker at start).
+- feat: `IssuesLogService::setContextValue()` / `getContextValues()` (a value in every following issue event);
+  `ObjectStorageService::createObjectStorageFromSettings()` (a store from the caller's settings, not cached;
+  `ObjectStorageSettings::withRegisteredDriverClass()`); the schema introspection memo follows the active scope
+  (`invalidateCacheWhenActiveScopeChanged()`).
 - fix(untrusted): `IsolatedProcess::create()` closes every inherited descriptor above stderr before the tool starts
   (PHP opens files and sockets without close-on-exec: converters held the worker's database, cache and broker
   connections and its lock files). Needs bash or busybox on the host (dash cannot close descriptors above 9); without
@@ -12,6 +38,13 @@ Notes on what applications must do after an upgrade. Every release is described 
 - feat(untrusted): `IsolatedProcess::createSandboxed()` runs a tool in a bubblewrap sandbox (fresh namespaces incl. net
   and ipc, no capabilities, cleared environment, sized tmpfs `/tmp`, explicit binds; `IsolatedSandboxSettings`) and
   answers an `IsolatedSandboxProcess` with the survivor check by PID-namespace inode; `isSandboxAvailable()`.
+- feat(testing): `DDD\Testing\Isolation\ProcessStateInventoryTestCase` — every static property, function-local
+  `static` and (with a container) service property must be classified (`resetOnScopeChange`, `keyedByScope`,
+  `tenantNeutral`, `forbiddenInMultiTenant`) in `config/process-state-classification.php`; a `'DEFAULT'` scope literal
+  outside `EntityManagerFactory` fails. Core ships its classification.
+- change: `SqlDialect::locks(Connection $connection, string $scope = '')` — the default `''` is the active scope
+  (`DEFAULT` without one, as before; was `'DEFAULT'`). A dialect implementation that declares `string $scope = 'DEFAULT'`
+  stays compatible. Host steps: none.
 
 ## 4.0.3
 
