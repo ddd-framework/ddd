@@ -7,6 +7,7 @@ namespace DDD\Domain\Base\Repo\DB\Doctrine;
 // Infrastructure / Framework imports
 use DDD\Domain\Base\Repo\DB\Dialect\DatabaseConfigurationException;
 use DDD\Domain\Base\Repo\DB\Dialect\DialectResolver;
+use DDD\Domain\Base\Repo\DB\Dialect\MariaDbDialect;
 use DDD\Domain\Base\Repo\DB\Dialect\Guard\UnreleasedCodeGuard;
 use DDD\Domain\Base\Repo\DB\Dialect\PostgresDialect;
 use DDD\Domain\Base\Repo\DB\Dialect\Postgres\PdoPgSqlDriver;
@@ -56,6 +57,9 @@ class EntityManagerFactory
 
     /** @var string|null The generation of the active scope's connection values; null = none */
     protected static ?string $activeScopeGeneration = null;
+
+    /** @var int[] How often each scope key was closed ({@see self::closeScope()}), by scope key */
+    protected static array $closedRevisionsByScopeKey = [];
 
     /** @var DatabaseScopeConnectionProviderInterface|null Answers connection values before the environment */
     protected static ?DatabaseScopeConnectionProviderInterface $scopeConnectionProvider = null;
@@ -203,27 +207,58 @@ class EntityManagerFactory
     /**
      * The scope a call works on: the given one, else the active one, else {@see self::SCOPE_DEFAULT}.
      *
-     * @throws NoActiveDatabaseScopeException An active scope is required and none is given or active, or the scope is DEFAULT
+     * With `Base.Database.requireActiveScope` on, a scope must be active, and a scope given explicitly must be the
+     * active one: no access reaches a database without the switch, `DEFAULT` included, and no call names another
+     * tenant's scope while one is active.
+     *
+     * @throws NoActiveDatabaseScopeException An active scope is required and none is active, the scope is DEFAULT, or
+     *     the given scope is not the active one
      */
     public static function resolveScope(?string $scope = null): string
     {
-        $resolvedScope = $scope ?? self::$activeScope;
-        if ($resolvedScope === null) {
-            if (static::isActiveScopeRequired()) {
-                throw new NoActiveDatabaseScopeException(
-                    'No database scope is active, and this process requires one (setting ' . self::REQUIRE_ACTIVE_SCOPE_SETTING
-                    . '): switch to the scope of the data first (EntityManagerFactory::setActiveScope()).'
-                );
-            }
-            return self::SCOPE_DEFAULT;
+        if (!static::isActiveScopeRequired()) {
+            return $scope ?? self::$activeScope ?? self::SCOPE_DEFAULT;
         }
-        if ($resolvedScope === self::SCOPE_DEFAULT && static::isActiveScopeRequired()) {
+        if (self::$activeScope === null) {
+            throw new NoActiveDatabaseScopeException(
+                'No database scope is active, and this process requires one (setting ' . self::REQUIRE_ACTIVE_SCOPE_SETTING
+                . '): switch to the scope of the data first (EntityManagerFactory::setActiveScope()).'
+            );
+        }
+        $resolvedScope = $scope ?? self::$activeScope;
+        if ($resolvedScope === self::SCOPE_DEFAULT) {
             throw new NoActiveDatabaseScopeException(
                 'The database scope ' . self::SCOPE_DEFAULT . ' is refused in this process (setting '
                 . self::REQUIRE_ACTIVE_SCOPE_SETTING . '): every access names the scope of its data.'
             );
         }
+        if ($resolvedScope !== self::$activeScope) {
+            throw new NoActiveDatabaseScopeException(
+                "The database scope $resolvedScope is not the active scope (setting " . self::REQUIRE_ACTIVE_SCOPE_SETTING
+                . '): switch to it first (EntityManagerFactory::setActiveScope()).'
+            );
+        }
         return $resolvedScope;
+    }
+
+    /**
+     * With `Base.Database.requireActiveScope` on: refuses a scope key that is not the active one
+     * ({@see self::resolveScope()} for the key's scope, and the key must carry the active generation).
+     *
+     * @throws NoActiveDatabaseScopeException
+     */
+    protected static function assertScopeKeyIsAllowed(string $scopeKey): void
+    {
+        if (!static::isActiveScopeRequired()) {
+            return;
+        }
+        $scope = explode(self::SCOPE_KEY_GENERATION_SEPARATOR, $scopeKey, 2)[0];
+        static::resolveScope($scope);
+        if ($scopeKey !== static::getActiveScopeKey()) {
+            throw new NoActiveDatabaseScopeException(
+                "The database scope key $scopeKey is not the active one (setting " . self::REQUIRE_ACTIVE_SCOPE_SETTING . ').'
+            );
+        }
     }
 
     /** The generation a scope is used with: the active generation for the active scope, none for any other scope */
@@ -281,6 +316,14 @@ class EntityManagerFactory
                 "The database scope $scopeKey is inside a transaction: commit or roll it back before closing the scope."
             );
         }
+        $mariaDbDialect = DialectResolver::forDriver('pdo_mysql');
+        if ($entityManager !== null && $mariaDbDialect instanceof MariaDbDialect
+            && $mariaDbDialect->isHoldingLocksOfConnection($entityManager->getConnection())
+        ) {
+            throw new DatabaseScopeInUseException(
+                "The database scope $scopeKey holds a named lock: release it before closing the scope."
+            );
+        }
         $postgresDialect = DialectResolver::forDriver('pdo_pgsql');
         if ($postgresDialect instanceof PostgresDialect) {
             if ($postgresDialect->isHoldingLocksOfScopeKey($scopeKey)) {
@@ -295,8 +338,49 @@ class EntityManagerFactory
             $entityManager->getConnection()->close();
         }
         unset(self::$instances[$scopeKey], self::$dialects[$scopeKey]);
+        // memos tagged with the scope key (schema introspection) belong to the closed connection: a new revision
+        // makes them stale ({@see self::getActiveScopeMemoIdentity()})
+        self::$closedRevisionsByScopeKey[$scopeKey] = (self::$closedRevisionsByScopeKey[$scopeKey] ?? 0) + 1;
         if ($scopeKey === static::getActiveScopeKey()) {
             static::clearScopeBoundProcessCaches();
+        }
+    }
+
+    /**
+     * The identity a process memo of the active scope's database is tagged with: the active scope key, plus the number
+     * of times that key was closed ({@see self::closeScope()}). null without an active scope and before any close, so
+     * a process without scopes keeps its memos as before.
+     */
+    public static function getActiveScopeMemoIdentity(): ?string
+    {
+        $activeScopeKey = static::getActiveScopeKey();
+        $closedRevision = self::$closedRevisionsByScopeKey[$activeScopeKey ?? self::SCOPE_DEFAULT] ?? 0;
+        if ($closedRevision === 0) {
+            return $activeScopeKey;
+        }
+        return ($activeScopeKey ?? self::SCOPE_DEFAULT) . '#' . $closedRevision;
+    }
+
+    /**
+     * The strict connection reset between two scopes: refuses when any connection of the process is inside a
+     * transaction, then closes every connection; a failure propagates (unlike {@see self::renewAllConnections()}, which
+     * is fail-soft and leaves a connection inside a transaction alone).
+     *
+     * @throws DatabaseScopeInUseException A connection is inside a transaction
+     * @throws \Throwable What closing a connection threw
+     */
+    public static function closeAllConnectionsForScopeChange(): void
+    {
+        foreach (self::$instances as $scopeKey => $instance) {
+            if ($instance->getConnection()->isTransactionActive()) {
+                throw new DatabaseScopeInUseException(
+                    "The database scope $scopeKey is inside a transaction: a scope change needs every transaction "
+                    . 'committed or rolled back.'
+                );
+            }
+        }
+        foreach (self::$instances as $instance) {
+            $instance->getConnection()->close();
         }
     }
 
@@ -313,6 +397,9 @@ class EntityManagerFactory
         SerializerRegistry::clearToObjectCache();
         // rows of the previous scope's database: its signed-in accounts, cache-scope invalidations, scope passwords
         AuthService::clearAuthenticatedAccounts();
+        // a switch never carries privileges: rights restrictions ON again, the snapshot stack of the previous scope
+        // dropped (a restore after the switch is then a no-op, never a re-deactivation)
+        DDDService::instance()->resetEntityRightsRestrictionsStateForNewJob();
         CacheScopeInvalidationsService::resetSnapshotStatics();
         EncryptionScopesService::clearEncryptionScopePasswordCache();
     }
@@ -354,9 +441,21 @@ class EntityManagerFactory
      */
     public static function getExistingInstance(string $scope): ?DoctrineEntityManager
     {
-        return self::$instances[$scope]
-            ?? self::$instances[static::buildScopeKey($scope, static::getGenerationOfScope($scope))]
-            ?? null;
+        $scopeKey = isset(self::$instances[$scope]) ? $scope : static::buildScopeKey($scope, static::getGenerationOfScope($scope));
+        static::assertScopeKeyIsAllowed($scopeKey);
+        return self::$instances[$scopeKey] ?? null;
+    }
+
+    /**
+     * The entity manager of a scope key if this process has one, for cleanup only (roll back a transaction a job left
+     * open, read nesting levels): never creates one and is not refused by `Base.Database.requireActiveScope`, so the
+     * framework can clean up every scope of the process. Data access uses {@see self::getInstance()}.
+     *
+     * @param string $scopeKey A key of {@see self::getInstantiatedScopes()}
+     */
+    public static function getExistingInstanceForCleanup(string $scopeKey): ?DoctrineEntityManager
+    {
+        return self::$instances[$scopeKey] ?? null;
     }
 
     /**
@@ -483,6 +582,7 @@ class EntityManagerFactory
     public static function create(string $scope = self::SCOPE_DEFAULT, ?string $generation = null)
     {
         $scopeKey = static::buildScopeKey($scope, $generation);
+        static::assertScopeKeyIsAllowed($scopeKey);
         $isDevMode = false;
         // Specify the directory where Doctrine should save proxy classes
         $proxyDir = DDDService::instance()->getCacheDir(false) . '/doctrine/orm/Proxies';

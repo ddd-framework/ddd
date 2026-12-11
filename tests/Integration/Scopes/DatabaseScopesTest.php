@@ -189,9 +189,6 @@ class DatabaseScopesTest extends TestCase
 
     public function testNamedLocksLiveInTheScopesOwnDatabase(): void
     {
-        if (!static::isPostgres()) {
-            $this->markTestSkipped('MariaDB named locks (GET_LOCK) are server-wide, not per database: one server per tenant or distinct names');
-        }
         $lockName = 'ddd_it_scope_lock_' . bin2hex(random_bytes(4));
         EntityManagerFactory::setActiveScope(self::TENANT_A);
         $lockServiceOfA = EntityManagerFactory::getDialect()->locks(EntityManagerFactory::getInstance()->getConnection());
@@ -201,11 +198,19 @@ class DatabaseScopesTest extends TestCase
 
         $this->assertTrue($lockServiceOfA->acquire($lockName, 1));
         try {
-            $this->assertTrue($lockServiceOfB->acquire($lockName, 1), 'the same name in another database is another lock');
-            $advisoryLockDatabases = EntityManagerFactory::getInstance(self::TENANT_A)->getConnection()->fetchFirstColumn(
-                "SELECT d.datname FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE l.locktype = 'advisory' ORDER BY 1"
-            );
-            $this->assertSame(['ddd_test', self::SECOND_DATABASE], $advisoryLockDatabases);
+            $this->assertTrue($lockServiceOfB->acquire($lockName, 1), 'the same name in another scope is another lock');
+            if (static::isPostgres()) {
+                $advisoryLockDatabases = EntityManagerFactory::getInstance(self::TENANT_A)->getConnection()->fetchFirstColumn(
+                    "SELECT d.datname FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE l.locktype = 'advisory' ORDER BY 1"
+                );
+                $this->assertSame(['ddd_test', self::SECOND_DATABASE], $advisoryLockDatabases);
+            } else {
+                // GET_LOCK names are server-wide: the scope is part of the server's lock name
+                $connectionOfB = EntityManagerFactory::getInstance()->getConnection();
+                $this->assertNotNull($connectionOfB->fetchOne('SELECT IS_USED_LOCK(?)', [self::TENANT_A . '|' . $lockName]));
+                $this->assertNotNull($connectionOfB->fetchOne('SELECT IS_USED_LOCK(?)', [self::TENANT_B . '|' . $lockName]));
+                $this->assertNull($connectionOfB->fetchOne('SELECT IS_USED_LOCK(?)', [$lockName]), 'no unscoped name while a scope is active');
+            }
             try {
                 EntityManagerFactory::closeScope(self::TENANT_B);
                 $this->fail('a scope holding a named lock is not closed');

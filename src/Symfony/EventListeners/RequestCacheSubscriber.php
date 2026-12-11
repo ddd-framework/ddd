@@ -5,6 +5,7 @@ declare (strict_types=1);
 namespace DDD\Symfony\EventListeners;
 
 use DDD\Domain\Base\Entities\BaseObject;
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Reflection\ReflectionClass;
 use DDD\Infrastructure\Services\AuthService;
@@ -110,8 +111,9 @@ class RequestCacheSubscriber implements EventSubscriberInterface
                 $path .= '|account:' . $authAccount;
             }
         }
-        // Use a hash to ensure a safe cache key
-        return 'req_cache_' . md5($method . '_' . $path);
+        // Use a hash to ensure a safe cache key; the active database scope goes in front ('' without one: keys
+        // unchanged), so a response of one tenant is never served to another (account ids repeat across databases)
+        return 'req_cache_' . md5(EntityManagerFactory::getActiveScopeCacheKeyPrefix() . $method . '_' . $path);
     }
 
     public function onResponse(ResponseEvent $event): void

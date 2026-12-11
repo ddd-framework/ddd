@@ -753,16 +753,6 @@ class IssuesLogService
     }
 
     /**
-     * Enrich the logging context with additional metadata.
-     *
-     * This method adds application-specific metadata to the provided context array.
-     * It includes the application name, environment, and request-specific metadata
-     * such as the route name and route parameters if available.
-     *
-     * @param array $context The original context array to enrich.
-     * @return array The enriched context array with additional metadata.
-     */
-    /**
      * Sets a value every issue logged from now on carries in its context (a process serving several tenants sets the
      * tenant it works for), or removes it with null. The explicit context of a log call wins over it; it wins over the
      * values the service adds itself. Process state: set it again (or to null) whenever what it describes changes.
@@ -788,6 +778,16 @@ class IssuesLogService
         return $this->contextValuesByName;
     }
 
+    /**
+     * Enrich the logging context with additional metadata.
+     *
+     * This method adds application-specific metadata to the provided context array.
+     * It includes the application name, environment, and request-specific metadata
+     * such as the route name and route parameters if available.
+     *
+     * @param array $context The original context array to enrich.
+     * @return array The enriched context array with additional metadata.
+     */
     protected function enrichContext(array $context): array
     {
         $appEnv = Config::getEnv('APP_ENV');

@@ -25,19 +25,31 @@ EntityManagerFactory::setActiveScope(null);                // back to no active 
   (`EntityManagerFactory::clearScopeBoundProcessCaches()`): both entity registries, the serializer's instance caches
   (`SerializerRegistry::clearSetPropertiesFromObjectCache()`, `clearToObjectCache()`), the signed-in accounts
   (`AuthService::clearAuthenticatedAccounts()`), the cache-scope invalidations and the scope passwords
-  (`EncryptionScopesService::clearEncryptionScopePasswordCache()`). Each scope key has its own entity manager (unit of
-  work) and dialect.
+  (`EncryptionScopesService::clearEncryptionScopePasswordCache()`), and the rights switch: rights restrictions ON
+  again with an empty snapshot stack (`DDDService::resetEntityRightsRestrictionsStateForNewJob()`), so a
+  `deactivateEntityRightsRestrictions()` of one tenant that never reached its restore never reaches the next tenant (a
+  late restore after the switch pops nothing). Each scope key has its own entity manager (unit of work) and dialect.
 - Keys of the entity registries carry the scope: `DoctrineEntityRegistry::buildRegistryIndex()` and
   `VirtualEntityRegistry::buildCacheIndex()` put `EntityManagerFactory::getActiveScopeCacheKeyPrefix()` in front
   (`''` without a scope, so single-database keys stay byte-identical; `tenant-a@g7|` with one).
+- Shared caches whose content comes from a database carry it too, unchanged without a scope: the response cache of
+  `#[RequestCache]` (`RequestCacheSubscriber`; account ids repeat across databases, so the account alone does not
+  separate tenants), the issues trend (`IssuesTrendService::buildTrendCacheKey()`) and the quota subjects account,
+  location and custom (`QuotaKeyResolver::buildScopeKeyPart()`, `scope:<16 hex>:`; the IP quota stays platform-wide).
+  Your own `Cache` keys of database content do the same: put the prefix INSIDE the hashed part (`md5($prefix . …)`) or
+  hash it — it contains `@` and `|`, which PSR-6 caches reserve.
 - The full reset of a worker between two tenants is `WorkerStateReset` (skill `ddd-message-handler-specialist`,
   `references/worker-state-and-workspace-origin.md`); `setActiveScope()` only switches.
 
 ### Requiring a scope (`Base.Database.requireActiveScope`)
 
 The setting `Base.Database.requireActiveScope` (`EntityManagerFactory::REQUIRE_ACTIVE_SCOPE_SETTING`, default `false`)
-makes every access name its scope: with it on, an access with no active scope or on `DEFAULT` throws
-`NoActiveDatabaseScopeException` (`EntityManagerFactory::isActiveScopeRequired()`). Switch it on in the stage config of a
+makes every access go through the switch: with it on, `NoActiveDatabaseScopeException` is thrown
+(`EntityManagerFactory::isActiveScopeRequired()`) for an access while no scope is active — an explicit scope included —,
+for `DEFAULT`, and for an explicit scope that is not the active one. It covers `getInstance()`, `getDialect()`,
+`createQueryBuilder()`, `create()`, `getExistingInstance()` and `SqlDialect::locks()`; the framework's own cleanup
+(rolling back what a job left open) reads managers through `EntityManagerFactory::getExistingInstanceForCleanup()`,
+which is not refused. Switch it on in the stage config of a
 deployment that serves several databases, so a forgotten switch fails instead of reading the wrong database. The
 worker monitoring cannot run there (below).
 
@@ -69,8 +81,12 @@ EntityManagerFactory::setScopeConnectionProvider(new TenantDatabaseConnectionPro
 - `EntityManagerFactory::getDirectHostOfScope()`: the direct host of the provider, else `PLATFORM_DB_<SCOPE>_DIRECT_HOST`.
   `PostgresLockService` opens its direct connection from the same values, so a session advisory lock lands in the
   scope's own database; `PostgresDialect` keeps one lock service per scope key.
-- MariaDB `GET_LOCK` names are server-wide, not per database: tenants on one MariaDB server use distinct lock names
-  (or one server each).
+- MariaDB `GET_LOCK` names are server-wide, not per database. While a scope is active, `MariaDbDialect::locks()` and
+  `acquireTransactionLock()` / `releaseTransactionLock()` send `<scope>|<name>` (the scope without its generation, so two
+  generations of one tenant still exclude each other; `MariaDbLockService::buildScopedServerLockName()`, a sha1 form
+  above `MariaDbLockService::MAX_SERVER_LOCK_NAME_LENGTH`); without a scope the names are unchanged. The prefix
+  separates cooperating code only: a tenant that can run its own SQL on a shared server can take any name, so such
+  tenants get a server each.
 
 ### Generations and closing a scope
 
@@ -78,8 +94,12 @@ A credential rotation or a move starts a new generation (`setActiveScope('tenant
 the old one. `EntityManagerFactory::closeScope($scope, $generation)` retires one: closes the entity manager and its
 connection, the dialect and, on PostgreSQL, the named-lock connection (`PostgresDialect::isHoldingLocksOfScopeKey()`,
 `PostgresDialect::closeLockServiceOfScopeKey()`, `PostgresLockService::closeDirectConnection()`; `AbstractLockService::isHoldingLocks()`).
-It throws `DatabaseScopeInUseException` while the connection is inside a transaction or a named lock is held. Closing a
-scope that was never opened does nothing.
+It throws `DatabaseScopeInUseException` while the connection is inside a transaction or a named lock is held (MariaDB:
+`MariaDbDialect::isHoldingLocksOfConnection()`). Closing a scope that was never opened does nothing. A close also
+retires the memos of the key: `EntityManagerFactory::getActiveScopeMemoIdentity()` (the scope key plus its close count;
+null without a scope and before any close) tags the schema introspection memo, so a reopened key reads its schema again.
+An object that kept the old entity manager or connection (a query builder, a property) reconnects lazily with the
+retired values (DBAL reopens a closed connection): fetch the manager anew after a switch, never keep it.
 
 ## Connect and keepalive timeouts (PostgreSQL)
 
@@ -102,6 +122,14 @@ The driver uses DBAL's PDO connection class (internal API); a DBAL upgrade check
   event until it is set to null (`IssuesLogService::getContextValues()`); a call's own context wins.
 - **Schema introspection:** `DatabaseSchemaIntrospectionService` (and the PostgreSQL one) drop their memo when the
   active scope key changes (`DatabaseSchemaIntrospectionService::invalidateCacheWhenActiveScopeChanged()`).
+- **Worker reset between scopes:** `WorkerStateReset::resetForScopeChange()` (skill `ddd-message-handler-specialist`)
+  starts with `EntityManagerFactory::closeAllConnectionsForScopeChange()`: a connection inside a transaction refuses
+  the switch (`DatabaseScopeInUseException`), a connection that cannot be closed fails it — unlike the fail-soft
+  `renewAllConnections()` of the per-job reset.
+- **Not covered by scopes:** connections Core does not build — the DoctrineBundle connections, a Messenger `doctrine://`
+  transport (Core's default `failed` transport is one), a host's own DBAL connection — read their own configuration and
+  ignore the active scope and `requireActiveScope`. A process that serves several databases gives its queues their own
+  scope-aware transport or a platform store, never `doctrine://default`.
 - **Worker monitoring:** refused where an active scope is required — `WorkerMonitoringService::isRefusedForMultipleDatabaseScopes()`,
   `WorkerMonitoringService::assertAllowedInThisProcess()`; a worker with the monitoring switched on does not start
   (`WorkerMonitoringNotAllowedException`). Switch `Common.Workers` `enabled` off for such a deployment.

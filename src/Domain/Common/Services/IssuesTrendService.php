@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\Common\Services;
 
 use DDD\Domain\Common\Entities\Charts\DateTimeValueSequence;
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Common\Entities\Charts\TimeInterval;
 use DDD\Domain\Common\Entities\Issues\IssuesTrendResult;
 use DDD\Infrastructure\Base\DateTime\DateTime;
@@ -102,13 +103,7 @@ class IssuesTrendService extends Service
         $stepSeconds = self::limitStepSeconds($closedInterval, $stepSeconds ?? self::resolveAutoStepSeconds($closedInterval));
         $environments = $this->getTrendEnvironments($environment);
         $issuesTrendResult = new IssuesTrendResult();
-        $cacheKey = self::CACHE_KEY_PREFIX . md5(implode('|', [
-            implode(',', $environments),
-            (string)$groupHash,
-            DateTimeValueSequence::alignToStep($closedInterval->startDate->getTimestamp(), $stepSeconds),
-            DateTimeValueSequence::alignToStep($closedInterval->endDate->getTimestamp(), $stepSeconds),
-            $stepSeconds,
-        ]));
+        $cacheKey = $this->buildTrendCacheKey($environments, $groupHash, $closedInterval, $stepSeconds);
         $valuesByTimestamp = $this->readCache($cacheKey);
         if ($valuesByTimestamp === null) {
             $valuesByTimestamp = [];
@@ -150,6 +145,23 @@ class IssuesTrendService extends Service
         /** @var IssuesRegistryJobService $issuesRegistryJobService */
         $issuesRegistryJobService = DDDService::instance()->getService(IssuesRegistryJobService::class);
         return $issuesRegistryJobService->getEnvironmentNames();
+    }
+
+    /**
+     * The cache key of one trend. The active database scope goes in front of the hashed parts (`''` without one, so
+     * the keys of a process without scopes are unchanged): a tenant never reads another tenant's cached trend.
+     *
+     * @param string[] $environments
+     */
+    public function buildTrendCacheKey(array $environments, ?string $groupHash, TimeInterval $closedInterval, int $stepSeconds): string
+    {
+        return self::CACHE_KEY_PREFIX . md5(EntityManagerFactory::getActiveScopeCacheKeyPrefix() . implode('|', [
+            implode(',', $environments),
+            (string)$groupHash,
+            DateTimeValueSequence::alignToStep($closedInterval->startDate->getTimestamp(), $stepSeconds),
+            DateTimeValueSequence::alignToStep($closedInterval->endDate->getTimestamp(), $stepSeconds),
+            $stepSeconds,
+        ]));
     }
 
     /** @return array<int, float>|null The cached values; null = not cached (or no cache) */

@@ -259,7 +259,7 @@ class DDDService
     /**
      * A new worker job starts with every cache ON and no cache-state snapshot — a job that died inside a
      * deactivateCaches/restoreCachesSnapshot pair would otherwise leave the next jobs of the process without caches.
-     * Called by the handler base's job reset only.
+     * Called by the fail-closed reset between database scopes ({@see \DDD\Symfony\Messenger\WorkerStateReset}).
      */
     public function resetCachesStateForNewJob(): void
     {
@@ -675,7 +675,9 @@ class DDDService
     /**
      * A new worker job starts with rights restrictions ON and an EMPTY snapshot stack — a job that died inside a
      * deactivate/restore pair would otherwise leave every later job of the process without rights, and its stale
-     * frames would be popped by restores that never pushed them. Called by the handler base's job reset only.
+     * frames would be popped by restores that never pushed them. Called on a switch of the active database scope
+     * ({@see \DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::clearScopeBoundProcessCaches()}) and by the
+     * fail-closed reset between scopes ({@see \DDD\Symfony\Messenger\WorkerStateReset}).
      */
     public function resetEntityRightsRestrictionsStateForNewJob(): void
     {

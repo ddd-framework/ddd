@@ -53,9 +53,18 @@ A worker that serves several databases (one per tenant) switches the active scop
 active scope key differs from the one the process state belongs to, the middleware runs
 `DDD\Symfony\Messenger\WorkerStateReset::resetForScopeChange()` instead of the per-job reset:
 
-- every part runs and must succeed — the handler class's `resetWorkerStateForNewJob()`, every
-  `WorkerStateResetterInterface`, the `throwErrors` reset; the first failure throws `WorkerStateResetFailedException`
-  and the job does not run (the message is retried; the state is not noted, so the next job tries again);
+- every part runs and must succeed, in this order — the connections strictly
+  (`EntityManagerFactory::closeAllConnectionsForScopeChange()`: a connection inside a transaction refuses the switch, a
+  close that throws fails it), the rights restrictions ON with an empty snapshot stack and every cache switch ON
+  (`DDDService::resetEntityRightsRestrictionsStateForNewJob()`, `resetCachesStateForNewJob()`), the handler class's
+  `resetWorkerStateForNewJob()`, every `WorkerStateResetterInterface`, the `throwErrors` reset; the first failure
+  throws `WorkerStateResetFailedException` and the job does not run; the state is not noted, so the next job tries
+  again;
+- what happens to the message: Core only throws. Inside the middleware the exception fails the message, and Symfony's
+  worker runs its failure handling — the failure event, a retry or the failure transport, the reject of the original.
+  A host that must not acknowledge, reject or retry anything after a failed switch stops the process itself: it
+  switches in its receiver before the fetch (then nothing was fetched), or ends the process from a
+  `WorkerMessageFailedEvent` listener of the highest priority when the failure is a `WorkerStateResetFailedException`;
 - the handler's `RESET_WORKER_STATE_BEFORE_JOB = false` does not count;
 - after success the scope key is noted (`getScopeKeyOfWorkerState()`, `noteScopeOfWorkerState()`); further jobs of the
   same scope take the normal fail-soft path (`isScopeChangedSinceLastReset()` false).

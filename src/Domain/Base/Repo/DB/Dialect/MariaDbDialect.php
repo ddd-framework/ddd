@@ -38,6 +38,7 @@ use DDD\Domain\Base\Repo\DB\Dialect\Query\PaginationStrategy;
 use DDD\Domain\Base\Repo\DB\Dialect\Query\SpatialDqlFunctions;
 use DDD\Domain\Base\Repo\DB\Dialect\Locks\LockService;
 use DDD\Domain\Base\Repo\DB\Dialect\Locks\MariaDbLockService;
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Base\Repo\DB\Dialect\Schema\DdlRenderer;
 use DDD\Domain\Base\Repo\DB\Dialect\Schema\MariaDbDdlRenderer;
 use DDD\Domain\Base\Repo\DB\Dialect\Write\MariaDbUpsertBuilder;
@@ -201,12 +202,29 @@ class MariaDbDialect implements SqlDialect
     /**
      * One {@see MariaDbLockService} per connection: `GET_LOCK` belongs to the session, and the depth map of
      * {@see \DDD\Domain\Base\Repo\DB\Dialect\Locks\AbstractLockService} only sees re-entrant and released names when every `locks()` call for that
-     * connection gets the same instance. `$scope` is not needed: the connection is the scope's.
+     * connection gets the same instance.
+     *
+     * `GET_LOCK` names are server-wide, not per database. While a database scope is active
+     * ({@see EntityManagerFactory::setActiveScope()}) the lock service puts the scope (without its generation, so two
+     * generations of one tenant still exclude each other) in front of every name ({@see MariaDbLockService::buildServerLockName()});
+     * two tenants on one server then never contend for a name. Without an active scope the names are sent unchanged.
+     * $scope '' = the active scope ({@see EntityManagerFactory::resolveScope()}).
      */
     public function locks(Connection $connection, string $scope = ''): LockService
     {
         $this->lockServicesByConnection ??= new WeakMap();
-        return $this->lockServicesByConnection[$connection] ??= new MariaDbLockService($connection);
+        if (isset($this->lockServicesByConnection[$connection])) {
+            return $this->lockServicesByConnection[$connection];
+        }
+        $resolvedScope = EntityManagerFactory::resolveScope($scope === '' ? null : $scope);
+        $lockNameScope = EntityManagerFactory::getActiveScope() !== null ? $resolvedScope : null;
+        return $this->lockServicesByConnection[$connection] = new MariaDbLockService($connection, $lockNameScope);
+    }
+
+    /** Whether the named-lock service of a connection holds a lock ({@see EntityManagerFactory::closeScope()}) */
+    public function isHoldingLocksOfConnection(Connection $connection): bool
+    {
+        return isset($this->lockServicesByConnection[$connection]) && $this->lockServicesByConnection[$connection]->isHoldingLocks();
     }
 
     // ─── §4.3 app-facing SQL-fragment helpers — every rendering below is exactly what the app already writes
@@ -373,12 +391,15 @@ class MariaDbDialect implements SqlDialect
     public function acquireTransactionLock(Connection $connection, string $name, int $timeoutSeconds): bool
     {
         $this->requireOpenTransaction($connection, 'acquireTransactionLock');
-        return (int)$connection->fetchOne('SELECT GET_LOCK(?, ?)', [$name, max(0, $timeoutSeconds)]) === 1;
+        // server-wide names: put in the active scope, as the named locks ({@see self::locks()}); unchanged without one
+        $serverLockName = MariaDbLockService::buildScopedServerLockName(EntityManagerFactory::getActiveScope(), $name);
+        return (int)$connection->fetchOne('SELECT GET_LOCK(?, ?)', [$serverLockName, max(0, $timeoutSeconds)]) === 1;
     }
 
     public function releaseTransactionLock(Connection $connection, string $name): void
     {
-        $connection->fetchOne('SELECT RELEASE_LOCK(?)', [$name]);
+        $serverLockName = MariaDbLockService::buildScopedServerLockName(EntityManagerFactory::getActiveScope(), $name);
+        $connection->fetchOne('SELECT RELEASE_LOCK(?)', [$serverLockName]);
     }
 
     public function setTransactionTimeouts(Connection $connection, ?int $lockWaitTimeoutSeconds, ?int $statementTimeoutSeconds): void

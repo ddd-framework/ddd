@@ -136,7 +136,7 @@ class FreshWorkerStateMiddleware implements MiddlewareInterface
 
     /**
      * The transaction nesting level of every connection this process has, by scope — read through
-     * {@see EntityManagerFactory::getExistingInstance()}, which never creates a connection for a scope the app does not
+     * {@see EntityManagerFactory::getExistingInstanceForCleanup()}, which never creates a connection for a scope the app does not
      * use.
      *
      * @return int[] Nesting level by scope
@@ -146,7 +146,7 @@ class FreshWorkerStateMiddleware implements MiddlewareInterface
         $transactionNestingLevelsByScope = [];
         foreach (EntityManagerFactory::getInstantiatedScopes() as $scope) {
             try {
-                $transactionNestingLevelsByScope[$scope] = EntityManagerFactory::getExistingInstance($scope)
+                $transactionNestingLevelsByScope[$scope] = EntityManagerFactory::getExistingInstanceForCleanup($scope)
                     ?->getConnection()->getTransactionNestingLevel() ?? 0;
             } catch (Throwable) {
                 $transactionNestingLevelsByScope[$scope] = 0;
@@ -171,7 +171,7 @@ class FreshWorkerStateMiddleware implements MiddlewareInterface
                 if (($transactionNestingLevelsBeforeJob[$scope] ?? 0) > 0) {
                     continue;
                 }
-                $connection = EntityManagerFactory::getExistingInstance($scope)?->getConnection();
+                $connection = EntityManagerFactory::getExistingInstanceForCleanup($scope)?->getConnection();
                 if ($connection === null || $connection->getTransactionNestingLevel() === 0) {
                     continue;
                 }

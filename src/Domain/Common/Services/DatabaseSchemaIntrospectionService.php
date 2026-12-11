@@ -29,8 +29,8 @@ use Doctrine\DBAL\Exception;
  * forever).
  *
  * Per-request cache: each table is introspected at most once per process and database scope. The memo belongs to the
- * scope key it was read on ({@see EntityManagerFactory::getActiveScopeKey()}); a switch of the active scope empties it
- * before the next read, so a process serving several databases never diffs one against another's tables.
+ * scope key it was read on ({@see EntityManagerFactory::getActiveScopeMemoIdentity()}); a switch of the active scope, or a
+ * close of its key, empties it before the next read, so a process serving several databases never diffs one against another's tables.
  */
 class DatabaseSchemaIntrospectionService
 {
@@ -40,19 +40,19 @@ class DatabaseSchemaIntrospectionService
     /** @var array<string, ?DBCanonicalTable> Map of tableName → snapshot (or null when absent). */
     protected array $tableCache = [];
 
-    /** @var string|null The scope key the memo was read on ({@see EntityManagerFactory::getActiveScopeKey()}) */
+    /** @var string|null The scope key (and close revision) the memo was read on ({@see EntityManagerFactory::getActiveScopeMemoIdentity()}) */
     protected ?string $memoScopeKey = null;
 
     /**
-     * Empties the memo when the active scope key differs from the one it was read on; then notes the current key.
-     * Every read of the memo calls it first.
+     * Empties the memo when the active scope key differs from the one it was read on, or that key was closed since
+     * ({@see EntityManagerFactory::closeScope()}); then notes the current identity. Every read of the memo calls it first.
      */
     public function invalidateCacheWhenActiveScopeChanged(): void
     {
-        $activeScopeKey = EntityManagerFactory::getActiveScopeKey();
-        if ($activeScopeKey !== $this->memoScopeKey) {
+        $activeScopeMemoIdentity = EntityManagerFactory::getActiveScopeMemoIdentity();
+        if ($activeScopeMemoIdentity !== $this->memoScopeKey) {
             $this->invalidateCache();
-            $this->memoScopeKey = $activeScopeKey;
+            $this->memoScopeKey = $activeScopeMemoIdentity;
         }
     }
 

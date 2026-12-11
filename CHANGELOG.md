@@ -42,6 +42,24 @@ Notes on what applications must do after an upgrade. Every release is described 
   `static` and (with a container) service property must be classified (`resetOnScopeChange`, `keyedByScope`,
   `tenantNeutral`, `forbiddenInMultiTenant`) in `config/process-state-classification.php`; a `'DEFAULT'` scope literal
   outside `EntityManagerFactory` fails. Core ships its classification.
+- fix(database): scope isolation hardened in the knowledge pass. `requireActiveScope` now refuses every access while no
+  scope is active (an explicit scope included), `DEFAULT`, and an explicit scope other than the active one, also in
+  `create()` and `getExistingInstance()` (cleanup reads `getExistingInstanceForCleanup()`); a scope switch puts the rights
+  restrictions back ON with an empty snapshot stack; `WorkerStateReset` resets the connections strictly
+  (`EntityManagerFactory::closeAllConnectionsForScopeChange()`: an open transaction refuses the switch, a failed close
+  fails it) and the rights and cache switches; MariaDB named and transaction locks carry the active scope
+  (`MariaDbLockService::buildScopedServerLockName()`); the response cache, the issues trend
+  (`IssuesTrendService::buildTrendCacheKey()`) and the account / location / custom quota keys
+  (`QuotaKeyResolver::buildScopeKeyPart()`) carry it; `closeScope()` retires the introspection memo of its key
+  (`EntityManagerFactory::getActiveScopeMemoIdentity()`). Without an active scope every key, lock name and behaviour is
+  as before. Host steps: none.
+- fix(untrusted): the sandbox info file is created exclusively (`IsolatedProcess::createSandboxInfoFile()`), the survivor
+  check never takes the caller's own PID namespace; what a sandbox does not enforce is reported
+  (`IsolatedProcess::findSandboxEnforcementGaps()`: no seccomp program, no inode cap, an uncapped working directory),
+  an inode-capped `/tmp` comes from the deployment (`IsolatedSandboxSettings::$inodeCappedTmpDirectory`, checked
+  against the mount's `nr_inodes`), `IsolatedSandboxSettings::$requireEnforcedLimits` refuses a sandbox with a gap;
+  `app:untrusted-input:check-runtime` reports `inherited-descriptor-closing` and `process-sandbox` (UNAVAILABLE, never a
+  failure, with the gaps). Host steps: none; a deployment that needs seccomp or the inode cap configures both.
 - change: `SqlDialect::locks(Connection $connection, string $scope = '')` — the default `''` is the active scope
   (`DEFAULT` without one, as before; was `'DEFAULT'`). A dialect implementation that declares `string $scope = 'DEFAULT'`
   stays compatible. Host steps: none.
