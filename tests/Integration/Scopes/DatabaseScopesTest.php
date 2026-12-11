@@ -1,0 +1,314 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\Integration\Scopes;
+
+use DDD\Domain\Base\Entities\LazyLoad\LazyLoadRepo;
+use DDD\Domain\Base\Repo\DB\Database\DatabaseModel;
+use DDD\Domain\Base\Repo\DB\Dialect\Schema\DdlStatements;
+use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry;
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionValues;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeInUseException;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\NoActiveDatabaseScopeException;
+use DDD\Domain\Common\Services\DatabaseSchemaIntrospectionService;
+use DDD\Domain\Common\Services\PostgresSchemaIntrospectionService;
+use DDD\Infrastructure\Libs\Config;
+use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\FixedScopeConnectionProvider;
+use DDD\Tests\Integration\Fixtures\Entities\CounterRows\CounterRow;
+use DDD\Tests\Integration\Fixtures\Repo\DB\CounterRows\DBCounterRow;
+use Doctrine\DBAL\Connection;
+use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
+
+/**
+ * Two database scopes against two databases of one server, switched in one process (multi-tenant workers): reads,
+ * the entity registry and writes stay in the active scope's database; generations have their own connections; named
+ * locks (PostgreSQL) live in the scope's database.
+ *
+ *   DDD_TEST_DRIVER=pdo_mysql DDD_TEST_DB_PORT=… vendor/bin/phpunit -c phpunit.integration.xml tests/Integration/Scopes
+ *   DDD_TEST_DRIVER=pdo_pgsql DDD_TEST_PG_PORT=… vendor/bin/phpunit -c phpunit.integration.xml tests/Integration/Scopes
+ *
+ * The second database (`ddd_test_b`) is created on the throwaway server when missing.
+ */
+class DatabaseScopesTest extends TestCase
+{
+    protected const string TENANT_A = 'TENANT_A';
+    protected const string TENANT_B = 'TENANT_B';
+    protected const string SECOND_DATABASE = 'ddd_test_b';
+
+    protected static ?FixedScopeConnectionProvider $fixedScopeConnectionProvider = null;
+
+    protected static function currentDriver(): ?string
+    {
+        return getenv('DDD_TEST_DRIVER') ?: ($_SERVER['DDD_TEST_DRIVER'] ?? null);
+    }
+
+    protected static function isPostgres(): bool
+    {
+        return static::currentDriver() === 'pdo_pgsql';
+    }
+
+    public static function setUpBeforeClass(): void
+    {
+        if (!in_array(static::currentDriver(), ['pdo_mysql', 'pdo_pgsql'], true)) {
+            return;
+        }
+        (new ReflectionProperty(LazyLoadRepo::class, 'defaultRepoType'))->setValue(null, LazyLoadRepo::DB);
+        static::createSecondDatabase();
+        static::registerScopes();
+        foreach ([self::TENANT_A, self::TENANT_B] as $scope) {
+            EntityManagerFactory::setActiveScope($scope);
+            static::createCounterRowsTable(EntityManagerFactory::getInstance()->getConnection());
+        }
+        EntityManagerFactory::setActiveScope(null);
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        if (!in_array(static::currentDriver(), ['pdo_mysql', 'pdo_pgsql'], true)) {
+            return;
+        }
+        static::registerScopes();
+        foreach ([self::TENANT_A, self::TENANT_B] as $scope) {
+            EntityManagerFactory::setActiveScope($scope);
+            $connection = EntityManagerFactory::getInstance()->getConnection();
+            $connection->executeStatement('DROP TABLE IF EXISTS ' . EntityManagerFactory::getDialect()->quote('CounterRows'));
+            EntityManagerFactory::setActiveScope(null);
+            EntityManagerFactory::closeScope($scope);
+        }
+        EntityManagerFactory::setScopeConnectionProvider(null);
+    }
+
+    protected function setUp(): void
+    {
+        if (!in_array(static::currentDriver(), ['pdo_mysql', 'pdo_pgsql'], true)) {
+            $this->markTestSkipped('Integration suite: start the throwaway databases and set DDD_TEST_DRIVER=pdo_mysql|pdo_pgsql');
+        }
+        static::registerScopes();
+        foreach ([self::TENANT_A, self::TENANT_B] as $scope) {
+            EntityManagerFactory::setActiveScope($scope);
+            EntityManagerFactory::getInstance()->getConnection()->executeStatement(
+                'DELETE FROM ' . EntityManagerFactory::getDialect()->quote('CounterRows')
+            );
+            EntityManagerFactory::getInstance()->clear();
+        }
+        EntityManagerFactory::setActiveScope(null);
+    }
+
+    protected function tearDown(): void
+    {
+        EntityManagerFactory::setActiveScope(null);
+        Config::overrideSettingForTest(EntityManagerFactory::REQUIRE_ACTIVE_SCOPE_SETTING, false);
+    }
+
+    public function testTheSameIdReadsTheRowOfTheActiveScopeAndTheRegistryKeepsThemApart(): void
+    {
+        $this->insertCounterRow(self::TENANT_A, 1, 'row of tenant a');
+        $this->insertCounterRow(self::TENANT_B, 1, 'row of tenant b');
+
+        EntityManagerFactory::setActiveScope(self::TENANT_A);
+        $this->assertSame('row of tenant a', (new DBCounterRow())->find(1)->label);
+        $this->assertNotEmpty($this->readRegistryIndexes(), 'precondition: the row is in the entity registry');
+
+        EntityManagerFactory::setActiveScope(self::TENANT_B);
+        $this->assertSame('row of tenant b', (new DBCounterRow())->find(1)->label);
+        $this->assertNotSame(
+            EntityManagerFactory::getInstance(self::TENANT_A),
+            EntityManagerFactory::getInstance(self::TENANT_B),
+            'one unit of work per scope'
+        );
+
+        // back to A: the registry was emptied on the switch, the row comes from A's database
+        EntityManagerFactory::setActiveScope(self::TENANT_A);
+        $this->assertSame('row of tenant a', (new DBCounterRow())->find(1)->label);
+    }
+
+    public function testAWriteLandsInTheActiveScopesDatabase(): void
+    {
+        EntityManagerFactory::setActiveScope(self::TENANT_B);
+        $counterRow = new CounterRow();
+        $counterRow->businessKey = 'written-in-b';
+        $counterRow->counter = 1;
+        $counterRow->update();
+
+        $this->assertSame(0, $this->countCounterRows(self::TENANT_A));
+        $this->assertSame(1, $this->countCounterRows(self::TENANT_B));
+    }
+
+    public function testTheSchemaMemoFollowsTheActiveScope(): void
+    {
+        $extraTableName = 'OnlyInTenantB';
+        EntityManagerFactory::setActiveScope(self::TENANT_B);
+        $connectionOfB = EntityManagerFactory::getInstance()->getConnection();
+        $connectionOfB->executeStatement('CREATE TABLE IF NOT EXISTS ' . EntityManagerFactory::getDialect()->quote($extraTableName) . ' (id INT)');
+        try {
+            $introspectionService = static::isPostgres()
+                ? new PostgresSchemaIntrospectionService()
+                : new DatabaseSchemaIntrospectionService();
+            EntityManagerFactory::setActiveScope(self::TENANT_A);
+            $this->assertNotContains($extraTableName, $introspectionService->getLiveTableNames());
+            EntityManagerFactory::setActiveScope(self::TENANT_B);
+            $this->assertContains($extraTableName, $introspectionService->getLiveTableNames());
+        } finally {
+            $connectionOfB->executeStatement('DROP TABLE IF EXISTS ' . EntityManagerFactory::getDialect()->quote($extraTableName));
+        }
+    }
+
+    public function testAGenerationHasItsOwnConnectionAndIsClosedOnlyOutsideATransaction(): void
+    {
+        EntityManagerFactory::setActiveScope(self::TENANT_A, 'g1');
+        $entityManagerOfG1 = EntityManagerFactory::getInstance();
+        $this->assertSame(0, (int)$entityManagerOfG1->getConnection()->fetchOne('SELECT COUNT(*) FROM ' . EntityManagerFactory::getDialect()->quote('CounterRows')));
+        EntityManagerFactory::setActiveScope(self::TENANT_A, 'g2');
+        $entityManagerOfG2 = EntityManagerFactory::getInstance();
+        $this->assertNotSame($entityManagerOfG1, $entityManagerOfG2);
+
+        $entityManagerOfG2->getConnection()->beginTransaction();
+        try {
+            EntityManagerFactory::closeScope(self::TENANT_A, 'g2');
+            $this->fail('a scope inside a transaction is not closed');
+        } catch (DatabaseScopeInUseException) {
+        } finally {
+            $entityManagerOfG2->getConnection()->rollBack();
+        }
+
+        EntityManagerFactory::closeScope(self::TENANT_A, 'g1');
+        $this->assertFalse($entityManagerOfG1->getConnection()->isConnected());
+        $this->assertTrue($entityManagerOfG2->getConnection()->isConnected(), 'the other generation stays open');
+        EntityManagerFactory::closeScope(self::TENANT_A, 'g2');
+    }
+
+    public function testARequiredScopeRefusesAnAccessWithoutOne(): void
+    {
+        Config::overrideSettingForTest(EntityManagerFactory::REQUIRE_ACTIVE_SCOPE_SETTING, true);
+        $this->expectException(NoActiveDatabaseScopeException::class);
+        (new DBCounterRow())->find(1);
+    }
+
+    public function testNamedLocksLiveInTheScopesOwnDatabase(): void
+    {
+        if (!static::isPostgres()) {
+            $this->markTestSkipped('MariaDB named locks (GET_LOCK) are server-wide, not per database: one server per tenant or distinct names');
+        }
+        $lockName = 'ddd_it_scope_lock_' . bin2hex(random_bytes(4));
+        EntityManagerFactory::setActiveScope(self::TENANT_A);
+        $lockServiceOfA = EntityManagerFactory::getDialect()->locks(EntityManagerFactory::getInstance()->getConnection());
+        EntityManagerFactory::setActiveScope(self::TENANT_B);
+        $lockServiceOfB = EntityManagerFactory::getDialect()->locks(EntityManagerFactory::getInstance()->getConnection());
+        $this->assertNotSame($lockServiceOfA, $lockServiceOfB);
+
+        $this->assertTrue($lockServiceOfA->acquire($lockName, 1));
+        try {
+            $this->assertTrue($lockServiceOfB->acquire($lockName, 1), 'the same name in another database is another lock');
+            $advisoryLockDatabases = EntityManagerFactory::getInstance(self::TENANT_A)->getConnection()->fetchFirstColumn(
+                "SELECT d.datname FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE l.locktype = 'advisory' ORDER BY 1"
+            );
+            $this->assertSame(['ddd_test', self::SECOND_DATABASE], $advisoryLockDatabases);
+            try {
+                EntityManagerFactory::closeScope(self::TENANT_B);
+                $this->fail('a scope holding a named lock is not closed');
+            } catch (DatabaseScopeInUseException) {
+            }
+            $lockServiceOfB->release($lockName);
+        } finally {
+            $lockServiceOfA->release($lockName);
+        }
+    }
+
+    protected static function registerScopes(): void
+    {
+        $driver = (string)static::currentDriver();
+        $connectionValuesByScopeKey = [];
+        foreach ([self::TENANT_A => $_ENV['PLATFORM_DB_DEFAULT_DATABASE'], self::TENANT_B => self::SECOND_DATABASE] as $scope => $database) {
+            foreach ([null, 'g1', 'g2'] as $generation) {
+                $connectionValues = new DatabaseScopeConnectionValues();
+                $connectionValues->host = $_ENV['PLATFORM_DB_DEFAULT_HOST'];
+                $connectionValues->port = (int)$_ENV['PLATFORM_DB_DEFAULT_PORT'];
+                $connectionValues->database = $database;
+                $connectionValues->user = $_ENV['PLATFORM_DB_DEFAULT_USER'];
+                $connectionValues->password = $_ENV['PLATFORM_DB_DEFAULT_PASSWORD'];
+                $connectionValues->driver = $driver;
+                $connectionValues->serverVersion = $_ENV['PLATFORM_DB_DEFAULT_SERVER_VERSION'];
+                $connectionValues->generation = $generation;
+                if ($driver === 'pdo_pgsql') {
+                    $connectionValues->directHost = $_ENV['PLATFORM_DB_DEFAULT_DIRECT_HOST'];
+                    $connectionValues->directPort = (int)$_ENV['PLATFORM_DB_DEFAULT_DIRECT_PORT'];
+                }
+                $connectionValuesByScopeKey[$generation === null ? $scope : $scope . '@' . $generation] = $connectionValues;
+            }
+            Config::overrideSettingForTest("Base.Database.scopes.$scope.doctrineProxyGenerationMode", 'AUTOGENERATE_EVAL');
+            if ($driver !== 'pdo_pgsql') {
+                Config::overrideSettingForTest("Base.Database.scopes.$scope.charset", 'utf8mb4');
+            }
+        }
+        static::$fixedScopeConnectionProvider = new FixedScopeConnectionProvider($connectionValuesByScopeKey);
+        EntityManagerFactory::setScopeConnectionProvider(static::$fixedScopeConnectionProvider);
+    }
+
+    protected static function createSecondDatabase(): void
+    {
+        $defaultConnection = EntityManagerFactory::getInstance(EntityManagerFactory::SCOPE_DEFAULT)->getConnection();
+        if (static::isPostgres()) {
+            $exists = $defaultConnection->fetchOne('SELECT 1 FROM pg_database WHERE datname = ?', [self::SECOND_DATABASE]);
+            if ($exists === false) {
+                $defaultConnection->executeStatement('CREATE DATABASE ' . self::SECOND_DATABASE);
+            }
+            return;
+        }
+        $defaultConnection->executeStatement('CREATE DATABASE IF NOT EXISTS ' . self::SECOND_DATABASE . ' CHARACTER SET utf8mb4');
+    }
+
+    protected static function createCounterRowsTable(Connection $connection): void
+    {
+        $dialect = EntityManagerFactory::getDialect();
+        $databaseModel = DatabaseModel::fromEntityClass(CounterRow::class);
+        $connection->executeStatement('DROP TABLE IF EXISTS ' . $dialect->quote($databaseModel->sqlTableName));
+        if (static::isPostgres()) {
+            $renderer = $dialect->ddlRenderer();
+            foreach ($renderer->ensure() as $statement) {
+                $connection->executeStatement($statement->sql);
+            }
+            $statements = [];
+            foreach ($renderer->renderCreate($databaseModel) as $statement) {
+                $statements[] = $statement;
+            }
+            foreach (DdlStatements::fromStatements(...$statements)->sortedByPhase() as $statement) {
+                $connection->executeStatement($statement->sql);
+            }
+            return;
+        }
+        $sqlWithoutComments = (string)preg_replace('/^\s*#.*$/m', '', $databaseModel->getSql());
+        foreach (preg_split('/;\s*$/m', $sqlWithoutComments) ?: [] as $statement) {
+            if (trim($statement) !== '') {
+                $connection->executeStatement(trim($statement));
+            }
+        }
+    }
+
+    protected function insertCounterRow(string $scope, int $id, string $label): void
+    {
+        $connection = EntityManagerFactory::getInstance($scope)->getConnection();
+        $dialect = EntityManagerFactory::getDialect($scope);
+        $connection->executeStatement(
+            'INSERT INTO ' . $dialect->quote('CounterRows') . ' (' . $dialect->quote('id') . ', ' . $dialect->quote('businessKey')
+            . ', ' . $dialect->quote('label') . ', ' . $dialect->quote('counter') . ', ' . $dialect->quote('keptValue')
+            . ', ' . $dialect->quote('isActive') . ', ' . $dialect->quote('displayOrder') . ') VALUES (?, ?, ?, 0, 0, ?, 0)',
+            [$id, 'key-' . $id, $label, static::isPostgres() ? 'true' : 1]
+        );
+    }
+
+    protected function countCounterRows(string $scope): int
+    {
+        return (int)EntityManagerFactory::getInstance($scope)->getConnection()->fetchOne(
+            'SELECT COUNT(*) FROM ' . EntityManagerFactory::getDialect($scope)->quote('CounterRows')
+        );
+    }
+
+    /** @return string[] */
+    protected function readRegistryIndexes(): array
+    {
+        return array_keys((array)(new ReflectionProperty(DoctrineEntityRegistry::class, 'entityRegistry'))->getValue());
+    }
+}

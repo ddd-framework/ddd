@@ -63,6 +63,9 @@ class IssuesLogService
     /** @var RouterInterface */
     protected RouterInterface $router;
 
+    /** @var string[] Context values every logged issue carries, by name ({@see self::setContextValue()}) */
+    protected array $contextValuesByName = [];
+
     /** @var string Constant used to indicate whether the current request is via HTTP. */
     public const string LOG_MESSAGE_SECTION_HTTP = 'HTTP';
 
@@ -759,6 +762,32 @@ class IssuesLogService
      * @param array $context The original context array to enrich.
      * @return array The enriched context array with additional metadata.
      */
+    /**
+     * Sets a value every issue logged from now on carries in its context (a process serving several tenants sets the
+     * tenant it works for), or removes it with null. The explicit context of a log call wins over it; it wins over the
+     * values the service adds itself. Process state: set it again (or to null) whenever what it describes changes.
+     *
+     * @param string $name The context key
+     * @param string|null $value The value; null removes the key
+     * @return void
+     */
+    public function setContextValue(string $name, ?string $value): void
+    {
+        if ($value === null) {
+            unset($this->contextValuesByName[$name]);
+            return;
+        }
+        $this->contextValuesByName[$name] = $value;
+    }
+
+    /**
+     * @return string[] The values set with {@see self::setContextValue()}, by name
+     */
+    public function getContextValues(): array
+    {
+        return $this->contextValuesByName;
+    }
+
     protected function enrichContext(array $context): array
     {
         $appEnv = Config::getEnv('APP_ENV');
@@ -825,7 +854,7 @@ class IssuesLogService
         } catch (Throwable) {
         }
 
-        return array_merge($baseContext, $context);
+        return array_merge($baseContext, $this->contextValuesByName, $context);
     }
 
     /**

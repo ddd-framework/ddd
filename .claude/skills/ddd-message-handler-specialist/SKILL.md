@@ -1,6 +1,6 @@
 ---
 name: ddd-message-handler-specialist
-description: "Symfony Messenger in mgamadeus/ddd, from an async job to its workers. Covers AppMessage and slim AppMessageHandler pairs, the bool async pattern, auth context, fresh worker state per message, the workspace-origin guard, transports and routing, supervisor consumers, worker recycling limits, the worker list (workers.yaml) and worker monitoring with app:workers:* commands (check, list, overview, transport, history, processes, runs, queues, stats, sample, restart), WorkersOverviewService, admin endpoints and screen guide, and recording a run (MessageDispatchCapture, RecordedRunMessageQueue, the write-statement audit). Use when adding an async job, wiring a transport or consumer, messages wait and nothing consumes them, workers crash-loop or run stale config, state leaks between messages, a message refused for another workspace, which message fails or is slow, restarting workers, a process shows LOST, SILENT or BUSY, building a workers admin screen, or capturing and replaying dispatches or database writes."
+description: "Symfony Messenger in mgamadeus/ddd. Covers AppMessage and slim AppMessageHandler pairs, the bool async pattern, auth context, fresh worker state per message, the workspace-origin guard, transports and routing, supervisor consumers, worker recycling limits, the worker list (workers.yaml) and worker monitoring with app:workers:* commands (check, list, overview, transport, history, processes, runs, queues, stats, sample, restart), WorkersOverviewService, admin endpoints and screen guide, and recording a run (MessageDispatchCapture, RecordedRunMessageQueue, the write-statement audit). Use when adding an async job, a worker switches tenant databases, wiring a transport or consumer, messages wait and nothing consumes them, workers crash-loop or run stale config, state leaks between messages, a message refused for another workspace, which message fails or is slow, restarting workers, a process shows LOST, SILENT or BUSY, building a workers admin screen, or capturing and replaying dispatches or database writes."
 metadata:
   author: mgamadeus
   version: "2.2.0"
@@ -35,6 +35,8 @@ write or run anything.
 - **After a code or transport change: `cache:clear` before the workers restart.** A `--no-debug` worker does not
   rebuild its container.
 - **The framework observes workers and asks for a restart.** It never starts, stops or scales a process.
+- **A worker that switches database scopes** (one database per tenant) gets a fail-closed reset on every switch
+  (`WorkerStateReset`; a failed part stops the job), and runs without the worker monitoring.
 - **The monitoring is off by default** (`Common.Workers` `enabled`) and needs its four tables and
   the sampler every minute.
 - Never `private`; services from the container, never cached in a property.
@@ -44,7 +46,7 @@ write or run anything.
 | Task or symptom | Read |
 |---|---|
 | Write a message, a handler, the service method; checklist | [references/writing-messages-and-handlers.md](references/writing-messages-and-handlers.md) |
-| State leaks between messages, stale reads in a worker, own state to reset, a message refused for another workspace, a missing workspace vhost, `app:process-cli-message` | [references/worker-state-and-workspace-origin.md](references/worker-state-and-workspace-origin.md) |
+| State leaks between messages, stale reads in a worker, own state to reset, a worker switching tenant databases (fail-closed reset), a message refused for another workspace, a missing workspace vhost, `app:process-cli-message` | [references/worker-state-and-workspace-origin.md](references/worker-state-and-workspace-origin.md) |
 | Add a transport and routing, a supervisor consumer, the stale-container trap, own cache dir for a worker pool | [references/transports-routing-and-consumers.md](references/transports-routing-and-consumers.md) |
 | `workers.yaml` keys, `app:workers:check` codes, `--limit` / `--time-limit` / `--memory-limit`, `busySilentSeconds` | [references/worker-list-and-limits.md](references/worker-list-and-limits.md) |
 | Switch the monitoring on, its settings, what is stored, transport and process states, `WorkersOverviewService`, the admin controller | [references/monitoring-and-settings.md](references/monitoring-and-settings.md) |

@@ -8,22 +8,63 @@ namespace DDD\Domain\Base\Repo\DB\Doctrine;
 use DDD\Domain\Base\Repo\DB\Dialect\DatabaseConfigurationException;
 use DDD\Domain\Base\Repo\DB\Dialect\DialectResolver;
 use DDD\Domain\Base\Repo\DB\Dialect\Guard\UnreleasedCodeGuard;
+use DDD\Domain\Base\Repo\DB\Dialect\PostgresDialect;
+use DDD\Domain\Base\Repo\DB\Dialect\Postgres\PdoPgSqlDriver;
 use DDD\Domain\Base\Repo\DB\Dialect\SqlDialect;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionProviderInterface;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionValues;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeInUseException;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\NoActiveDatabaseScopeException;
+use DDD\Domain\Base\Repo\Virtual\VirtualEntityRegistry;
+use DDD\Domain\Common\Services\CacheScopeInvalidationsService;
+use DDD\Domain\Common\Services\EncryptionScopesService;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Libs\Config;
+use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
+use DDD\Infrastructure\Traits\Serializer\SerializerRegistry;
 use Doctrine\Common\Proxy\AbstractProxyFactory;
 use Doctrine\ORM\ORMSetup;
-
+use InvalidArgumentException;
 use RuntimeException;
 
+/**
+ * The entity managers of the database scopes of this process, one per scope key (the scope, or `<scope>@<generation>`).
+ *
+ * **Active scope.** Without arguments every method works on the ACTIVE scope ({@see self::setActiveScope()}), else on
+ * {@see self::SCOPE_DEFAULT} — a process that never sets a scope behaves exactly as before. A process that serves one
+ * database per tenant switches the active scope (and its generation) before it touches a tenant's data; with the setting
+ * `Base.Database.requireActiveScope` true a database access without an active scope, or on `DEFAULT`, throws
+ * {@see NoActiveDatabaseScopeException}. A switch empties the process caches that hold rows of the previous scope
+ * ({@see self::clearScopeBoundProcessCaches()}).
+ *
+ * **Connection values.** A {@see DatabaseScopeConnectionProviderInterface} ({@see self::setScopeConnectionProvider()})
+ * answers host, credentials and the rest of a scope before the environment is read; values of a generation come from it
+ * only. {@see self::closeScope()} drops a scope's (or generation's) entity manager, connection, dialect and lock
+ * connection.
+ */
 class EntityManagerFactory
 {
-    /** @var DoctrineEntityManager[] */
+    /** @var DoctrineEntityManager[] By scope key ({@see self::buildScopeKey()}) */
     protected static array $instances = [];
 
-    /** @var SqlDialect[] Resolved in create(); getDialect() falls back to DialectResolver::forConnection() */
+    /** @var SqlDialect[] By scope key; resolved in create(); getDialect() falls back to DialectResolver::forConnection() */
     protected static array $dialects = [];
+
+    /** @var string|null The active scope; null = none set ({@see self::SCOPE_DEFAULT} is used unless one is required) */
+    protected static ?string $activeScope = null;
+
+    /** @var string|null The generation of the active scope's connection values; null = none */
+    protected static ?string $activeScopeGeneration = null;
+
+    /** @var DatabaseScopeConnectionProviderInterface|null Answers connection values before the environment */
+    protected static ?DatabaseScopeConnectionProviderInterface $scopeConnectionProvider = null;
+
+    /** @var string The setting that makes an active scope mandatory for every database access */
+    public const string REQUIRE_ACTIVE_SCOPE_SETTING = 'Base.Database.requireActiveScope';
+
+    /** @var string Separates scope and generation in a scope key */
+    public const string SCOPE_KEY_GENERATION_SEPARATOR = '@';
 
     public const string SCOPE_DEFAULT = 'DEFAULT';
 
@@ -47,48 +88,246 @@ class EntityManagerFactory
      *   statement. Outside one, a failed ping recreates the entity manager (any DBAL exception: ProxySQL / failover
      *   errors arrive as plain driver exceptions), so a long CLI command survives a failover.
      *
-     * @param string $scope Connection scope, e.g. self::SCOPE_DEFAULT
+     * @param string|null $scope Connection scope, e.g. self::SCOPE_DEFAULT; null = the active scope
      * @return DoctrineEntityManager
+     * @throws NoActiveDatabaseScopeException An active scope is required and none is set, or the scope is DEFAULT
      */
     public static function getInstance(
-        string $scope = self::SCOPE_DEFAULT
+        ?string $scope = null
     ): DoctrineEntityManager {
-        if (!isset(self::$instances[$scope])) {
-            self::create($scope);
+        $scope = static::resolveScope($scope);
+        $generation = static::getGenerationOfScope($scope);
+        $scopeKey = static::buildScopeKey($scope, $generation);
+        if (!isset(self::$instances[$scopeKey])) {
+            self::create($scope, $generation);
         }
-        if (!self::$instances[$scope]->isOpen()) {
-            if (self::$instances[$scope]->getConnection()->isTransactionActive()) {
-                self::rebuildOnSameConnection($scope);
+        if (!self::$instances[$scopeKey]->isOpen()) {
+            if (self::$instances[$scopeKey]->getConnection()->isTransactionActive()) {
+                self::rebuildOnSameConnection($scopeKey);
             } else {
-                self::create($scope);
+                self::create($scope, $generation);
             }
         }
         // Unthrottled transaction-state desync heal (DBAL nesting counter vs native PDO inTransaction) —
         // MUST run before/independent of the throttled ping below: the SELECT-1 ping succeeds on a desynced
         // connection and would never detect it. See DoctrineEntityManager::healDesyncedTransactionState().
-        self::$instances[$scope]->healDesyncedTransactionState();
-        if (self::$instances[$scope]->getConnection()->isTransactionActive()) {
-            return self::$instances[$scope];
+        self::$instances[$scopeKey]->healDesyncedTransactionState();
+        if (self::$instances[$scopeKey]->getConnection()->isTransactionActive()) {
+            return self::$instances[$scopeKey];
         }
         // Check if the connection is still pingable
-        if (!self::$instances[$scope]->isConnectionActive()) {
-            self::create($scope);
+        if (!self::$instances[$scopeKey]->isConnectionActive()) {
+            self::create($scope, $generation);
         }
 
-        return self::$instances[$scope];
+        return self::$instances[$scopeKey];
+    }
+
+    /**
+     * Switches the active scope (and the generation of its connection values). Every later call without a scope works
+     * on it: repositories, query builders, the dialect, named locks. When the scope key changes, the process caches
+     * that hold rows or objects of the previous scope are emptied ({@see self::clearScopeBoundProcessCaches()}); the
+     * entity managers of other scopes stay open (each keeps its own unit of work). null = no active scope again.
+     *
+     * The full fail-closed reset of a worker between two tenants is
+     * {@see \DDD\Symfony\Messenger\WorkerStateReset::resetForScopeChange()}; this method switches only the scope.
+     *
+     * @param string|null $scope The scope; null = none
+     * @param string|null $generation The generation of the scope's connection values ({@see DatabaseScopeConnectionValues::$generation})
+     * @return void
+     * @throws InvalidArgumentException A generation without a scope, or an empty scope or generation
+     */
+    public static function setActiveScope(?string $scope, ?string $generation = null): void
+    {
+        if ($scope === null && $generation !== null) {
+            throw new InvalidArgumentException('A database scope generation needs a scope.');
+        }
+        if ($scope === '' || $generation === '') {
+            throw new InvalidArgumentException('A database scope and its generation are non-empty names.');
+        }
+        if ($scope !== null && str_contains($scope, self::SCOPE_KEY_GENERATION_SEPARATOR)) {
+            throw new InvalidArgumentException('A database scope name contains no "' . self::SCOPE_KEY_GENERATION_SEPARATOR . '".');
+        }
+        $previousScopeKey = static::getActiveScopeKey();
+        self::$activeScope = $scope;
+        self::$activeScopeGeneration = $generation;
+        if (static::getActiveScopeKey() !== $previousScopeKey) {
+            static::clearScopeBoundProcessCaches();
+        }
+    }
+
+    /** The active scope; null = none set */
+    public static function getActiveScope(): ?string
+    {
+        return self::$activeScope;
+    }
+
+    /** The generation of the active scope; null = none */
+    public static function getActiveScopeGeneration(): ?string
+    {
+        return self::$activeScopeGeneration;
+    }
+
+    /**
+     * The key of the active scope and generation ({@see self::buildScopeKey()}); null when no scope is active. Process
+     * caches that hold data of a scope put it in their keys (an empty prefix when null, so a process without scopes
+     * keeps its keys).
+     */
+    public static function getActiveScopeKey(): ?string
+    {
+        return self::$activeScope === null ? null : static::buildScopeKey(self::$activeScope, self::$activeScopeGeneration);
+    }
+
+    /**
+     * The prefix process caches put in front of their keys: empty without an active scope (keys stay as they were),
+     * else `<scope key>|`.
+     */
+    public static function getActiveScopeCacheKeyPrefix(): string
+    {
+        $activeScopeKey = static::getActiveScopeKey();
+        return $activeScopeKey === null ? '' : $activeScopeKey . '|';
+    }
+
+    /** `<scope>` without a generation, else `<scope>@<generation>` */
+    public static function buildScopeKey(string $scope, ?string $generation = null): string
+    {
+        return $generation === null ? $scope : $scope . self::SCOPE_KEY_GENERATION_SEPARATOR . $generation;
+    }
+
+    /** Whether the setting `Base.Database.requireActiveScope` is true: every database access needs an active scope */
+    public static function isActiveScopeRequired(): bool
+    {
+        return (bool)Config::getSetting(self::REQUIRE_ACTIVE_SCOPE_SETTING);
+    }
+
+    /**
+     * The scope a call works on: the given one, else the active one, else {@see self::SCOPE_DEFAULT}.
+     *
+     * @throws NoActiveDatabaseScopeException An active scope is required and none is given or active, or the scope is DEFAULT
+     */
+    public static function resolveScope(?string $scope = null): string
+    {
+        $resolvedScope = $scope ?? self::$activeScope;
+        if ($resolvedScope === null) {
+            if (static::isActiveScopeRequired()) {
+                throw new NoActiveDatabaseScopeException(
+                    'No database scope is active, and this process requires one (setting ' . self::REQUIRE_ACTIVE_SCOPE_SETTING
+                    . '): switch to the scope of the data first (EntityManagerFactory::setActiveScope()).'
+                );
+            }
+            return self::SCOPE_DEFAULT;
+        }
+        if ($resolvedScope === self::SCOPE_DEFAULT && static::isActiveScopeRequired()) {
+            throw new NoActiveDatabaseScopeException(
+                'The database scope ' . self::SCOPE_DEFAULT . ' is refused in this process (setting '
+                . self::REQUIRE_ACTIVE_SCOPE_SETTING . '): every access names the scope of its data.'
+            );
+        }
+        return $resolvedScope;
+    }
+
+    /** The generation a scope is used with: the active generation for the active scope, none for any other scope */
+    public static function getGenerationOfScope(string $scope): ?string
+    {
+        return $scope === self::$activeScope ? self::$activeScopeGeneration : null;
+    }
+
+    /** Registers (or with null removes) the provider asked for connection values before the environment */
+    public static function setScopeConnectionProvider(?DatabaseScopeConnectionProviderInterface $scopeConnectionProvider): void
+    {
+        self::$scopeConnectionProvider = $scopeConnectionProvider;
+    }
+
+    public static function getScopeConnectionProvider(): ?DatabaseScopeConnectionProviderInterface
+    {
+        return self::$scopeConnectionProvider;
+    }
+
+    /**
+     * The provider's connection values of a scope; null without a provider or when it does not know the scope.
+     *
+     * @throws DatabaseConfigurationException A generation is asked for and the provider does not answer it
+     */
+    public static function getScopeConnectionValues(string $scope, ?string $generation = null): ?DatabaseScopeConnectionValues
+    {
+        $databaseScopeConnectionValues = self::$scopeConnectionProvider?->getConnectionValues($scope, $generation);
+        if ($databaseScopeConnectionValues === null && $generation !== null) {
+            throw new DatabaseConfigurationException(sprintf(
+                'The database scope %s has no connection values for its generation %s: values of a generation come from '
+                . 'the scope connection provider only, never from the environment.',
+                $scope,
+                $generation
+            ));
+        }
+        return $databaseScopeConnectionValues;
+    }
+
+    /**
+     * Drops a scope's (or one generation's) entity manager and connection, its dialect and, on PostgreSQL, its named
+     * lock connection; when it is the active scope key, also the process caches of that scope. Run when a generation is
+     * retired or an idle scope is let go. The next use opens everything anew.
+     *
+     * @param string $scope The scope
+     * @param string|null $generation Its generation; null = the scope without a generation
+     * @return void
+     * @throws DatabaseScopeInUseException The connection is inside a transaction, or a named lock is held on the scope
+     */
+    public static function closeScope(string $scope, ?string $generation = null): void
+    {
+        $scopeKey = static::buildScopeKey($scope, $generation);
+        $entityManager = self::$instances[$scopeKey] ?? null;
+        if ($entityManager !== null && $entityManager->getConnection()->isTransactionActive()) {
+            throw new DatabaseScopeInUseException(
+                "The database scope $scopeKey is inside a transaction: commit or roll it back before closing the scope."
+            );
+        }
+        $postgresDialect = DialectResolver::forDriver('pdo_pgsql');
+        if ($postgresDialect instanceof PostgresDialect) {
+            if ($postgresDialect->isHoldingLocksOfScopeKey($scopeKey)) {
+                throw new DatabaseScopeInUseException(
+                    "The database scope $scopeKey holds a named lock: release it before closing the scope."
+                );
+            }
+            $postgresDialect->closeLockServiceOfScopeKey($scopeKey);
+        }
+        if ($entityManager !== null) {
+            $entityManager->clear();
+            $entityManager->getConnection()->close();
+        }
+        unset(self::$instances[$scopeKey], self::$dialects[$scopeKey]);
+        if ($scopeKey === static::getActiveScopeKey()) {
+            static::clearScopeBoundProcessCaches();
+        }
+    }
+
+    /**
+     * Empties the process caches that hold rows or objects of one scope: both entity registries and the serializer's
+     * instance caches (an entity by class and id would otherwise come back across scopes). The unit of work needs no
+     * clearing: every scope has its own entity manager.
+     */
+    public static function clearScopeBoundProcessCaches(): void
+    {
+        DoctrineEntityRegistry::clear();
+        VirtualEntityRegistry::clear();
+        SerializerRegistry::clearSetPropertiesFromObjectCache();
+        SerializerRegistry::clearToObjectCache();
+        // rows of the previous scope's database: its signed-in accounts, cache-scope invalidations, scope passwords
+        AuthService::clearAuthenticatedAccounts();
+        CacheScopeInvalidationsService::resetSnapshotStatics();
+        EncryptionScopesService::clearEncryptionScopePasswordCache();
     }
 
     /**
      * Replaces a closed entity manager by a new one on the same connection, configuration and event manager, so the
      * connection's open transaction stays the one the caller commits or rolls back.
      *
-     * @param string $scope Connection scope
+     * @param string $scopeKey Scope key ({@see self::buildScopeKey()})
      * @return void
      */
-    protected static function rebuildOnSameConnection(string $scope): void
+    protected static function rebuildOnSameConnection(string $scopeKey): void
     {
-        $closedEntityManager = self::$instances[$scope];
-        self::$instances[$scope] = new DoctrineEntityManager(
+        $closedEntityManager = self::$instances[$scopeKey];
+        self::$instances[$scopeKey] = new DoctrineEntityManager(
             $closedEntityManager->getConnection(),
             $closedEntityManager->getConfiguration(),
             $closedEntityManager->getEventManager()
@@ -96,7 +335,8 @@ class EntityManagerFactory
     }
 
     /**
-     * The scopes that have an entity manager in this process — never creates one.
+     * The scope keys that have an entity manager in this process — never creates one. A scope without a generation is
+     * its own key ({@see self::buildScopeKey()}).
      *
      * @return string[]
      */
@@ -108,12 +348,15 @@ class EntityManagerFactory
     /**
      * The entity manager of a scope if this process has one, without creating, healing or pinging it.
      *
-     * @param string $scope Connection scope
+     * @param string $scope Connection scope or scope key ({@see self::getInstantiatedScopes()}); a scope name is looked
+     *     up with the generation it is used with ({@see self::getGenerationOfScope()})
      * @return DoctrineEntityManager|null
      */
     public static function getExistingInstance(string $scope): ?DoctrineEntityManager
     {
-        return self::$instances[$scope] ?? null;
+        return self::$instances[$scope]
+            ?? self::$instances[static::buildScopeKey($scope, static::getGenerationOfScope($scope))]
+            ?? null;
     }
 
     /**
@@ -170,21 +413,52 @@ class EntityManagerFactory
     /**
      * The connection of a scope: driver and charset are settings (`Base.Database.scopes.<SCOPE>.driver` / `.charset`),
      * host, port, database and server version platform values, user and password secrets
-     * (`PLATFORM_DB_<SCOPE>_*`, {@see self::getEnvName()}).
+     * (`PLATFORM_DB_<SCOPE>_*`, {@see self::getEnvName()}). A {@see DatabaseScopeConnectionProviderInterface} that
+     * knows the scope answers host, port, database, user, password and server version instead of the environment, and
+     * the driver when it names one. Connect timeout (PostgreSQL): the provider's, else the setting
+     * `Base.Database.scopes.<SCOPE>.connectTimeoutSeconds`, else the driver's default; `tcpUserTimeoutMilliseconds` only
+     * where the setting is set.
+     *
+     * @throws DatabaseConfigurationException A generation without values from the provider
      */
-    protected static function getDBConfigForScope(string $scope = self::SCOPE_DEFAULT): array
+    protected static function getDBConfigForScope(string $scope = self::SCOPE_DEFAULT, ?string $generation = null): array
     {
-        $config = [
-            'driver' => Config::getSetting("Base.Database.scopes.{$scope}.driver"),
-            'host' => Config::getEnv(self::getEnvName($scope, 'HOST')),
-            'user' => Config::getEnv(self::getEnvName($scope, 'USER')),
-            'password' => Config::getEnv(self::getEnvName($scope, 'PASSWORD')),
-            'dbname' => Config::getEnv(self::getEnvName($scope, 'DATABASE')),
-            'server_version' => Config::getEnv(self::getEnvName($scope, 'SERVER_VERSION')),
-            'charset' => Config::getSetting("Base.Database.scopes.{$scope}.charset"),
-        ];
-        if (Config::getEnv(self::getEnvName($scope, 'PORT'))) {
-            $config ['port'] = Config::getEnv(self::getEnvName($scope, 'PORT'));
+        $databaseScopeConnectionValues = static::getScopeConnectionValues($scope, $generation);
+        if ($databaseScopeConnectionValues !== null) {
+            $config = [
+                'driver' => $databaseScopeConnectionValues->driver ?? Config::getSetting("Base.Database.scopes.{$scope}.driver"),
+                'host' => $databaseScopeConnectionValues->host,
+                'user' => $databaseScopeConnectionValues->user,
+                'password' => $databaseScopeConnectionValues->password,
+                'dbname' => $databaseScopeConnectionValues->database,
+                'server_version' => $databaseScopeConnectionValues->serverVersion ?? Config::getEnv(self::getEnvName($scope, 'SERVER_VERSION')),
+                'charset' => Config::getSetting("Base.Database.scopes.{$scope}.charset"),
+            ];
+            if ($databaseScopeConnectionValues->port !== null) {
+                $config['port'] = $databaseScopeConnectionValues->port;
+            }
+        } else {
+            $config = [
+                'driver' => Config::getSetting("Base.Database.scopes.{$scope}.driver"),
+                'host' => Config::getEnv(self::getEnvName($scope, 'HOST')),
+                'user' => Config::getEnv(self::getEnvName($scope, 'USER')),
+                'password' => Config::getEnv(self::getEnvName($scope, 'PASSWORD')),
+                'dbname' => Config::getEnv(self::getEnvName($scope, 'DATABASE')),
+                'server_version' => Config::getEnv(self::getEnvName($scope, 'SERVER_VERSION')),
+                'charset' => Config::getSetting("Base.Database.scopes.{$scope}.charset"),
+            ];
+            if (Config::getEnv(self::getEnvName($scope, 'PORT'))) {
+                $config ['port'] = Config::getEnv(self::getEnvName($scope, 'PORT'));
+            }
+        }
+        $connectTimeoutSeconds = $databaseScopeConnectionValues?->connectTimeoutSeconds
+            ?? Config::getSetting("Base.Database.scopes.{$scope}.connectTimeoutSeconds");
+        if ($connectTimeoutSeconds !== null) {
+            $config[PdoPgSqlDriver::PARAM_CONNECT_TIMEOUT_SECONDS] = (int)$connectTimeoutSeconds;
+        }
+        $tcpUserTimeoutMilliseconds = Config::getSetting("Base.Database.scopes.{$scope}.tcpUserTimeoutMilliseconds");
+        if ($tcpUserTimeoutMilliseconds !== null) {
+            $config[PdoPgSqlDriver::PARAM_TCP_USER_TIMEOUT_MILLISECONDS] = (int)$tcpUserTimeoutMilliseconds;
         }
         $proxyGenerationMode = AbstractProxyFactory::AUTOGENERATE_FILE_NOT_EXISTS;
         if ($proxyGenerationConfig = Config::getSetting("Base.Database.scopes.{$scope}.doctrineProxyGenerationMode")) {
@@ -199,8 +473,16 @@ class EntityManagerFactory
         return ['connectionParams' => $config, 'doctrineConfig' => ['proxyGenerationMode' => $proxyGenerationMode]];
     }
 
-    public static function create(string $scope = self::SCOPE_DEFAULT)
+    /**
+     * Creates (or replaces) the entity manager of a scope and generation.
+     *
+     * @param string $scope The scope
+     * @param string|null $generation The generation of its connection values; null = none
+     * @return void
+     */
+    public static function create(string $scope = self::SCOPE_DEFAULT, ?string $generation = null)
     {
+        $scopeKey = static::buildScopeKey($scope, $generation);
         $isDevMode = false;
         // Specify the directory where Doctrine should save proxy classes
         $proxyDir = DDDService::instance()->getCacheDir(false) . '/doctrine/orm/Proxies';
@@ -212,7 +494,7 @@ class EntityManagerFactory
         }
         $cache = Cache::instance('DOCTRINE')->getCacheAdapter();
         $metaDataCache = Cache::instance('DOCTRINE_METADATA')->getCacheAdapter();
-        $configSettings = self::getDBConfigForScope($scope);
+        $configSettings = self::getDBConfigForScope($scope, $generation);
         self::assertScopeIsConfigured($scope, $configSettings);
 
         $config = ORMSetup::createAttributeMetadataConfiguration(
@@ -231,7 +513,7 @@ class EntityManagerFactory
         // session-scoped advisory lock on a PgBouncer transaction-mode connection leaks and loses mutual
         // exclusion. Checked here, at scope boot, rather than lazily inside PostgresLockService, so a
         // misconfigured scope fails loudly before anything tries to take a lock on it.
-        if ($dialect->capabilities()->isPostgres() && !Config::getEnv(self::getEnvName($scope, 'DIRECT_HOST'))) {
+        if ($dialect->capabilities()->isPostgres() && !static::getDirectHostOfScope($scope, $generation)) {
             throw new DatabaseConfigurationException(
                 self::getEnvName($scope, 'DIRECT_HOST') . " is required on PostgreSQL: named locks (LockService) take a dedicated, "
                 . 'non-pooled connection, because a session-scoped advisory lock on a PgBouncer transaction-mode '
@@ -239,7 +521,7 @@ class EntityManagerFactory
             );
         }
         $dialect->configureOrm($config);
-        self::$dialects[$scope] = $dialect;
+        self::$dialects[$scopeKey] = $dialect;
 
         // DQL function and Doctrine type registration moved verbatim into $dialect->configureOrm() above
         // (§6 step 2 "pure move" of the dual-dialect architecture plan) — MariaDbDialect::configureOrm()
@@ -247,7 +529,23 @@ class EntityManagerFactory
         $config->setProxyNamespace(self::DEFAULT_NAMESPACE);
         $config->setAutoGenerateProxyClasses($configSettings['doctrineConfig']['proxyGenerationMode']);
 
-        self::$instances[$scope] = DoctrineEntityManager::create($configSettings['connectionParams'], $config);
+        self::$instances[$scopeKey] = DoctrineEntityManager::create($configSettings['connectionParams'], $config);
+    }
+
+    /**
+     * The host of a scope's direct, non-pooled connection (PostgreSQL named locks): the provider's value, else
+     * `PLATFORM_DB_<SCOPE>_DIRECT_HOST`; null when neither is set.
+     */
+    public static function getDirectHostOfScope(string $scope, ?string $generation = null): ?string
+    {
+        $databaseScopeConnectionValues = static::getScopeConnectionValues($scope, $generation);
+        if ($databaseScopeConnectionValues !== null) {
+            return $databaseScopeConnectionValues->directHost !== null && $databaseScopeConnectionValues->directHost !== ''
+                ? $databaseScopeConnectionValues->directHost
+                : null;
+        }
+        $directHost = Config::getEnv(self::getEnvName($scope, 'DIRECT_HOST'));
+        return $directHost ? (string)$directHost : null;
     }
 
     /**
@@ -257,23 +555,33 @@ class EntityManagerFactory
      * {@see DialectResolver::forDriver()} from the scope's configured driver when no instance exists yet at all
      * (DDL generation, golden tests — no connection required).
      */
-    public static function getDialect(string $scope = self::SCOPE_DEFAULT): SqlDialect
+    public static function getDialect(?string $scope = null): SqlDialect
     {
-        if (isset(self::$dialects[$scope])) {
-            return self::$dialects[$scope];
+        $scope = static::resolveScope($scope);
+        $generation = static::getGenerationOfScope($scope);
+        $scopeKey = static::buildScopeKey($scope, $generation);
+        if (isset(self::$dialects[$scopeKey])) {
+            return self::$dialects[$scopeKey];
         }
-        if (isset(self::$instances[$scope])) {
-            return self::$dialects[$scope] = DialectResolver::forConnection(self::$instances[$scope]->getConnection());
+        if (isset(self::$instances[$scopeKey])) {
+            return self::$dialects[$scopeKey] = DialectResolver::forConnection(self::$instances[$scopeKey]->getConnection());
         }
-        $configSettings = self::getDBConfigForScope($scope);
+        $configSettings = self::getDBConfigForScope($scope, $generation);
         self::assertScopeIsConfigured($scope, $configSettings);
         return DialectResolver::forDriver($configSettings['connectionParams']['driver']);
     }
 
-    /** Whether the scope has a connection configured in this environment (`PLATFORM_DB_<SCOPE>_HOST`) and a driver */
+    /**
+     * Whether the scope has a connection configured in this environment (`PLATFORM_DB_<SCOPE>_HOST`, or values of the
+     * scope connection provider) and a driver
+     */
     public static function isScopeConfigured(string $scope = self::SCOPE_DEFAULT): bool
     {
-        $connectionParams = self::getDBConfigForScope($scope)['connectionParams'];
+        try {
+            $connectionParams = self::getDBConfigForScope($scope, static::getGenerationOfScope($scope))['connectionParams'];
+        } catch (DatabaseConfigurationException) {
+            return false;
+        }
         return (string)($connectionParams['driver'] ?? '') !== '' && (string)($connectionParams['host'] ?? '') !== '';
     }
 
@@ -321,7 +629,7 @@ class EntityManagerFactory
     /**
      * @return DoctrineQueryBuilder
      */
-    public static function createQueryBuilder(string $scope = self::SCOPE_DEFAULT): DoctrineQueryBuilder
+    public static function createQueryBuilder(?string $scope = null): DoctrineQueryBuilder
     {
         return self::getInstance(scope: $scope)->createQueryBuilder();
     }

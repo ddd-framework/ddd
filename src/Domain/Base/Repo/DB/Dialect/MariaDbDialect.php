@@ -203,7 +203,7 @@ class MariaDbDialect implements SqlDialect
      * {@see \DDD\Domain\Base\Repo\DB\Dialect\Locks\AbstractLockService} only sees re-entrant and released names when every `locks()` call for that
      * connection gets the same instance. `$scope` is not needed: the connection is the scope's.
      */
-    public function locks(Connection $connection, string $scope = 'DEFAULT'): LockService
+    public function locks(Connection $connection, string $scope = ''): LockService
     {
         $this->lockServicesByConnection ??= new WeakMap();
         return $this->lockServicesByConnection[$connection] ??= new MariaDbLockService($connection);

@@ -1,6 +1,6 @@
 ---
 name: ddd-service-specialist
-description: "DDD services, business logic, QueryBuilder and rights in mgamadeus/ddd — vector/semantic search, Translatable fulltext, concurrency-safe atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() caller-side vs in-service, createQueryBuilder(true), update/delete overrides, junctions, async, throwErrors, utilities (Config and its defaults, Cache locks, Redis Sentinel test double, Encrypt, JWT signed links, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, EXIF/XMP kept on re-encode, OAuth refresh refused vs failed). Use when creating services, writing custom queries or raw SQL for both databases, changing a JSON column atomically, implementing rights, vector or fulltext search, storing files or adding a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
+description: "Services, logic, QueryBuilder, rights in mgamadeus/ddd — vector/semantic search, Translatable fulltext, concurrency-safe atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() caller-side vs in-service, createQueryBuilder(true), update/delete overrides, junctions, async, throwErrors, database scopes (several databases per process), utilities (Config, Cache locks, Encrypt, JWT signed links, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, EXIF/XMP kept, OAuth refresh refused vs failed). Use when creating services, raw SQL for both databases, a worker serves several tenant databases, changing a JSON column atomically, implementing rights, vector or fulltext search, storing files or adding a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
 metadata:
   author: mgamadeus
   version: "1.4.2"
@@ -367,6 +367,16 @@ backticks and takes the engine-specific parts from `EntityManagerFactory::getDia
 JSON document update (`jsonText()`, `jsonUpdate()` with `JsonPath`), `insertSkippingExistingRows()`,
 `acquireTransactionLock()`, `setTransactionTimeouts()`, `stringAgg()`, `forShare()`, date fragments. Rules, the
 method table and examples: [references/raw-sql-on-mariadb-and-postgresql.md](references/raw-sql-on-mariadb-and-postgresql.md).
+
+### Several databases in one process (database scopes)
+
+A worker that serves several tenants, each with its own database, switches the active scope between jobs:
+`EntityManagerFactory::setActiveScope('tenant-a', $generation)`; connection values come from a
+`DatabaseScopeConnectionProviderInterface`; `Base.Database.requireActiveScope` makes a forgotten switch fail
+(`NoActiveDatabaseScopeException`). A process that never switches is unchanged. Active scope, provider, generations,
+`closeScope()`, the scope-keyed process caches, PostgreSQL connect / keepalive timeouts (`PdoPgSqlDriver`), per-tenant
+object storage and issues context, the process-state inventory test:
+[references/database-scopes.md](references/database-scopes.md).
 
 ### Multi-writer guarantees (when a single CAS isn't enough)
 
@@ -932,6 +942,10 @@ if ($exportsObjectStorage === null) {
 $exportsObjectStorage->putObject("reports/{$report->id}.pdf", $pdfContent, 'application/pdf');
 $downloadUrl = $exportsObjectStorage->createTemporaryUrl("reports/{$report->id}.pdf", 600);   // presigned GET
 ```
+
+A store per tenant, from settings the caller holds (not cached under a name):
+`$objectStorageService->createObjectStorageFromSettings($tenantObjectStorageSettings)`
+([references/database-scopes.md](references/database-scopes.md)).
 
 - **Two levels — type a consumer against the level it needs:**
 

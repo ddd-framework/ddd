@@ -117,6 +117,23 @@ class ObjectStorageService extends Service
         $this->objectStoragesByName[$storeName] = $basicObjectStorage;
     }
 
+    /**
+     * A store built from settings the caller holds (e.g. one store per tenant, with credentials from a secret file),
+     * not from the committed configuration, and NOT cached under a name: the caller keeps the instance it gets. A
+     * settings object without `driverClass` gets the class registered for its driver name.
+     *
+     * @throws InternalErrorException The settings are not configured (the reason names what is missing), the driver is
+     *                                unknown or its package is missing
+     */
+    public function createObjectStorageFromSettings(ObjectStorageSettings $objectStorageSettings): BasicObjectStorage
+    {
+        $objectStorageSettings = $objectStorageSettings->withRegisteredDriverClass();
+        if ($objectStorageSettings->hasInvalidDriver() || !$objectStorageSettings->isConfigured()) {
+            throw new InternalErrorException((string)$objectStorageSettings->getNotConfiguredReason());
+        }
+        return $this->createBasicObjectStorage($objectStorageSettings);
+    }
+
     public function getObjectStorageSettings(string $storeName): ObjectStorageSettings
     {
         return ObjectStorageSettings::fromEnvironment($storeName);

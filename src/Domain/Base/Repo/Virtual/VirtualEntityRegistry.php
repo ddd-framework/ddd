@@ -10,6 +10,7 @@ use DDD\Domain\Base\Entities\Entity;
 use DDD\Domain\Base\Entities\EntitySet;
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoad;
 use DDD\Domain\Base\Repo\DB\Attributes\EntityCache;
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
@@ -64,7 +65,7 @@ class VirtualEntityRegistry
         string $repoClass,
         string $method
     ) {
-        $cacheIndex = $caller->uniqueKey() . '_' . $repoClass . '_' . $method;
+        $cacheIndex = static::buildCacheIndex($caller, $repoClass, $method);
 
         /** @var EntityCache $entityCacheAttribute */
         $reflectionClass = ReflectionClass::instance($repoClass);
@@ -101,7 +102,7 @@ class VirtualEntityRegistry
         if (self::$clearCache) {
             return null;
         }
-        $cacheIndex = $initiatingEntity->uniqueKey() . '_' . $repoClass . '_' . $lazyloadMethod;
+        $cacheIndex = static::buildCacheIndex($initiatingEntity, $repoClass, $lazyloadMethod);
 
         $return = self::$entityRegistry[$cacheIndex] ?? false;
         if ($return) {
@@ -122,6 +123,16 @@ class VirtualEntityRegistry
             }
         }
         return $return;
+    }
+
+    /**
+     * The registry key of a lazy load: the active database scope's prefix (empty without an active scope;
+     * {@see EntityManagerFactory::getActiveScopeCacheKeyPrefix()}), the caller's unique key, the repository class and
+     * the method. The extended cache key is built from it, so a result of one scope is never served in another.
+     */
+    public static function buildCacheIndex(DefaultObject $caller, string $repoClass, string $method): string
+    {
+        return EntityManagerFactory::getActiveScopeCacheKeyPrefix() . $caller->uniqueKey() . '_' . $repoClass . '_' . $method;
     }
 
     /**

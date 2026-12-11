@@ -28,7 +28,9 @@ use Doctrine\DBAL\Exception;
  * time (adding a property on one side and forgetting the other would silently emit MODIFYs
  * forever).
  *
- * Per-request cache: each table is introspected at most once per process.
+ * Per-request cache: each table is introspected at most once per process and database scope. The memo belongs to the
+ * scope key it was read on ({@see EntityManagerFactory::getActiveScopeKey()}); a switch of the active scope empties it
+ * before the next read, so a process serving several databases never diffs one against another's tables.
  */
 class DatabaseSchemaIntrospectionService
 {
@@ -38,12 +40,29 @@ class DatabaseSchemaIntrospectionService
     /** @var array<string, ?DBCanonicalTable> Map of tableName → snapshot (or null when absent). */
     protected array $tableCache = [];
 
+    /** @var string|null The scope key the memo was read on ({@see EntityManagerFactory::getActiveScopeKey()}) */
+    protected ?string $memoScopeKey = null;
+
+    /**
+     * Empties the memo when the active scope key differs from the one it was read on; then notes the current key.
+     * Every read of the memo calls it first.
+     */
+    public function invalidateCacheWhenActiveScopeChanged(): void
+    {
+        $activeScopeKey = EntityManagerFactory::getActiveScopeKey();
+        if ($activeScopeKey !== $this->memoScopeKey) {
+            $this->invalidateCache();
+            $this->memoScopeKey = $activeScopeKey;
+        }
+    }
+
     /**
      * @return string[] Names of all base tables in the current database.
      * @throws Exception
      */
     public function getLiveTableNames(): array
     {
+        $this->invalidateCacheWhenActiveScopeChanged();
         if ($this->liveTableNamesCache !== null) {
             return $this->liveTableNamesCache;
         }
@@ -68,6 +87,7 @@ class DatabaseSchemaIntrospectionService
      */
     public function introspectTable(string $tableName): ?DBCanonicalTable
     {
+        $this->invalidateCacheWhenActiveScopeChanged();
         if (array_key_exists($tableName, $this->tableCache)) {
             return $this->tableCache[$tableName];
         }

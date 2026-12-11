@@ -36,6 +36,12 @@ abstract class AbstractLockService implements LockService
         return $acquired;
     }
 
+    /** Whether this lock service holds at least one name */
+    public function isHoldingLocks(): bool
+    {
+        return $this->depths !== [];
+    }
+
     public function release(string $name): bool
     {
         $depth = $this->depths[$name] ?? 0;

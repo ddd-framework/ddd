@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\Common\Services;
 
 use DDD\Domain\Base\Entities\MessageHandlers\AppMessage;
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Common\Entities\Workers\WorkerMessageRun;
 use DDD\Domain\Common\Entities\Workers\WorkerMessageRuns;
 use DDD\Domain\Common\Entities\Workers\WorkerProcess;
@@ -20,6 +21,7 @@ use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\IssuesLogService;
 use DDD\Infrastructure\Services\Service;
+use DDD\Symfony\Messenger\Exceptions\WorkerMonitoringNotAllowedException;
 use Psr\Log\LogLevel;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Exception\RejectRedeliveredMessageException;
@@ -115,10 +117,37 @@ class WorkerMonitoringService extends Service
         return $this->workersSettings ??= WorkersSettings::fromEnvironment();
     }
 
-    /** @return bool The monitoring writes: switched on and not paused after a failed write */
+    /**
+     * @return bool The monitoring writes: switched on, not paused after a failed write, and the process is not one that
+     *     serves several databases ({@see self::isRefusedForMultipleDatabaseScopes()})
+     */
     public function isEnabled(): bool
     {
-        return $this->getSettings()->enabled && $this->getCurrentTime() >= $this->pausedUntil;
+        return $this->getSettings()->enabled && $this->getCurrentTime() >= $this->pausedUntil
+            && !$this->isRefusedForMultipleDatabaseScopes();
+    }
+
+    /**
+     * True when the monitoring is switched on in a process that requires an active database scope
+     * (`Base.Database.requireActiveScope`): its buffers outlive a job and would flush through another scope. Such a
+     * process never writes monitoring rows, and a worker refuses to start ({@see self::registerWorker()}).
+     */
+    public function isRefusedForMultipleDatabaseScopes(): bool
+    {
+        return $this->getSettings()->enabled && EntityManagerFactory::isActiveScopeRequired();
+    }
+
+    /**
+     * @throws WorkerMonitoringNotAllowedException The monitoring is switched on in a process that requires an active scope
+     */
+    public function assertAllowedInThisProcess(): void
+    {
+        if ($this->isRefusedForMultipleDatabaseScopes()) {
+            throw new WorkerMonitoringNotAllowedException(
+                'The worker monitoring (Common.Workers enabled) cannot run in a process that serves several databases '
+                . '(Base.Database.requireActiveScope): switch the monitoring off for this deployment.'
+            );
+        }
     }
 
     public function getProcessKey(): ?string
@@ -303,9 +332,12 @@ class WorkerMonitoringService extends Service
      * A worker started in this process.
      *
      * @param string[] $transportNames The transports it consumes
+     * @throws WorkerMonitoringNotAllowedException The monitoring is on in a process that requires an active scope:
+     *     the worker must not start
      */
     public function registerWorker(array $transportNames): void
     {
+        $this->assertAllowedInThisProcess();
         $now = $this->getCurrentTime();
         $this->workerIsRegistered = true;
         $this->transportNames = array_values($transportNames);

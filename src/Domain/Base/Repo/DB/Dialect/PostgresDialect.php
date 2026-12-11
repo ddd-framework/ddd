@@ -42,6 +42,8 @@ use DDD\Domain\Base\Repo\DB\Dialect\Query\TsDayKey;
 use DDD\Domain\Base\Repo\DB\Dialect\Query\TsMinuteKey;
 use DDD\Domain\Base\Repo\DB\Dialect\Locks\LockService;
 use DDD\Domain\Base\Repo\DB\Dialect\Locks\PostgresLockService;
+use DDD\Domain\Base\Repo\DB\Dialect\Postgres\PdoPgSqlDriver;
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Base\Repo\DB\Dialect\Runtime\AbortedTransactionGuard;
 use DDD\Domain\Base\Repo\DB\Dialect\Runtime\BacktickQuoteMiddleware;
 use DDD\Domain\Base\Repo\DB\Dialect\Runtime\PostgresExceptionConverterMiddleware;
@@ -95,7 +97,7 @@ use PDO;
 class PostgresDialect implements SqlDialect
 {
     /**
-     * One {@see PostgresLockService} per scope, for this process's whole lifetime (§4.12 fix: "a per-process
+     * One {@see PostgresLockService} per scope key (scope and generation, {@see EntityManagerFactory::buildScopeKey()}), for this process's whole lifetime (§4.12 fix: "a per-process
      * name → depth map" only works per-process when the SAME instance backs every `locks()` call for a scope —
      * `PostgresDialect` itself is already the process-wide singleton {@see DialectResolver} caches, so caching
      * here is caching for the process). Without this, each `locks()` call handed out a FRESH
@@ -291,6 +293,11 @@ class PostgresDialect implements SqlDialect
         // against that default ever changing upstream.
         $params['driverOptions'] = ($params['driverOptions'] ?? []) + [PDO::PGSQL_ATTR_DISABLE_PREPARES => true];
 
+        // Core's driver: DBAL's DSN builder drops connect_timeout and the keepalive keys; this one passes them to
+        // libpq (connect timeout, TCP keepalives, tcp_user_timeout where configured). `driver` stays pdo_pgsql for
+        // the dialect resolution; DBAL uses `driverClass` when both are set.
+        $params['driverClass'] ??= PdoPgSqlDriver::class;
+
         return $params;
     }
 
@@ -320,10 +327,31 @@ class PostgresDialect implements SqlDialect
     }
 
     /** $connection is ignored on purpose — see {@see SqlDialect::locks()}'s docblock; the returned instance is
-     * cached per scope for this process's lifetime — see {@see self::$lockServicesByScope}'s docblock. */
-    public function locks(Connection $connection, string $scope = 'DEFAULT'): LockService
+     * cached per scope key (scope and generation) for this process's lifetime — see {@see self::$lockServicesByScope}'s
+     * docblock. $scope '' = the active scope ({@see EntityManagerFactory::resolveScope()}), so a tenant's session
+     * lock lands in the tenant's own database. */
+    public function locks(Connection $connection, string $scope = ''): LockService
     {
-        return $this->lockServicesByScope[$scope] ??= new PostgresLockService($scope, $this);
+        $scope = EntityManagerFactory::resolveScope($scope === '' ? null : $scope);
+        $generation = EntityManagerFactory::getGenerationOfScope($scope);
+        return $this->lockServicesByScope[EntityManagerFactory::buildScopeKey($scope, $generation)]
+            ??= new PostgresLockService($scope, $this, $generation);
+    }
+
+    /** Whether the named-lock connection of a scope key holds a lock ({@see EntityManagerFactory::closeScope()}) */
+    public function isHoldingLocksOfScopeKey(string $scopeKey): bool
+    {
+        return isset($this->lockServicesByScope[$scopeKey]) && $this->lockServicesByScope[$scopeKey]->isHoldingLocks();
+    }
+
+    /** Closes and forgets the named-lock connection of a scope key ({@see EntityManagerFactory::closeScope()}) */
+    public function closeLockServiceOfScopeKey(string $scopeKey): void
+    {
+        if (!isset($this->lockServicesByScope[$scopeKey])) {
+            return;
+        }
+        $this->lockServicesByScope[$scopeKey]->closeDirectConnection();
+        unset($this->lockServicesByScope[$scopeKey]);
     }
 
     // ─── §4.3 app-facing SQL-fragment helpers — new work this build step; each is verified (unit fixtures,

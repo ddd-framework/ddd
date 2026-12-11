@@ -116,6 +116,14 @@ class EncryptionScopesService extends EntitiesService
     }
 
     /**
+     * Forgets the scope passwords read so far (they are rows of the active database scope); called on a scope switch.
+     */
+    public static function clearEncryptionScopePasswordCache(): void
+    {
+        self::$encryptionScopePasswordCache = [];
+    }
+
+    /**
      * Retruns decrypted scope password (decrypted using given password) for given EncryptionScope name
      * @param string $password
      * @param string $scopeName

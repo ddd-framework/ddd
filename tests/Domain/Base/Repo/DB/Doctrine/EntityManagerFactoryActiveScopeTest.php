@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\Domain\Base\Repo\DB\Doctrine;
+
+use DDD\Domain\Base\Repo\DB\Dialect\DatabaseConfigurationException;
+use DDD\Domain\Base\Repo\DB\Dialect\Postgres\PdoPgSqlDriver;
+use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry;
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionValues;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\NoActiveDatabaseScopeException;
+use DDD\Domain\Base\Repo\Virtual\VirtualEntityRegistry;
+use DDD\Domain\Common\Entities\Accounts\Account;
+use DDD\Domain\Common\Services\EncryptionScopesService;
+use DDD\Infrastructure\Libs\Config;
+use DDD\Infrastructure\Services\AuthService;
+use DDD\Infrastructure\Traits\Serializer\SerializerRegistry;
+use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\FixedScopeConnectionProvider;
+use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\ScopeConfigReadingEntityManagerFactory;
+use InvalidArgumentException;
+use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
+
+/**
+ * The active database scope, the scope connection provider and the scope-keyed process caches.
+ * Without an active scope everything stays as in a single-database process: scope DEFAULT, unchanged cache keys.
+ */
+class EntityManagerFactoryActiveScopeTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        EntityManagerFactory::setActiveScope(null);
+        EntityManagerFactory::setScopeConnectionProvider(null);
+        Config::resetSettingOverridesForTest();
+    }
+
+    public function testWithoutAnActiveScopeTheDefaultScopeAndTheOldCacheKeysHold(): void
+    {
+        $this->assertNull(EntityManagerFactory::getActiveScope());
+        $this->assertNull(EntityManagerFactory::getActiveScopeKey());
+        $this->assertSame('', EntityManagerFactory::getActiveScopeCacheKeyPrefix());
+        $this->assertSame(EntityManagerFactory::SCOPE_DEFAULT, EntityManagerFactory::resolveScope());
+        $this->assertSame('LEGACY_DB', EntityManagerFactory::resolveScope('LEGACY_DB'));
+        // the index a single-database process always built
+        $this->assertSame('App\Repo\DBThing_42', DoctrineEntityRegistry::buildRegistryIndex('App\Repo\DBThing', 42));
+    }
+
+    public function testTheActiveScopePrefixesTheProcessCacheKeys(): void
+    {
+        EntityManagerFactory::setActiveScope('TENANT_A');
+        $this->assertSame('TENANT_A', EntityManagerFactory::resolveScope());
+        $this->assertSame('TENANT_A|App\Repo\DBThing_42', DoctrineEntityRegistry::buildRegistryIndex('App\Repo\DBThing', 42));
+
+        EntityManagerFactory::setActiveScope('TENANT_A', 'g7');
+        $this->assertSame('TENANT_A@g7', EntityManagerFactory::getActiveScopeKey());
+        $this->assertSame('TENANT_A@g7|App\Repo\DBThing_42', DoctrineEntityRegistry::buildRegistryIndex('App\Repo\DBThing', 42));
+        $this->assertSame('g7', EntityManagerFactory::getGenerationOfScope('TENANT_A'));
+        $this->assertNull(EntityManagerFactory::getGenerationOfScope('TENANT_B'));
+    }
+
+    public function testInvalidScopeNamesAreRefused(): void
+    {
+        foreach ([['', null], ['TENANT_A', ''], [null, 'g1'], ['TENANT@A', null]] as [$scope, $generation]) {
+            try {
+                EntityManagerFactory::setActiveScope($scope, $generation);
+                $this->fail(sprintf('refused: %s / %s', var_export($scope, true), var_export($generation, true)));
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testARequiredScopeRefusesNoScopeAndTheDefaultScope(): void
+    {
+        Config::overrideSettingForTest(EntityManagerFactory::REQUIRE_ACTIVE_SCOPE_SETTING, true);
+        try {
+            EntityManagerFactory::resolveScope();
+            $this->fail('no active scope is refused');
+        } catch (NoActiveDatabaseScopeException) {
+        }
+        try {
+            EntityManagerFactory::resolveScope(EntityManagerFactory::SCOPE_DEFAULT);
+            $this->fail('the scope DEFAULT is refused');
+        } catch (NoActiveDatabaseScopeException) {
+        }
+        try {
+            EntityManagerFactory::getDialect();
+            $this->fail('a dialect without a scope is refused');
+        } catch (NoActiveDatabaseScopeException) {
+        }
+        EntityManagerFactory::setActiveScope('TENANT_A');
+        $this->assertSame('TENANT_A', EntityManagerFactory::resolveScope());
+    }
+
+    public function testTheRequirementIsOffByDefault(): void
+    {
+        $this->assertFalse(EntityManagerFactory::isActiveScopeRequired());
+        $databaseSettings = require dirname(__DIR__, 6) . '/config/app/Base/Database.php';
+        $this->assertFalse($databaseSettings['requireActiveScope']);
+    }
+
+    public function testAScopeSwitchEmptiesTheCachesOfTheScopeAndForgetsTheAccount(): void
+    {
+        $registryProperty = new ReflectionProperty(DoctrineEntityRegistry::class, 'entityRegistry');
+        $registryProperty->setValue(null, ['TENANT_A|App\Repo\DBThing_42' => 'row of tenant a']);
+        $virtualRegistryProperty = new ReflectionProperty(VirtualEntityRegistry::class, 'entityRegistry');
+        $virtualRegistryProperty->setValue(null, ['TENANT_A|x' => 'virtual row of tenant a']);
+        SerializerRegistry::$setPropertiesFromObjectCache = [Account::class => [42 => 'account 42 of tenant a']];
+        EncryptionScopesService::$encryptionScopePasswordCache = ['p_scope' => 'secret of tenant a'];
+        $account = new Account();
+        $account->id = 42;
+        AuthService::instance()->setAccount($account);
+
+        EntityManagerFactory::setActiveScope('TENANT_A');
+        $this->assertSame([], $registryProperty->getValue(), 'the first switch (from none) clears too');
+        $registryProperty->setValue(null, ['TENANT_A|App\Repo\DBThing_42' => 'row of tenant a']);
+        SerializerRegistry::$setPropertiesFromObjectCache = [Account::class => [42 => 'account 42 of tenant a']];
+        EncryptionScopesService::$encryptionScopePasswordCache = ['p_scope' => 'secret of tenant a'];
+        AuthService::instance()->setAccount($account);
+
+        // the same key again: nothing is cleared
+        EntityManagerFactory::setActiveScope('TENANT_A');
+        $this->assertNotSame([], $registryProperty->getValue());
+        $this->assertSame($account, AuthService::instance()->getAccount());
+
+        EntityManagerFactory::setActiveScope('TENANT_B');
+        $this->assertSame([], $registryProperty->getValue());
+        $this->assertSame([], $virtualRegistryProperty->getValue());
+        $this->assertSame([], SerializerRegistry::$setPropertiesFromObjectCache);
+        $this->assertSame([], EncryptionScopesService::$encryptionScopePasswordCache);
+        $this->assertNull(AuthService::instance()->getAccount());
+    }
+
+    public function testAGenerationTakesItsValuesFromTheProviderOnly(): void
+    {
+        try {
+            ScopeConfigReadingEntityManagerFactory::readConnectionParams('TENANT_A', 'g1');
+            $this->fail('a generation without provider values is refused');
+        } catch (DatabaseConfigurationException $databaseConfigurationException) {
+            $this->assertStringContainsString('never from the environment', $databaseConfigurationException->getMessage());
+        }
+
+        $connectionValues = new DatabaseScopeConnectionValues();
+        $connectionValues->host = 'tenant-a.db.internal';
+        $connectionValues->port = 6432;
+        $connectionValues->database = 'tenant_a';
+        $connectionValues->user = 'tenant_a_app';
+        $connectionValues->password = 'secret';
+        $connectionValues->driver = 'pdo_pgsql';
+        $connectionValues->connectTimeoutSeconds = 3;
+        $fixedScopeConnectionProvider = new FixedScopeConnectionProvider(['TENANT_A@g1' => $connectionValues]);
+        EntityManagerFactory::setScopeConnectionProvider($fixedScopeConnectionProvider);
+
+        $connectionParams = ScopeConfigReadingEntityManagerFactory::readConnectionParams('TENANT_A', 'g1');
+        $this->assertSame('pdo_pgsql', $connectionParams['driver']);
+        $this->assertSame('tenant-a.db.internal', $connectionParams['host']);
+        $this->assertSame(6432, $connectionParams['port']);
+        $this->assertSame('tenant_a', $connectionParams['dbname']);
+        $this->assertSame('tenant_a_app', $connectionParams['user']);
+        $this->assertSame(3, $connectionParams[PdoPgSqlDriver::PARAM_CONNECT_TIMEOUT_SECONDS]);
+        $this->assertSame(['TENANT_A@g1'], $fixedScopeConnectionProvider->askedScopeKeys);
+    }
+
+    public function testWithoutAProviderAnswerTheEnvironmentIsReadAsBefore(): void
+    {
+        $fixedScopeConnectionProvider = new FixedScopeConnectionProvider();
+        EntityManagerFactory::setScopeConnectionProvider($fixedScopeConnectionProvider);
+        $connectionParams = ScopeConfigReadingEntityManagerFactory::readConnectionParams(EntityManagerFactory::SCOPE_DEFAULT);
+        $this->assertSame(Config::getEnv('PLATFORM_DB_DEFAULT_HOST'), $connectionParams['host']);
+        $this->assertArrayNotHasKey(PdoPgSqlDriver::PARAM_CONNECT_TIMEOUT_SECONDS, $connectionParams, 'no timeout key unless set');
+        $this->assertSame([EntityManagerFactory::SCOPE_DEFAULT], $fixedScopeConnectionProvider->askedScopeKeys);
+    }
+
+    public function testThePasswordOfTheConnectionValuesIsNeverSerialized(): void
+    {
+        $connectionValues = new DatabaseScopeConnectionValues();
+        $connectionValues->host = 'h';
+        $connectionValues->password = 'secret';
+        $this->assertStringNotContainsString('secret', json_encode($connectionValues->toObject()));
+    }
+
+    public function testClosingAScopeThatWasNeverOpenedIsANoOp(): void
+    {
+        EntityManagerFactory::closeScope('TENANT_NEVER_OPENED', 'g1');
+        $this->assertNull(EntityManagerFactory::getExistingInstance('TENANT_NEVER_OPENED'));
+    }
+}

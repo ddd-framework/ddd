@@ -85,6 +85,16 @@ class AuthService
     }
 
     /**
+     * Forgets the signed-in account and the admin account of the process (static: callable before a container exists).
+     * Called on a switch of the active database scope: an account is a row of the previous scope's database.
+     */
+    public static function clearAuthenticatedAccounts(): void
+    {
+        self::$account = null;
+        self::$adminAccount = null;
+    }
+
+    /**
      * @param int $accountId
      */
     public function setAccountId(int &$accountId): void

@@ -185,6 +185,41 @@ class ObjectStorageSettings extends ValueObject
         return (float)$value;
     }
 
+    /**
+     * These settings with `driverClass` set to the class registered for the driver name when it is not set (settings
+     * built by hand, {@see \DDD\Infrastructure\Services\ObjectStorageService::createObjectStorageFromSettings()});
+     * unchanged otherwise.
+     */
+    public function withRegisteredDriverClass(): static
+    {
+        if ($this->driverClass !== null || $this->driver === null) {
+            return $this;
+        }
+        $driverClass = static::getRegisteredDriverClasses()[strtolower(trim($this->driver))] ?? null;
+        if ($driverClass === null) {
+            return $this;
+        }
+        return new static(
+            name: $this->name,
+            driver: strtolower(trim($this->driver)),
+            endpoint: $this->endpoint,
+            region: $this->region,
+            bucket: $this->bucket,
+            accessKey: $this->accessKey,
+            secretKey: $this->secretKey,
+            pathStyle: $this->pathStyle,
+            prefix: $this->prefix,
+            path: $this->path,
+            timeoutSeconds: $this->timeoutSeconds,
+            maxDurationSeconds: $this->maxDurationSeconds,
+            maxRetries: $this->maxRetries,
+            httpVersion: $this->httpVersion,
+            conditionalWrites: $this->conditionalWrites,
+            driverClass: $driverClass,
+            credentials: $this->credentials,
+        );
+    }
+
     /** True when the store has a registered driver and its settings are usable ({@see self::getNotConfiguredReason()}) */
     public function isConfigured(): bool
     {

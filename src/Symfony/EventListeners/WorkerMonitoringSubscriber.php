@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Symfony\EventListeners;
 
 use DDD\Domain\Common\Services\WorkerMonitoringService;
+use DDD\Symfony\Messenger\Exceptions\WorkerMonitoringNotAllowedException;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
 use Symfony\Component\Console\Event\ConsoleSignalEvent;
@@ -90,6 +91,9 @@ class WorkerMonitoringSubscriber implements EventSubscriberInterface
     {
         try {
             $this->workerMonitoringService->registerWorker($workerStartedEvent->getWorker()->getMetadata()->getTransportNames());
+        } catch (WorkerMonitoringNotAllowedException $workerMonitoringNotAllowedException) {
+            // a configuration error, not a monitoring failure: the worker must not start (fail closed)
+            throw $workerMonitoringNotAllowedException;
         } catch (Throwable) {
             // fail-soft, see the class docblock
         }

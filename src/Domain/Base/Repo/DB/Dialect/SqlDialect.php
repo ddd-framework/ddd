@@ -84,9 +84,12 @@ interface SqlDialect
      * given $connection directly (today's behaviour, unchanged). `PostgresDialect` ignores $connection — a
      * session-scoped advisory lock on a PgBouncer transaction-mode connection leaks and loses mutual exclusion —
      * and opens its own direct, non-pooled connection from $scope's `PLATFORM_DB_<SCOPE>_DIRECT_HOST`/`PLATFORM_DB_<SCOPE>_DIRECT_PORT`
-     * instead.
+     * instead. $scope '' (the default) = the active scope ({@see \DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::resolveScope()}),
+     * so a session lock taken while a tenant's scope is active lands in that tenant's database; without an active
+     * scope that is DEFAULT, as before. (A string, not ?string: an implementation declaring `string $scope = 'DEFAULT'`
+     * stays compatible.)
      */
-    public function locks(Connection $connection, string $scope = 'DEFAULT'): LockService;
+    public function locks(Connection $connection, string $scope = ''): LockService;
 
     // ─── §4.3 app-facing SQL-fragment helpers (§6 step 9 subset: the facade app code migrates its remaining
     // MariaDB-only raw SQL against). Every method below returns SQL TEXT ONLY — no execution, no connection — so

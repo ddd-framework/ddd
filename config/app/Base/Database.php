@@ -17,11 +17,16 @@ return [
     'tablePrefix' => '',
     // re-read an entity after its upsert, inside a transaction (generated columns, ProxySQL / Galera consistency)
     'useReadAfterWrite' => false,
+    // a process serving one database per tenant: every database access needs an active scope
+    // (EntityManagerFactory::setActiveScope()); no active scope, or the scope DEFAULT, throws NoActiveDatabaseScopeException
+    'requireActiveScope' => false,
     // per connection scope (DEFAULT, LEGACY_DB, …):
     // - `driver`: the DBAL driver (pdo_mysql for MariaDB / MySQL, pdo_pgsql for PostgreSQL)
     // - `charset`: the connection charset (MariaDB only, e.g. utf8mb4); null = the driver's default
     // - `doctrineProxyGenerationMode`: AUTOGENERATE_FILE_NOT_EXISTS (default), AUTOGENERATE_ALWAYS, AUTOGENERATE_NEVER,
     //   AUTOGENERATE_EVAL, AUTOGENERATE_FILE_NOT_EXISTS_OR_CHANGED
+    // - `connectTimeoutSeconds` (PostgreSQL): connect timeout; unset = 5 (PdoPgSqlDriver::DEFAULT_CONNECT_TIMEOUT_SECONDS)
+    // - `tcpUserTimeoutMilliseconds` (PostgreSQL): libpq tcp_user_timeout; unset = not sent
     'scopes' => [
         'DEFAULT' => ['driver' => 'pdo_mysql'],
         'LEGACY_DB' => ['driver' => 'pdo_mysql'],

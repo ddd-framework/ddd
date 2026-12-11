@@ -60,7 +60,7 @@ Both sides of the diff (live introspection and target generator) converge on the
 
 | File | Purpose |
 |---|---|
-| `DatabaseSchemaIntrospectionService.php` | The only thing that talks to `INFORMATION_SCHEMA`. Per-request cache. Returns `?DBCanonicalTable`. |
+| `DatabaseSchemaIntrospectionService.php` | The only thing that talks to `INFORMATION_SCHEMA`. Per-request cache, dropped when the active database scope changes (`invalidateCacheWhenActiveScopeChanged()`). Returns `?DBCanonicalTable`. |
 | `DatabaseSchemaDiffService.php` | Orchestrator. `computeDiffs()`, `applyDiff()`, `applyDiffs()`. ~2,260 LOC (2 264 at time of writing) including the phase-ordered SQL assembler. |
 
 ### Critical: hide rich DDD types from the wire
@@ -136,7 +136,10 @@ diff compares tables, not these. Order for a new database:
    and `PLATFORM_DB_<SCOPE>_DIRECT_HOST` (named locks, refused at boot without it) in the environment. A former
    `DB_<SCOPE>_CONNECTION_DRIVER` that differs from the setting stops the connection with a
    `DatabaseConfigurationException` naming both (`EntityManagerFactory::LEGACY_DRIVER_ENV_NAME_FORMAT`); an equal or
-   empty one is ignored.
+   empty one is ignored. The connection runs through the framework's `PdoPgSqlDriver`: `connect_timeout` 5 s (setting
+   `Base.Database.scopes.<SCOPE>.connectTimeoutSeconds`), TCP keepalives, and `tcp_user_timeout` when
+   `Base.Database.scopes.<SCOPE>.tcpUserTimeoutMilliseconds` is set (skill `ddd-service-specialist` ›
+   `references/database-scopes.md`).
 2. **`php bin/console app:db:postgres:install-extensions-collation-functions`** — creates the extensions and the
    collation if missing, creates or replaces the `ddd_*` functions. PostgreSQL only (on MariaDB it does nothing),
    idempotent (`IF NOT EXISTS`, `CREATE OR REPLACE`, one transaction), `--dry-run` prints the statements. Creating

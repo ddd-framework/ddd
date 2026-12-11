@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\Base\Repo\DB\Dialect\Locks;
 
 use DDD\Domain\Base\Repo\DB\Dialect\DatabaseConfigurationException;
+use DDD\Domain\Base\Repo\DB\Dialect\Postgres\PdoPgSqlDriver;
 use DDD\Domain\Base\Repo\DB\Dialect\SqlDialect;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Infrastructure\Libs\Config;
@@ -39,7 +40,13 @@ class PostgresLockService extends AbstractLockService
     /** The backend PID captured right after connecting — asserted unchanged at every release (§4.12: "pg_backend_pid() asserted equal at lock and unlock"). */
     protected ?int $backendPid = null;
 
-    public function __construct(protected string $scope, protected SqlDialect $dialect)
+    /**
+     * @param string $scope The scope whose database the locks live in
+     * @param SqlDialect $dialect
+     * @param string|null $generation The generation of the scope's connection values (values from the scope connection
+     *     provider only, {@see EntityManagerFactory::getScopeConnectionValues()})
+     */
+    public function __construct(protected string $scope, protected SqlDialect $dialect, protected ?string $generation = null)
     {
     }
 
@@ -79,6 +86,18 @@ class PostgresLockService extends AbstractLockService
         return (bool)$connection->fetchOne('SELECT pg_advisory_unlock(?)', [$key]);
     }
 
+    /**
+     * Closes the direct connection now (held locks are released by the server with it):
+     * {@see \DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::closeScope()} checks {@see self::isHoldingLocks()} first.
+     */
+    public function closeDirectConnection(): void
+    {
+        $this->directConnection?->close();
+        $this->directConnection = null;
+        $this->backendPid = null;
+        $this->depths = [];
+    }
+
     protected function closeIfIdle(): void
     {
         if ($this->depths === [] && $this->directConnection !== null) {
@@ -94,25 +113,44 @@ class PostgresLockService extends AbstractLockService
             return $this->directConnection;
         }
 
-        $host = Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DIRECT_HOST'));
+        $host = EntityManagerFactory::getDirectHostOfScope($this->scope, $this->generation);
         if (!$host) {
             throw new DatabaseConfigurationException(
-                EntityManagerFactory::getEnvName($this->scope, 'DIRECT_HOST') . " is required for PostgreSQL named locks: LockService takes a "
+                EntityManagerFactory::getEnvName($this->scope, 'DIRECT_HOST') . " (or the scope connection provider's directHost) "
+                . "is required for PostgreSQL named locks: LockService takes a "
                 . 'dedicated, non-pooled connection, because a session-scoped advisory lock on a PgBouncer '
                 . 'transaction-mode connection leaks and loses mutual exclusion (architecture plan §4.12).'
             );
         }
-        // one value, one name: the direct connection's own port, else PostgreSQL's default (never the pooled port)
-        $port = Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DIRECT_PORT')) ?: 5432;
-
-        $params = $this->dialect->connectionParams([
-            'driver' => 'pdo_pgsql',
-            'host' => (string)$host,
-            'port' => (int)$port,
-            'user' => Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'USER')),
-            'password' => Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'PASSWORD')),
-            'dbname' => Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DATABASE')),
-        ]);
+        $databaseScopeConnectionValues = EntityManagerFactory::getScopeConnectionValues($this->scope, $this->generation);
+        if ($databaseScopeConnectionValues !== null) {
+            $params = [
+                'driver' => 'pdo_pgsql',
+                'host' => $host,
+                // one value, one name: the direct connection's own port, else PostgreSQL's default (never the pooled port)
+                'port' => $databaseScopeConnectionValues->directPort ?? 5432,
+                'user' => $databaseScopeConnectionValues->user,
+                'password' => $databaseScopeConnectionValues->password,
+                'dbname' => $databaseScopeConnectionValues->database,
+            ];
+        } else {
+            // one value, one name: the direct connection's own port, else PostgreSQL's default (never the pooled port)
+            $port = Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DIRECT_PORT')) ?: 5432;
+            $params = [
+                'driver' => 'pdo_pgsql',
+                'host' => (string)$host,
+                'port' => (int)$port,
+                'user' => Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'USER')),
+                'password' => Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'PASSWORD')),
+                'dbname' => Config::getEnv(EntityManagerFactory::getEnvName($this->scope, 'DATABASE')),
+            ];
+        }
+        $connectTimeoutSeconds = $databaseScopeConnectionValues?->connectTimeoutSeconds
+            ?? Config::getSetting("Base.Database.scopes.{$this->scope}.connectTimeoutSeconds");
+        if ($connectTimeoutSeconds !== null) {
+            $params[PdoPgSqlDriver::PARAM_CONNECT_TIMEOUT_SECONDS] = (int)$connectTimeoutSeconds;
+        }
+        $params = $this->dialect->connectionParams($params);
 
         $connection = DriverManager::getConnection($params);
         $this->backendPid = (int)$connection->fetchOne('SELECT pg_backend_pid()');

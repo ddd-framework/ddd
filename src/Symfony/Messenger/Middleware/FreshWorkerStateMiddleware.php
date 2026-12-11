@@ -8,6 +8,7 @@ use DDD\Domain\Base\Entities\MessageHandlers\AppMessageHandler;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\ServicesThrowErrorsResetter;
+use DDD\Symfony\Messenger\WorkerStateReset;
 use DDD\Symfony\Messenger\WorkerStateResetterInterface;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Handler\HandlersLocatorInterface;
@@ -47,6 +48,13 @@ use Throwable;
  * Synchronous dispatches are never touched — a request keeps its state and its transaction. The gate is
  * ConsumedByWorkerStamp, which only the Worker adds: a `sync://` transport adds a ReceivedStamp as well.
  * Fail-soft: a reset or cleanup problem never stops the job or replaces its exception.
+ *
+ * **Scope change (fail closed).** When the active database scope differs from the one the process state belongs to
+ * ({@see WorkerStateReset::isScopeChangedSinceLastReset()} — a worker that serves several tenants), the reset is
+ * {@see WorkerStateReset::resetForScopeChange()} instead: every part must succeed, the handler's opt-out is ignored,
+ * and a failing part throws {@see \DDD\Symfony\Messenger\Exceptions\WorkerStateResetFailedException} before the
+ * handler runs. A process that never switches scopes never takes this path; a switch the receiver already reset for
+ * (it called the same {@see WorkerStateReset}) is not reset twice.
  */
 class FreshWorkerStateMiddleware implements MiddlewareInterface
 {
@@ -54,12 +62,14 @@ class FreshWorkerStateMiddleware implements MiddlewareInterface
      * @param HandlersLocatorInterface|null $handlersLocator The bus's handlers, to find the handler class whose reset runs
      * @param ServicesThrowErrorsResetter|null $servicesThrowErrorsResetter Puts `throwErrors` of every instantiated service back
      * @param iterable<WorkerStateResetterInterface> $workerStateResetters Every service tagged {@see WorkerStateResetterInterface::TAG}
+     * @param WorkerStateReset|null $workerStateReset The fail-closed reset between database scopes
      */
     public function __construct(
         protected ?HandlersLocatorInterface $handlersLocator = null,
         protected ?ServicesThrowErrorsResetter $servicesThrowErrorsResetter = null,
         /** @var iterable<WorkerStateResetterInterface> */
         protected iterable $workerStateResetters = [],
+        protected ?WorkerStateReset $workerStateReset = null,
     ) {
     }
 
@@ -68,7 +78,11 @@ class FreshWorkerStateMiddleware implements MiddlewareInterface
         if ($envelope->last(ConsumedByWorkerStamp::class) === null) {
             return $stack->next()->handle($envelope, $stack);
         }
-        if ($this->handlersWantFreshState($envelope)) {
+        $workerStateReset = $this->getWorkerStateReset();
+        if ($workerStateReset->isScopeChangedSinceLastReset()) {
+            // another database scope than the state belongs to: fail closed, whatever the handler opted for
+            $workerStateReset->resetForScopeChange($this->firstAppMessageHandlerClass($envelope));
+        } elseif ($this->handlersWantFreshState($envelope)) {
             try {
                 $this->resetWorkerState($this->firstAppMessageHandlerClass($envelope));
             } catch (Throwable) {
@@ -87,6 +101,15 @@ class FreshWorkerStateMiddleware implements MiddlewareInterface
         } finally {
             $this->rollBackTransactionsLeftOpenByJob($envelope, $transactionNestingLevelsBeforeJob);
         }
+    }
+
+    /**
+     * The fail-closed reset between scopes: the container's (shared with a receiver that switches tenants), else one
+     * built on this middleware's resetters.
+     */
+    protected function getWorkerStateReset(): WorkerStateReset
+    {
+        return $this->workerStateReset ??= new WorkerStateReset($this->servicesThrowErrorsResetter, $this->workerStateResetters);
     }
 
     /**

@@ -124,8 +124,7 @@ class DoctrineEntityRegistry
             self::clearIndexes();
             EntityManagerFactory::clearAllInstanceCaches();
         }
-        $registryIndex = $repoClass . '_' . ($idOrQuery instanceof DoctrineQueryBuilder ? $idOrQuery->getQueryHash(
-            ) : $idOrQuery);
+        $registryIndex = static::buildRegistryIndex($repoClass, $idOrQuery);
 
         /** @var EntityCache $entityCacheAttribute */
         $reflectionClass = ReflectionClass::instance($repoClass);
@@ -287,8 +286,7 @@ class DoctrineEntityRegistry
         string $repoClass,
         string|int|DoctrineQueryBuilder $idOrQuery
     ): void {
-        $registryIndex = $repoClass . '_' . ($idOrQuery instanceof DoctrineQueryBuilder ? $idOrQuery->getQueryHash(
-            ) : $idOrQuery);
+        $registryIndex = static::buildRegistryIndex($repoClass, $idOrQuery);
 
         // Remove from static in-memory registry
         unset(self::$entityRegistry[$registryIndex]);
@@ -321,8 +319,7 @@ class DoctrineEntityRegistry
         if (self::$clearCache) {
             return null;
         }
-        $registryIndex = $repoClass . '_' . ($idOrQuery instanceof DoctrineQueryBuilder ? $idOrQuery->getQueryHash(
-            ) : $idOrQuery);
+        $registryIndex = static::buildRegistryIndex($repoClass, $idOrQuery);
         /** @var DefaultObject $return */
         $return = self::$entityRegistry[$registryIndex] ?? false;
         if ($return){
@@ -428,6 +425,18 @@ class DoctrineEntityRegistry
             $cache->commit();
         }
         self::$deferredCacheGroups = [];
+    }
+
+    /**
+     * The registry key of an entry: the active database scope's prefix (empty without an active scope, so a process
+     * without scopes keeps its keys; {@see EntityManagerFactory::getActiveScopeCacheKeyPrefix()}), the repository class
+     * and the id or query hash. The extended cache key is built from it ({@see self::getCacheKey()}), so a row of one
+     * scope is never served in another, also from a shared cache.
+     */
+    public static function buildRegistryIndex(string $repoClass, string|int|DoctrineQueryBuilder $idOrQuery): string
+    {
+        return EntityManagerFactory::getActiveScopeCacheKeyPrefix() . $repoClass . '_'
+            . ($idOrQuery instanceof DoctrineQueryBuilder ? $idOrQuery->getQueryHash() : $idOrQuery);
     }
 
     /**

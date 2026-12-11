@@ -9,6 +9,7 @@ use DDD\Infrastructure\Services\ServicesThrowErrorsResetter;
 use DDD\Symfony\Messenger\Middleware\FreshWorkerStateMiddleware;
 use DDD\Symfony\Messenger\Middleware\WorkerMonitoringMiddleware;
 use DDD\Symfony\Messenger\Middleware\WorkspaceOriginGuardMiddleware;
+use DDD\Symfony\Messenger\WorkerStateReset;
 use DDD\Symfony\Messenger\WorkerStateResetterInterface;
 use Symfony\Component\DependencyInjection\Argument\TaggedIteratorArgument;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
@@ -31,7 +32,8 @@ use Symfony\Component\DependencyInjection\Reference;
  * lists the middleware (an app pinning it by hand) is left alone.
  *
  * The middleware receives every service tagged {@see WorkerStateResetterInterface::TAG} (interface autoconfiguration,
- * {@see \DDD\Symfony\Kernels\DDDKernel::build()}) as a tagged iterator, in tag priority order.
+ * {@see \DDD\Symfony\Kernels\DDDKernel::build()}) as a tagged iterator, in tag priority order, and the container's
+ * {@see WorkerStateReset} (the fail-closed reset between database scopes, shared with a receiver that switches tenants).
  *
  * The same pass registers the {@see WorkspaceOriginGuardMiddleware} right behind it (a consumed message dispatched by
  * ANOTHER workspace is refused, never run on the wrong code); its own opt-out is `ddd.messenger.workspace_origin_guard: false`.
@@ -88,6 +90,7 @@ class FreshWorkerStateMiddlewarePass implements CompilerPassInterface
                         ->setArgument(0, new Reference($busId . '.messenger.handlers_locator', ContainerInterface::NULL_ON_INVALID_REFERENCE))
                         ->setArgument(1, new Reference(ServicesThrowErrorsResetter::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
                         ->setArgument(2, new TaggedIteratorArgument(WorkerStateResetterInterface::TAG))
+                        ->setArgument(3, new Reference(WorkerStateReset::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
                 );
                 array_unshift($middleware, ['id' => $middlewareId]);
             }

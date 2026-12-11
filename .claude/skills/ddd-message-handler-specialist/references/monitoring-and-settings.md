@@ -30,6 +30,10 @@ Off by default. Console commands: [console-for-agents.md](console-for-agents.md)
 2. Switch it on: `config/app/Common/Workers.php` returning `['enabled' => true]` (a stage file
    `config/app/@stages/<APP_STAGE>/Common/Workers.php` for one stage only). The settings are read from the config
    only, never from the environment.
+   Not in a deployment that serves several databases (`Base.Database.requireActiveScope` on): its buffers outlive a
+   job and would flush through another tenant's database. There `WorkerMonitoringService::isEnabled()` is false
+   (`isRefusedForMultipleDatabaseScopes()`), and a worker refuses to start (`assertAllowedInThisProcess()` throws
+   `WorkerMonitoringNotAllowedException` from `registerWorker()`) until `enabled` is switched off.
 3. Run the sampler every minute — a Cron of the application (`app:crons:upsert`, see `ddd-cli-command-specialist`)
    or a loop of the worker list: `php bin/console app:workers:sample`. Without it a transport nobody consumes has no
    queue history, lost processes are closed late and `app:workers:check` warns `SAMPLER_NOT_RUNNING`. As a Cron

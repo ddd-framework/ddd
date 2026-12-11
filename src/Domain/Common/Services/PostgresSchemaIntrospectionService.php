@@ -33,9 +33,22 @@ class PostgresSchemaIntrospectionService extends DatabaseSchemaIntrospectionServ
     /** @var string|null The schema to introspect; null = the connection's current_schema() */
     protected ?string $schemaName;
 
+    /** @var bool Whether the schema name is read from the connection (and so belongs to the scope it was read on) */
+    protected bool $schemaNameIsReadFromConnection;
+
     public function __construct(?string $schemaName = null)
     {
         $this->schemaName = $schemaName;
+        $this->schemaNameIsReadFromConnection = $schemaName === null;
+    }
+
+    /** Also forgets a schema name read from the connection: it belongs to the scope it was read on */
+    public function invalidateCache(): void
+    {
+        parent::invalidateCache();
+        if ($this->schemaNameIsReadFromConnection) {
+            $this->schemaName = null;
+        }
     }
 
     /**
@@ -43,6 +56,7 @@ class PostgresSchemaIntrospectionService extends DatabaseSchemaIntrospectionServ
      */
     public function getSchemaName(): string
     {
+        $this->invalidateCacheWhenActiveScopeChanged();
         if ($this->schemaName === null) {
             $this->schemaName = (string)EntityManagerFactory::getInstance()->getConnection()->fetchOne('SELECT current_schema()');
         }
@@ -56,6 +70,7 @@ class PostgresSchemaIntrospectionService extends DatabaseSchemaIntrospectionServ
      */
     public function getLiveTableNames(): array
     {
+        $this->invalidateCacheWhenActiveScopeChanged();
         if ($this->liveTableNamesCache !== null) {
             return $this->liveTableNamesCache;
         }
@@ -79,6 +94,7 @@ class PostgresSchemaIntrospectionService extends DatabaseSchemaIntrospectionServ
      */
     public function introspectTable(string $tableName): ?DBCanonicalTable
     {
+        $this->invalidateCacheWhenActiveScopeChanged();
         if (array_key_exists($tableName, $this->tableCache)) {
             return $this->tableCache[$tableName];
         }

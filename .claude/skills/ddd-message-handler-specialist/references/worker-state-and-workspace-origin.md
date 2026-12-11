@@ -46,6 +46,24 @@ application, or state inside one long job: a flag a handler switches early in a 
 of that job. So a checked lookup in a handler or its service uses `enableThrowErrors()` / `restoreThrowErrors()` in
 `finally` (`ddd-service-specialist`), never a bare `$service->throwErrors = true;`.
 
+## A worker that switches database scopes — the reset fails closed
+
+A worker that serves several databases (one per tenant) switches the active scope between jobs
+(`EntityManagerFactory::setActiveScope()`, skill `ddd-service-specialist` › `references/database-scopes.md`). When the
+active scope key differs from the one the process state belongs to, the middleware runs
+`DDD\Symfony\Messenger\WorkerStateReset::resetForScopeChange()` instead of the per-job reset:
+
+- every part runs and must succeed — the handler class's `resetWorkerStateForNewJob()`, every
+  `WorkerStateResetterInterface`, the `throwErrors` reset; the first failure throws `WorkerStateResetFailedException`
+  and the job does not run (the message is retried; the state is not noted, so the next job tries again);
+- the handler's `RESET_WORKER_STATE_BEFORE_JOB = false` does not count;
+- after success the scope key is noted (`getScopeKeyOfWorkerState()`, `noteScopeOfWorkerState()`); further jobs of the
+  same scope take the normal fail-soft path (`isScopeChangedSinceLastReset()` false).
+
+`WorkerStateReset` is a container service injected into the middleware (fourth argument, `FreshWorkerStateMiddlewarePass`);
+a receiver that switches tenants injects the same instance. A process that never switches never takes this path. The
+worker monitoring cannot run in such a process (`references/monitoring-and-settings.md`).
+
 ## Workspace Origin — refused, never rerouted
 
 > **Framework services must survive being auto-registered.** Applications register the framework's own sources
