@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace DDD\Infrastructure\Services;
 
+use DDD\Infrastructure\Untrusted\IsolatedProcess;
+use DDD\Infrastructure\Untrusted\IsolatedSandboxSettings;
 use DDD\Infrastructure\Untrusted\RasterImageDecoder;
 use DDD\Infrastructure\Untrusted\SvgRasterizer;
 use DDD\Infrastructure\Untrusted\UntrustedInputRuntimeCheck;
@@ -84,7 +86,50 @@ class UntrustedInputRuntimeCheckService extends Service
         }
         $svgRasterizerCheck = $this->findSvgRasterizerCheck($probeSvgRasterizerAgain);
         $untrustedInputRuntimeChecks->add($svgRasterizerCheck);
+        $descriptorClosingCheck = $this->checkInheritedDescriptorClosing();
+        $untrustedInputRuntimeChecks->add($descriptorClosingCheck);
+        $processSandboxCheck = $this->checkProcessSandbox();
+        $untrustedInputRuntimeChecks->add($processSandboxCheck);
         return $untrustedInputRuntimeChecks;
+    }
+
+    /**
+     * `inherited-descriptor-closing`: SAFE when {@see IsolatedProcess} closes the descriptors a tool would inherit
+     * (bash or busybox installed), UNAVAILABLE otherwise — the tools then inherit the process's open connections and
+     * files, as before 4.1.
+     */
+    protected function checkInheritedDescriptorClosing(): UntrustedInputRuntimeCheck
+    {
+        if (IsolatedProcess::isInheritedDescriptorClosingAvailable()) {
+            return $this->createCheck('inherited-descriptor-closing', UntrustedInputRuntimeCheck::STATUS_SAFE, 'closed before every isolated process');
+        }
+        return $this->createCheck(
+            'inherited-descriptor-closing',
+            UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE,
+            'no bash or busybox: isolated processes inherit the open descriptors of this process (database, cache and broker connections); install bash'
+        );
+    }
+
+    /**
+     * `process-sandbox`: whether {@see IsolatedProcess::createSandboxed()} runs here (probed once per process) and
+     * what its default settings do not enforce ({@see IsolatedProcess::findSandboxEnforcementGaps()}). UNAVAILABLE —
+     * never a failure — when bubblewrap does not run, and also when it runs with gaps (no seccomp program, no inode
+     * cap): the detail names them. SAFE only when nothing is missing.
+     */
+    protected function checkProcessSandbox(): UntrustedInputRuntimeCheck
+    {
+        if (!IsolatedProcess::isSandboxAvailable()) {
+            return $this->createCheck('process-sandbox', UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, 'bubblewrap is not installed or does not run here (Linux with user namespaces)');
+        }
+        $enforcementGaps = IsolatedProcess::findSandboxEnforcementGaps(new IsolatedSandboxSettings());
+        if ($enforcementGaps !== []) {
+            return $this->createCheck(
+                'process-sandbox',
+                UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE,
+                'bubblewrap runs; not enforced with the default settings: ' . implode('; ', $enforcementGaps)
+            );
+        }
+        return $this->createCheck('process-sandbox', UntrustedInputRuntimeCheck::STATUS_SAFE, 'bubblewrap runs with every limit');
     }
 
     /**

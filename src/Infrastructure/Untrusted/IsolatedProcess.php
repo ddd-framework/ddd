@@ -147,11 +147,20 @@ class IsolatedProcess
             throw new InternalErrorException('No shell can close inherited descriptors (bash or busybox): the sandbox is not available');
         }
         $resolvedBinary = static::resolveBinary($binary);
-        $sandboxInfoPath = rtrim($workingDirectory, '/') . '.sandbox-info.json';
         $seccompProgramPath = $isolatedSandboxSettings->seccompProgramPath;
         if ($seccompProgramPath !== null && !is_readable($seccompProgramPath)) {
             throw new InternalErrorException('The seccomp program of the sandbox is not readable');
         }
+        if ($isolatedSandboxSettings->inodeCappedTmpDirectory !== null) {
+            static::assertIsOnInodeCappedTmpfs($isolatedSandboxSettings->inodeCappedTmpDirectory);
+        }
+        if ($isolatedSandboxSettings->requireEnforcedLimits) {
+            $enforcementGaps = static::findSandboxEnforcementGaps($isolatedSandboxSettings, $workingDirectory);
+            if ($enforcementGaps !== []) {
+                throw new InternalErrorException('The sandbox limits are not enforced: ' . implode('; ', $enforcementGaps));
+            }
+        }
+        $sandboxInfoPath = static::createSandboxInfoFile($workingDirectory);
         $command = array_merge(
             static::buildDescriptorClosingPrefix($seccompProgramPath, $sandboxInfoPath),
             static::buildTimeoutPrefix($timeoutSeconds),
@@ -200,7 +209,10 @@ class IsolatedProcess
         $arguments = array_merge(
             $arguments,
             ['--proc', '/proc', '--dev', '/dev'],
-            ['--size', (string)$isolatedSandboxSettings->tmpfsSizeBytes, '--tmpfs', '/tmp'],
+            $isolatedSandboxSettings->inodeCappedTmpDirectory !== null
+                // the deployment's own directory on a tmpfs with nr_inodes (bubblewrap cannot cap inodes itself)
+                ? ['--bind', $isolatedSandboxSettings->inodeCappedTmpDirectory, '/tmp']
+                : ['--size', (string)$isolatedSandboxSettings->tmpfsSizeBytes, '--tmpfs', '/tmp'],
             ['--bind', $workingDirectory, $workingDirectory]
         );
         foreach ($isolatedSandboxSettings->readOnlyBindPaths as $readOnlyBindPath) {
@@ -223,6 +235,103 @@ class IsolatedProcess
     }
 
     /**
+     * The sandbox info file next to the working directory, created exclusively (`x`, mode 0600) before bubblewrap
+     * writes to it: a name planted beforehand (a symlink or a file of another user in a shared temp directory) refuses
+     * the sandbox instead of redirecting the write or feeding the survivor check a foreign namespace.
+     *
+     * @throws InternalErrorException The file exists already or cannot be created
+     */
+    public static function createSandboxInfoFile(string $workingDirectory): string
+    {
+        $sandboxInfoPath = rtrim($workingDirectory, '/') . '.sandbox-info.json';
+        $sandboxInfoHandle = @fopen($sandboxInfoPath, 'x');
+        if ($sandboxInfoHandle === false) {
+            throw new InternalErrorException('The sandbox info file cannot be created exclusively (it exists already or the directory is not writable)');
+        }
+        fclose($sandboxInfoHandle);
+        @chmod($sandboxInfoPath, 0600);
+        return $sandboxInfoPath;
+    }
+
+    /**
+     * What a sandbox with these settings does NOT enforce (empty = every limit enforced):
+     * - no seccomp program ({@see IsolatedSandboxSettings::$seccompProgramPath}): every system call of the tool reaches
+     *   the kernel (Core ships no program: a BPF program is specific to the architecture and the tools);
+     * - no inode cap on `/tmp`: bubblewrap's tmpfs has a byte size only ({@see IsolatedSandboxSettings::$inodeCappedTmpDirectory});
+     * - a working directory that is not inside the inode-capped directory: the tool writes it on the host's file
+     *   system without a byte or inode cap.
+     *
+     * @param string|null $workingDirectory The job's working directory; null = not checked
+     * @return string[] One line per gap
+     */
+    public static function findSandboxEnforcementGaps(IsolatedSandboxSettings $isolatedSandboxSettings, ?string $workingDirectory = null): array
+    {
+        $enforcementGaps = [];
+        if ($isolatedSandboxSettings->seccompProgramPath === null) {
+            $enforcementGaps[] = 'seccomp: no program (IsolatedSandboxSettings::$seccompProgramPath)';
+        }
+        $inodeCappedTmpDirectory = $isolatedSandboxSettings->inodeCappedTmpDirectory;
+        if ($inodeCappedTmpDirectory === null) {
+            $enforcementGaps[] = 'inodes: /tmp has a byte size only (IsolatedSandboxSettings::$inodeCappedTmpDirectory on a tmpfs mounted with nr_inodes)';
+        }
+        if ($workingDirectory !== null
+            && ($inodeCappedTmpDirectory === null || !str_starts_with(rtrim($workingDirectory, '/') . '/', rtrim($inodeCappedTmpDirectory, '/') . '/'))
+        ) {
+            $enforcementGaps[] = 'working directory: on the host file system without a byte or inode cap (create it inside the inode-capped directory)';
+        }
+        return $enforcementGaps;
+    }
+
+    /**
+     * @throws InternalErrorException The directory is not on a tmpfs mounted with `nr_inodes`
+     */
+    public static function assertIsOnInodeCappedTmpfs(string $directory): void
+    {
+        $mountInfo = @file_get_contents('/proc/self/mountinfo');
+        $realDirectory = realpath($directory);
+        if ($mountInfo === false || $realDirectory === false || !static::isPathOnInodeCappedTmpfs($mountInfo, $realDirectory)) {
+            throw new InternalErrorException('The inode-capped directory of the sandbox is not on a tmpfs mounted with nr_inodes');
+        }
+    }
+
+    /** Whether a path lies on a tmpfs whose mount options carry `nr_inodes` (from `/proc/self/mountinfo` text) */
+    public static function isPathOnInodeCappedTmpfs(string $mountInfo, string $path): bool
+    {
+        $mount = static::findMountOfPath($mountInfo, $path);
+        return $mount !== null && $mount['fileSystemType'] === 'tmpfs' && preg_match('/(^|,)nr_inodes=[1-9]/', $mount['superOptions']) === 1;
+    }
+
+    /**
+     * The mount of a path in `/proc/self/mountinfo` text (the longest mount point that contains it).
+     *
+     * @return array<string, string>|null mountPoint, fileSystemType, superOptions (internal helper)
+     */
+    protected static function findMountOfPath(string $mountInfo, string $path): ?array
+    {
+        $foundMount = null;
+        foreach (explode("\n", $mountInfo) as $mountInfoLine) {
+            $separatorPosition = strpos($mountInfoLine, ' - ');
+            if ($separatorPosition === false) {
+                continue;
+            }
+            $mountFields = explode(' ', substr($mountInfoLine, 0, $separatorPosition));
+            $superFields = explode(' ', substr($mountInfoLine, $separatorPosition + 3));
+            if (count($mountFields) < 5 || count($superFields) < 3) {
+                continue;
+            }
+            $mountPoint = str_replace(['\\040', '\\011', '\\012', '\\134'], [' ', "\t", "\n", '\\'], $mountFields[4]);
+            $mountPointPrefix = rtrim($mountPoint, '/') . '/';
+            if ($path !== $mountPoint && !str_starts_with(rtrim($path, '/') . '/', $mountPointPrefix)) {
+                continue;
+            }
+            if ($foundMount === null || strlen($mountPoint) >= strlen($foundMount['mountPoint'])) {
+                $foundMount = ['mountPoint' => $mountPoint, 'fileSystemType' => $superFields[0], 'superOptions' => $superFields[2]];
+            }
+        }
+        return $foundMount;
+    }
+
+    /**
      * Whether {@see self::createSandboxed()} works on this host: bubblewrap and a descriptor-closing shell are installed
      * and a probe (`true` in a default sandbox) succeeds. Probed once per process; a start check of a service that must
      * not run its converters unsandboxed calls it.
@@ -242,7 +351,10 @@ class IsolatedProcess
             return static::$sandboxAvailable = false;
         } finally {
             if ($workingDirectory !== null) {
-                @unlink(rtrim($workingDirectory, '/') . '.sandbox-info.json');
+                $probeSandboxInfoPath = rtrim($workingDirectory, '/') . '.sandbox-info.json';
+                if (is_file($probeSandboxInfoPath) && !is_link($probeSandboxInfoPath)) {
+                    @unlink($probeSandboxInfoPath);
+                }
                 static::removeWorkingDirectory($workingDirectory);
             }
         }

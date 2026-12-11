@@ -157,7 +157,7 @@ cache and broker connections and its lock files. The closing step is a constant 
 an argument) in front of the command (`IsolatedProcess::buildDescriptorClosingPrefix()`); it needs bash or busybox — dash cannot close a
 descriptor above 9 (`IsolatedProcess::findDescriptorClosingShellCommand()`,
 `IsolatedProcess::isInheritedDescriptorClosingAvailable()`; without one the
-tool starts as before).
+tool starts as before, and `app:untrusted-input:check-runtime` reports `inherited-descriptor-closing` UNAVAILABLE).
 
 `IsolatedProcess::createSandboxed()` (Linux, `bwrap` installed) adds a bubblewrap sandbox
 (`IsolatedProcess::buildBubblewrapArguments()`): fresh user, pid, ipc, mount, uts, net and cgroup namespaces (loopback only, no route),
@@ -182,8 +182,18 @@ $isolatedSandboxProcess->removeSandboxInfoFile();
 - `IsolatedProcess::isSandboxAvailable()`: bubblewrap present and a probe sandbox runs (memoized); a service that must
   not convert unsandboxed checks it at start. In a container bubblewrap needs user namespaces (Docker: seccomp and
   AppArmor unconfined or a profile that allows them).
-- No inode cap on `/tmp`: bubblewrap has no option for it; a deployment that needs one binds its own tmpfs with
-  `nr_inodes` through `readWriteBindPaths`.
+- **What it does not enforce by default** (`IsolatedProcess::findSandboxEnforcementGaps($settings, $workingDirectory)`,
+  one line per gap): no seccomp filter (Core ships no BPF program — it is specific to the architecture and the tools;
+  a deployment compiles one and sets `seccompProgramPath`), no inode cap on `/tmp` (bubblewrap's tmpfs takes a byte size
+  only), and a working directory on the host's file system without a byte or inode cap. For the inode cap the
+  deployment mounts a tmpfs with `nr_inodes` and sets `IsolatedSandboxSettings::$inodeCappedTmpDirectory` to a
+  directory on it: it is bound as `/tmp` instead of bubblewrap's tmpfs and checked at start
+  (`IsolatedProcess::assertIsOnInodeCappedTmpfs()`, from `/proc/self/mountinfo`; `IsolatedProcess::isPathOnInodeCappedTmpfs()`);
+  it creates the job's working directory inside it too. `IsolatedSandboxSettings::$requireEnforcedLimits = true` makes
+  `createSandboxed()` refuse a sandbox with any gap.
+- The info file is created exclusively before bubblewrap writes it (`IsolatedProcess::createSandboxInfoFile()`, mode
+  0600): a name planted beside the working directory refuses the sandbox. The survivor check never treats the
+  caller's own PID namespace as the sandbox's.
 
 Errors: refused content throws `UntrustedContentException` (a 400); a refused image format throws
 `UnsupportedImageFormatException` (an `ImagickException`, so existing "could not decode" handling keeps working).
@@ -237,6 +247,10 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_EDGE_PIXELS`. Health checks call
   `UntrustedInputRuntimeCheckService::checkRuntime()->isSafe()`: the renderer probe runs at most once per process
   (static memo); `checkRuntime(probeSvgRasterizerAgain: true)` probes afresh, which the command always does.
+  Two more entries, never a failure: `inherited-descriptor-closing` (SAFE when bash or busybox closes the inherited
+  descriptors, UNAVAILABLE when isolated processes inherit them as before) and `process-sandbox` (UNAVAILABLE when
+  bubblewrap does not run here, and also when it runs with the default settings' gaps — the detail names them; SAFE only
+  without a gap).
 
 ## The ImageMagick policy (second fence)
 

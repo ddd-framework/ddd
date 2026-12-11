@@ -113,6 +113,32 @@ class IsolatedProcessSandboxTest extends TestCase
         $this->assertStringNotContainsString('WRITTEN', $cappedSandbox->process->getOutput());
     }
 
+    /**
+     * With an inode-capped directory (DDD_TEST_INODE_CAPPED_TMP: a directory on a tmpfs mounted with nr_inodes, e.g.
+     * `docker run --tmpfs /var/sandbox:size=16m,nr_inodes=300`) the sandbox's `/tmp` runs out of inodes, not of
+     * kernel memory: empty files stop at the cap.
+     */
+    public function testAnInodeCappedTmpStopsEmptyFilesAtTheCap(): void
+    {
+        $inodeCappedRoot = (string)getenv('DDD_TEST_INODE_CAPPED_TMP');
+        if ($inodeCappedRoot === '') {
+            $this->markTestSkipped('DDD_TEST_INODE_CAPPED_TMP names no directory on a tmpfs with nr_inodes');
+        }
+        $inodeCappedTmpDirectory = $inodeCappedRoot . '/job-tmp-' . bin2hex(random_bytes(4));
+        mkdir($inodeCappedTmpDirectory, 0700);
+        $this->workingDirectories[] = $inodeCappedTmpDirectory;
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->inodeCappedTmpDirectory = $inodeCappedTmpDirectory;
+        $inodeCappedSandbox = $this->runSandboxed(
+            'bash',
+            ['-c', 'for i in $(seq 1 5000); do : > /tmp/f$i 2>/dev/null || { echo STOPPED $i; exit 0; }; done; echo ALL'],
+            $isolatedSandboxSettings
+        );
+        $output = $inodeCappedSandbox->process->getOutput();
+        $this->assertStringContainsString('STOPPED', $output, 'the inode cap stops the files: ' . $output);
+        $this->assertStringNotContainsString('ALL', $output);
+    }
+
     public function testNoProcessSurvivesTheSandbox(): void
     {
         $isolatedSandboxProcess = $this->runSandboxed('bash', ['-c', 'setsid sleep 60 </dev/null >/dev/null 2>&1 & disown; echo STARTED']);

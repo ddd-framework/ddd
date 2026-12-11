@@ -66,6 +66,10 @@ class IsolatedSandboxProcess
         if ($pidNamespaceInode === null || !is_dir('/proc')) {
             return [];
         }
+        // never the caller's own PID namespace: an info file naming it would make every process of the host a "survivor"
+        if (@readlink('/proc/self/ns/pid') === 'pid:[' . $pidNamespaceInode . ']') {
+            return [];
+        }
         $survivingProcessIds = [];
         foreach (scandir('/proc') ?: [] as $procEntryName) {
             if (!ctype_digit($procEntryName)) {

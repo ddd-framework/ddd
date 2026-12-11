@@ -1,0 +1,129 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\Infrastructure\Untrusted;
+
+use DDD\Infrastructure\Exceptions\InternalErrorException;
+use DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService;
+use DDD\Infrastructure\Untrusted\IsolatedProcess;
+use DDD\Infrastructure\Untrusted\IsolatedSandboxSettings;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * What the sandbox enforces is reported honestly (no seccomp program and no inode cap by default), the inode-capped
+ * `/tmp` replaces bubblewrap's tmpfs, the info file is created exclusively, and the runtime check shows both the
+ * descriptor closing and the sandbox. Runs on every OS (no bubblewrap needed).
+ */
+class IsolatedProcessSandboxEnforcementTest extends TestCase
+{
+    protected const string MOUNT_INFO = <<<'MOUNTINFO'
+        22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw
+        40 22 0:35 / /tmp rw,nosuid,nodev shared:20 - tmpfs tmpfs rw,size=1048576k
+        41 22 0:36 / /var/sandbox\040scratch rw,nosuid,nodev shared:21 - tmpfs tmpfs rw,size=262144k,nr_inodes=4096
+        MOUNTINFO;
+
+    /** @var string[] Paths removed after the test */
+    protected array $createdPaths = [];
+
+    protected function tearDown(): void
+    {
+        foreach (array_reverse($this->createdPaths) as $createdPath) {
+            if (is_link($createdPath) || is_file($createdPath)) {
+                @unlink($createdPath);
+            } elseif (is_dir($createdPath)) {
+                IsolatedProcess::removeWorkingDirectory($createdPath);
+            }
+        }
+    }
+
+    public function testDefaultSettingsReportSeccompAndInodeGaps(): void
+    {
+        $enforcementGaps = IsolatedProcess::findSandboxEnforcementGaps(new IsolatedSandboxSettings(), '/tmp/ddd-job-1');
+        $this->assertCount(3, $enforcementGaps);
+        $this->assertStringStartsWith('seccomp:', $enforcementGaps[0]);
+        $this->assertStringStartsWith('inodes:', $enforcementGaps[1]);
+        $this->assertStringStartsWith('working directory:', $enforcementGaps[2]);
+
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->seccompProgramPath = '/etc/ddd/converter.bpf';
+        $isolatedSandboxSettings->inodeCappedTmpDirectory = '/var/sandbox/job-1';
+        $this->assertSame([], IsolatedProcess::findSandboxEnforcementGaps($isolatedSandboxSettings, '/var/sandbox/job-1/work'));
+        $this->assertCount(1, IsolatedProcess::findSandboxEnforcementGaps($isolatedSandboxSettings, '/tmp/ddd-job-1'));
+    }
+
+    public function testTheInodeCapIsReadFromTheMountOptions(): void
+    {
+        $this->assertTrue(IsolatedProcess::isPathOnInodeCappedTmpfs(self::MOUNT_INFO, '/var/sandbox scratch/job-1'));
+        $this->assertFalse(IsolatedProcess::isPathOnInodeCappedTmpfs(self::MOUNT_INFO, '/tmp/job-1'), 'a tmpfs without nr_inodes');
+        $this->assertFalse(IsolatedProcess::isPathOnInodeCappedTmpfs(self::MOUNT_INFO, '/var/lib/job-1'), 'not a tmpfs');
+    }
+
+    public function testTheInodeCappedDirectoryIsBoundAsTmp(): void
+    {
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->inodeCappedTmpDirectory = '/var/sandbox/job-1';
+        $bubblewrapArguments = IsolatedProcess::buildBubblewrapArguments('/var/sandbox/job-1/work', $isolatedSandboxSettings, false);
+        $this->assertNotContains('--tmpfs', $bubblewrapArguments);
+        $bindPosition = array_search('/var/sandbox/job-1', $bubblewrapArguments, true);
+        $this->assertSame('--bind', $bubblewrapArguments[$bindPosition - 1]);
+        $this->assertSame('/tmp', $bubblewrapArguments[$bindPosition + 1]);
+
+        $defaultArguments = IsolatedProcess::buildBubblewrapArguments('/tmp/ddd-job-1', new IsolatedSandboxSettings(), false);
+        $this->assertContains('--tmpfs', $defaultArguments);
+        $this->assertContains('--die-with-parent', $defaultArguments);
+        $this->assertContains('--unshare-all', $defaultArguments);
+    }
+
+    public function testRequiredLimitsRefuseASandboxWithGaps(): void
+    {
+        if ((new \Symfony\Component\Process\ExecutableFinder())->find('bwrap') === null || !IsolatedProcess::isInheritedDescriptorClosingAvailable()) {
+            $this->markTestSkipped('needs bwrap and bash (the refusal comes after the installation checks)');
+        }
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->requireEnforcedLimits = true;
+        $workingDirectory = IsolatedProcess::createWorkingDirectory('gap-test');
+        $this->createdPaths[] = $workingDirectory;
+        $this->expectException(InternalErrorException::class);
+        $this->expectExceptionMessage('not enforced');
+        IsolatedProcess::createSandboxed('true', [], $workingDirectory, $isolatedSandboxSettings);
+    }
+
+    public function testTheSandboxInfoFileIsCreatedExclusively(): void
+    {
+        $workingDirectory = IsolatedProcess::createWorkingDirectory('info-test');
+        $this->createdPaths[] = $workingDirectory;
+        $plantedTarget = $workingDirectory . '-planted-target';
+        file_put_contents($plantedTarget, 'must stay');
+        $this->createdPaths[] = $plantedTarget;
+        // a name planted before the sandbox starts (a symlink in a shared temp directory) refuses the sandbox
+        symlink($plantedTarget, $workingDirectory . '.sandbox-info.json');
+        $this->createdPaths[] = $workingDirectory . '.sandbox-info.json';
+        try {
+            IsolatedProcess::createSandboxInfoFile($workingDirectory);
+            $this->fail('a planted info file is refused');
+        } catch (InternalErrorException) {
+            $this->assertSame('must stay', file_get_contents($plantedTarget));
+        }
+        unlink($workingDirectory . '.sandbox-info.json');
+        $sandboxInfoPath = IsolatedProcess::createSandboxInfoFile($workingDirectory);
+        $this->assertSame(0600, fileperms($sandboxInfoPath) & 0777);
+    }
+
+    public function testTheRuntimeCheckReportsDescriptorClosingAndTheSandbox(): void
+    {
+        $untrustedInputRuntimeChecks = (new UntrustedInputRuntimeCheckService())->checkRuntime();
+        $checksByName = [];
+        foreach ($untrustedInputRuntimeChecks->getElements() as $untrustedInputRuntimeCheck) {
+            $checksByName[$untrustedInputRuntimeCheck->name] = $untrustedInputRuntimeCheck;
+        }
+        $this->assertArrayHasKey('inherited-descriptor-closing', $checksByName);
+        $this->assertSame(
+            IsolatedProcess::isInheritedDescriptorClosingAvailable() ? 'SAFE' : 'UNAVAILABLE',
+            $checksByName['inherited-descriptor-closing']->status
+        );
+        $this->assertArrayHasKey('process-sandbox', $checksByName);
+        // the default settings carry no seccomp program and no inode cap: never reported SAFE
+        $this->assertSame('UNAVAILABLE', $checksByName['process-sandbox']->status);
+    }
+}

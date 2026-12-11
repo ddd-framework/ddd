@@ -9,9 +9,13 @@ namespace DDD\Infrastructure\Untrusted;
  * the working directory (read-write): the caller's own binds, the size of `/tmp`, the uid / gid the tool runs as inside
  * its user namespace, and an optional seccomp program.
  *
- * Inode count of `/tmp`: bubblewrap has no option for it; the tmpfs keeps the kernel's default (half the RAM pages),
- * its inodes are kernel memory charged to the caller's cgroup. A deployment that needs a hard inode cap mounts its own
- * tmpfs with `nr_inodes` and names it in {@see self::$readWriteBindPaths}.
+ * Not enforced by default ({@see IsolatedProcess::findSandboxEnforcementGaps()}): a seccomp filter (Core ships no BPF
+ * program — it is specific to the architecture and the tools; a deployment compiles one and names it in
+ * {@see self::$seccompProgramPath}) and an inode cap of `/tmp` (bubblewrap's tmpfs takes a byte size only; its inodes
+ * are kernel memory charged to the caller's cgroup). A deployment that needs the inode cap mounts its own tmpfs with
+ * `nr_inodes` and names a directory on it in {@see self::$inodeCappedTmpDirectory} (bound as `/tmp`, checked at
+ * start); it creates the job's working directory inside it too. {@see self::$requireEnforcedLimits} refuses a sandbox
+ * with a gap.
  *
  * A plain settings object (no DDD value object: it is built before any container exists and never serialized).
  */
@@ -55,4 +59,18 @@ class IsolatedSandboxSettings
 
     /** @var string|null Path of a compiled seccomp BPF program (bubblewrap `--seccomp`); null = none */
     public ?string $seccompProgramPath = null;
+
+    /**
+     * @var string|null A directory on a tmpfs mounted with `nr_inodes`, bound read-write as the sandbox's `/tmp` instead
+     *     of bubblewrap's own tmpfs (whose {@see self::$tmpfsSizeBytes} then does not apply: the mount's size does);
+     *     null = bubblewrap's tmpfs without an inode cap
+     */
+    public ?string $inodeCappedTmpDirectory = null;
+
+    /**
+     * @var bool true = {@see IsolatedProcess::createSandboxed()} refuses to build a sandbox with an enforcement gap
+     *     ({@see IsolatedProcess::findSandboxEnforcementGaps()}: no seccomp program, no inode cap, a working directory
+     *     outside the inode-capped directory)
+     */
+    public bool $requireEnforcedLimits = false;
 }
