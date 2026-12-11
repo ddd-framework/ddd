@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.1.0
 
 - feat(database): database scopes for processes that serve several databases (one per tenant).
   `EntityManagerFactory::setActiveScope($scope, $generation)` switches the scope every access without one works on
