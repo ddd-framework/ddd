@@ -2,6 +2,17 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- fix(untrusted): `IsolatedProcess::create()` closes every inherited descriptor above stderr before the tool starts
+  (PHP opens files and sockets without close-on-exec: converters held the worker's database, cache and broker
+  connections and its lock files). Needs bash or busybox on the host (dash cannot close descriptors above 9); without
+  one the tool starts as before (`isInheritedDescriptorClosingAvailable()`). Host steps: none (images with bash are
+  covered).
+- feat(untrusted): `IsolatedProcess::createSandboxed()` runs a tool in a bubblewrap sandbox (fresh namespaces incl. net
+  and ipc, no capabilities, cleared environment, sized tmpfs `/tmp`, explicit binds; `IsolatedSandboxSettings`) and
+  answers an `IsolatedSandboxProcess` with the survivor check by PID-namespace inode; `isSandboxAvailable()`.
+
 ## 4.0.3
 
 - fix(openapi): an object property that is required (`#[Required]` or a required `#[Parameter]`), whose declared type

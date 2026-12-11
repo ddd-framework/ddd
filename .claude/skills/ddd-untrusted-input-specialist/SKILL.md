@@ -1,6 +1,6 @@
 ---
 name: ddd-untrusted-input-specialist
-description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run or interpreted as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder (pinned Imagick decode), GuardedHttpFetchService (SSRF-safe fetch, re-checked redirects), SafeXml, ContainedPath (path traversal), IsolatedProcess, ArchiveInspector (zip bombs), UntrustedContentResponseDto (nosniff, CSP sandbox), ExcelDocument text cells (formula injection), Datafilter sanitizeHtml, UnsafeNameCharacters (bidi-spoofed names), SvgSanitizer, SvgRasterizer (SVG to PNG); the sink scan UntrustedSinkScanTestCase with its allowlist, behaviour tests, the ImageMagick allow-list policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
+description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder (pinned decode), GuardedHttpFetchService (SSRF-safe fetch, re-checked redirects), SafeXml, ContainedPath (path traversal), IsolatedProcess (closed descriptors, bubblewrap sandbox), ArchiveInspector (zip bombs), UntrustedContentResponseDto (nosniff, CSP sandbox), ExcelDocument text cells, Datafilter sanitizeHtml, UnsafeNameCharacters (bidi names), SvgSanitizer, SvgRasterizer (SVG to PNG); the sink scan UntrustedSinkScanTestCase and allowlist, behaviour tests, the ImageMagick allow-list policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -42,6 +42,7 @@ dimensions).
 | parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` / `createReader()` | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()` |
 | a path from a request | `ContainedPath::resolveExistingFile($root, $relative, ['svg'])` / `resolveNewFile()` | `file_get_contents($root . $requestDto->path)` |
 | run a converter / scanner | `IsolatedProcess::create($binary, $arguments, $workingDirectory, $timeout)` + `createWorkingDirectory()` / `removeWorkingDirectory()` | `exec()`, `shell_exec()`, `Process::fromShellCommandline()`, foreign names on a command line |
+| run a converter without network, other processes or host files (Linux) | `IsolatedProcess::createSandboxed($binary, $arguments, $workingDirectory, $isolatedSandboxSettings)` → `IsolatedSandboxProcess` (bubblewrap; below) | a converter of a shared worker on the host's network |
 | look into a ZIP (OOXML, ODF) | `ArchiveInspector::inspectZip($path)` → `ArchiveInspection` (entry names, sizes, `hasUnsafeEntryNames`); `readEntry()` with a cap | `ZipArchive::extractTo()`, `PharData` |
 | serve foreign bytes | `new UntrustedContentResponseDto($bytes, $serverType, $fileName, $inlineWanted)` or `UntrustedContentHeaders::applyToResponse()` | the stored client type as Content-Type, a raw file name in `Content-Disposition` |
 | a spreadsheet export | `ExcelDocument::fromArray()` / `addSheetFromData()`; own sheets: `ExcelDocument::writeCellValue()`, `createXlsxWriter()` | `$sheet->setCellValue()` / `fromArray()` with user strings |
@@ -145,6 +146,44 @@ by librsvg's `rsvg-convert` under a memory cap, never by ImageMagick and never b
 - `findUnavailabilityReason()`: null when rendering is on, else why (no rsvg-convert, resvg configured, binary not
   executable, no memory cap; with the install hint `INSTALL_HINT`). Hosts install `librsvg2-bin` (Debian / Ubuntu;
   `librsvg` on Alpine) and `prlimit` (util-linux).
+
+### Processes (`IsolatedProcess`)
+
+`IsolatedProcess::create()` runs a tool with an argument array, a server-generated working directory, a stripped
+environment, `timeout -k` and `prlimit --as` (when installed). Before the tool starts, every descriptor above stderr
+is closed: PHP opens files and sockets without close-on-exec, so a converter would otherwise hold the worker's database,
+cache and broker connections and its lock files. The closing step is a constant shell script
+(`IsolatedProcess::DESCRIPTOR_CLOSING_SCRIPT`, run as `IsolatedProcess::DESCRIPTOR_CLOSING_PROCESS_NAME`, every value
+an argument) in front of the command (`IsolatedProcess::buildDescriptorClosingPrefix()`); it needs bash or busybox — dash cannot close a
+descriptor above 9 (`IsolatedProcess::findDescriptorClosingShellCommand()`,
+`IsolatedProcess::isInheritedDescriptorClosingAvailable()`; without one the
+tool starts as before).
+
+`IsolatedProcess::createSandboxed()` (Linux, `bwrap` installed) adds a bubblewrap sandbox
+(`IsolatedProcess::buildBubblewrapArguments()`): fresh user, pid, ipc, mount, uts, net and cgroup namespaces (loopback only, no route),
+`--disable-userns`, a new session, killed with its parent, no capabilities, a cleared environment, fresh `/proc` and
+`/dev`, the system directories read-only, a tmpfs `/tmp` of `IsolatedSandboxSettings::$tmpfsSizeBytes` (default 64 MiB),
+the working directory read-write, nothing else of the host. `IsolatedSandboxSettings`: `readOnlyBindPaths`,
+`readWriteBindPaths`, `tmpfsSizeBytes`, `uid` / `gid` inside the user namespace, `seccompProgramPath` (a compiled BPF
+program, passed as descriptor `IsolatedProcess::SANDBOX_SECCOMP_DESCRIPTOR`). bubblewrap writes its info (child pid,
+namespace inodes) to descriptor `IsolatedProcess::SANDBOX_INFO_DESCRIPTOR`, a file beside the working directory:
+
+```php
+$isolatedSandboxProcess = IsolatedProcess::createSandboxed('pdftoppm', ['-png', 'in.pdf', 'page'], $workingDirectory);
+$isolatedSandboxProcess->process->run();
+$survivingProcessIds = $isolatedSandboxProcess->findSurvivingProcessIds();   // [] expected: the PID namespace died with it
+$isolatedSandboxProcess->killSurvivingProcesses();
+$isolatedSandboxProcess->removeSandboxInfoFile();
+```
+
+- `IsolatedSandboxProcess`: `getPidNamespaceInode()`, `getNetworkNamespaceInode()`, `getIpcNamespaceInode()`,
+  `getSandboxChildProcessId()`; survivors are found by the PID-namespace inode (`/proc/<pid>/ns/pid`), zombies not
+  counted.
+- `IsolatedProcess::isSandboxAvailable()`: bubblewrap present and a probe sandbox runs (memoized); a service that must
+  not convert unsandboxed checks it at start. In a container bubblewrap needs user namespaces (Docker: seccomp and
+  AppArmor unconfined or a profile that allows them).
+- No inode cap on `/tmp`: bubblewrap has no option for it; a deployment that needs one binds its own tmpfs with
+  `nr_inodes` through `readWriteBindPaths`.
 
 Errors: refused content throws `UntrustedContentException` (a 400); a refused image format throws
 `UnsupportedImageFormatException` (an `ImagickException`, so existing "could not decode" handling keeps working).

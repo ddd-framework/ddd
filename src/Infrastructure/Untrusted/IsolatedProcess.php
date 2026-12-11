@@ -15,13 +15,59 @@ use Symfony\Component\Process\Process;
  * - an environment stripped of every inherited variable (no secret of the PHP process reaches the tool), only PATH,
  *   HOME, TMPDIR and LANG;
  * - `timeout -k` as the outer kill switch for the whole process group (when coreutils `timeout` exists), the Process
- *   timeout as a backstop; `prlimit --as` caps the address space when `prlimit` exists.
+ *   timeout as a backstop; `prlimit --as` caps the address space when `prlimit` exists;
+ * - every descriptor above stderr the PHP process holds is closed before the tool starts
+ *   ({@see self::buildDescriptorClosingPrefix()}): PHP opens files and sockets without close-on-exec, so the tool
+ *   would otherwise inherit the process's open database, cache and storage connections and its lock files.
  *
- * Network isolation is not in reach of PHP: tools that do not need the network get none from the container or
- * sandbox they run in.
+ * Network isolation is not in reach of {@see self::create()}: a tool that must not reach the network, other processes
+ * or the host's files runs through {@see self::createSandboxed()} (bubblewrap: fresh user, pid, ipc, mount, uts, net and
+ * cgroup namespaces, explicit binds, a sized tmpfs).
  */
 class IsolatedProcess
 {
+    /**
+     * @var string The descriptor-closing step: closes every descriptor above 2 (listed from /proc/self/fd, else
+     *     /dev/fd), then opens the seccomp program as descriptor 3 and the sandbox info file as descriptor 4 when their
+     *     paths are given (first two arguments, empty = none), then replaces itself by the command. Constant text,
+     *     every value an argument: nothing is interpolated into it.
+     */
+    public const string DESCRIPTOR_CLOSING_SCRIPT = <<<'SCRIPT'
+        seccomp_program_path=$1
+        sandbox_info_path=$2
+        shift 2
+        for descriptor_path in /proc/self/fd/* /dev/fd/*; do
+            descriptor=${descriptor_path##*/}
+            case $descriptor in
+                ''|*[!0-9]*) continue ;;
+            esac
+            if [ "$descriptor" -gt 2 ]; then
+                eval "exec $descriptor>&-"
+            fi
+        done
+        if [ -n "$seccomp_program_path" ]; then
+            exec 3<"$seccomp_program_path" || exit 125
+        fi
+        if [ -n "$sandbox_info_path" ]; then
+            exec 4>"$sandbox_info_path" || exit 125
+        fi
+        exec "$@"
+        SCRIPT;
+
+    /** @var int The descriptor the seccomp program is passed on to bubblewrap */
+    public const int SANDBOX_SECCOMP_DESCRIPTOR = 3;
+
+    /** @var int The descriptor bubblewrap writes its info (child pid, namespace ids) to */
+    public const int SANDBOX_INFO_DESCRIPTOR = 4;
+
+    /** @var string The name the closing step runs under (its $0) */
+    public const string DESCRIPTOR_CLOSING_PROCESS_NAME = 'ddd-isolated-process';
+
+    /** @var string[]|null The shell command of the closing step ([] = none usable), found once per process */
+    protected static ?array $descriptorClosingShellCommand = null;
+
+    /** @var bool|null Whether {@see self::createSandboxed()} works on this host, probed once per process */
+    protected static ?bool $sandboxAvailable = null;
     /** @var string PATH of the child */
     public const string SAFE_PATH = '/usr/local/bin:/usr/bin:/bin';
 
@@ -51,6 +97,7 @@ class IsolatedProcess
         ?int $addressSpaceBytes = self::DEFAULT_ADDRESS_SPACE_BYTES
     ): Process {
         $command = array_merge(
+            static::buildDescriptorClosingPrefix(),
             static::buildTimeoutPrefix($timeoutSeconds),
             $addressSpaceBytes !== null ? static::buildAddressSpacePrefix($addressSpaceBytes) : [],
             [static::resolveBinary($binary)],
@@ -59,6 +106,201 @@ class IsolatedProcess
         $process = new Process($command, $workingDirectory, static::buildIsolatedEnvironment($workingDirectory));
         $process->setTimeout($timeoutSeconds + 10);
         return $process;
+    }
+
+    /**
+     * Builds the tool's process inside a bubblewrap sandbox (Linux): fresh user, pid, ipc, mount, uts, net and cgroup
+     * namespaces (`--unshare-all --unshare-user`), no network but loopback, no further user namespaces
+     * (`--disable-userns`), a new session, killed with its parent, no capabilities, a cleared environment (PATH, HOME,
+     * TMPDIR, LANG only), a fresh `/proc` and `/dev`, a tmpfs `/tmp` of {@see IsolatedSandboxSettings::$tmpfsSizeBytes},
+     * the system directories read-only and only the binds the settings name, plus the working directory read-write.
+     * The descriptor-closing step, `timeout -k` and `prlimit --as` wrap bubblewrap as in {@see self::create()}.
+     *
+     * The caller runs `$isolatedSandboxProcess->process` and, after it ended, may check
+     * {@see IsolatedSandboxProcess::findSurvivingProcessIds()} (processes still in the sandbox's PID namespace, found by
+     * its namespace inode; none is expected: the namespace ends with its init).
+     *
+     * @param string $binary name on the PATH or an absolute path (must be inside a read-only bind)
+     * @param string[] $arguments every argument separately; foreign values only as files the caller named
+     * @param string $workingDirectory server-generated; bound read-write at the same path, used as HOME and the
+     *     current directory; the sandbox info file is written next to it
+     * @param IsolatedSandboxSettings|null $isolatedSandboxSettings binds, tmpfs size, entry uid / gid, seccomp program
+     * @param int $timeoutSeconds
+     * @param int|null $addressSpaceBytes null = no prlimit
+     * @return IsolatedSandboxProcess
+     * @throws InternalErrorException bubblewrap or the binary is not installed, no descriptor-closing shell exists
+     */
+    public static function createSandboxed(
+        string $binary,
+        array $arguments,
+        string $workingDirectory,
+        ?IsolatedSandboxSettings $isolatedSandboxSettings = null,
+        int $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS,
+        ?int $addressSpaceBytes = self::DEFAULT_ADDRESS_SPACE_BYTES
+    ): IsolatedSandboxProcess {
+        $isolatedSandboxSettings ??= new IsolatedSandboxSettings();
+        $bubblewrapBinary = (new ExecutableFinder())->find('bwrap');
+        if ($bubblewrapBinary === null) {
+            throw new InternalErrorException('bwrap (bubblewrap) is not installed: the sandbox is not available');
+        }
+        if (static::findDescriptorClosingShellCommand() === []) {
+            throw new InternalErrorException('No shell can close inherited descriptors (bash or busybox): the sandbox is not available');
+        }
+        $resolvedBinary = static::resolveBinary($binary);
+        $sandboxInfoPath = rtrim($workingDirectory, '/') . '.sandbox-info.json';
+        $seccompProgramPath = $isolatedSandboxSettings->seccompProgramPath;
+        if ($seccompProgramPath !== null && !is_readable($seccompProgramPath)) {
+            throw new InternalErrorException('The seccomp program of the sandbox is not readable');
+        }
+        $command = array_merge(
+            static::buildDescriptorClosingPrefix($seccompProgramPath, $sandboxInfoPath),
+            static::buildTimeoutPrefix($timeoutSeconds),
+            $addressSpaceBytes !== null ? static::buildAddressSpacePrefix($addressSpaceBytes) : [],
+            [$bubblewrapBinary],
+            static::buildBubblewrapArguments($workingDirectory, $isolatedSandboxSettings, $seccompProgramPath !== null),
+            ['--', $resolvedBinary],
+            array_map('strval', array_values($arguments))
+        );
+        $process = new Process($command, $workingDirectory, static::buildIsolatedEnvironment($workingDirectory));
+        $process->setTimeout($timeoutSeconds + 10);
+        return new IsolatedSandboxProcess($process, $sandboxInfoPath);
+    }
+
+    /**
+     * The bubblewrap arguments of {@see self::createSandboxed()} (without the command).
+     *
+     * @return string[]
+     */
+    public static function buildBubblewrapArguments(
+        string $workingDirectory,
+        IsolatedSandboxSettings $isolatedSandboxSettings,
+        bool $withSeccompProgram
+    ): array {
+        $arguments = [
+            '--unshare-all',
+            '--unshare-user',
+            '--disable-userns',
+            '--new-session',
+            '--die-with-parent',
+            '--cap-drop', 'ALL',
+            '--clearenv',
+            '--setenv', 'PATH', static::SAFE_PATH,
+            '--setenv', 'HOME', $workingDirectory,
+            '--setenv', 'TMPDIR', '/tmp',
+            '--setenv', 'LANG', 'C.UTF-8',
+        ];
+        foreach (IsolatedSandboxSettings::SYSTEM_READ_ONLY_PATHS as $systemPath) {
+            if (is_link($systemPath)) {
+                $arguments = array_merge($arguments, ['--symlink', (string)readlink($systemPath), $systemPath]);
+            } elseif (is_dir($systemPath) || is_file($systemPath)) {
+                $arguments = array_merge($arguments, ['--ro-bind', $systemPath, $systemPath]);
+            }
+        }
+        // the fresh /tmp first: a bind below /tmp (the working directory usually is) mounted before it would be hidden
+        $arguments = array_merge(
+            $arguments,
+            ['--proc', '/proc', '--dev', '/dev'],
+            ['--size', (string)$isolatedSandboxSettings->tmpfsSizeBytes, '--tmpfs', '/tmp'],
+            ['--bind', $workingDirectory, $workingDirectory]
+        );
+        foreach ($isolatedSandboxSettings->readOnlyBindPaths as $readOnlyBindPath) {
+            $arguments = array_merge($arguments, ['--ro-bind', $readOnlyBindPath, $readOnlyBindPath]);
+        }
+        foreach ($isolatedSandboxSettings->readWriteBindPaths as $readWriteBindPath) {
+            $arguments = array_merge($arguments, ['--bind', $readWriteBindPath, $readWriteBindPath]);
+        }
+        $arguments = array_merge($arguments, ['--chdir', $workingDirectory]);
+        if ($isolatedSandboxSettings->uid !== null) {
+            $arguments = array_merge($arguments, ['--uid', (string)$isolatedSandboxSettings->uid]);
+        }
+        if ($isolatedSandboxSettings->gid !== null) {
+            $arguments = array_merge($arguments, ['--gid', (string)$isolatedSandboxSettings->gid]);
+        }
+        if ($withSeccompProgram) {
+            $arguments = array_merge($arguments, ['--seccomp', (string)static::SANDBOX_SECCOMP_DESCRIPTOR]);
+        }
+        return array_merge($arguments, ['--info-fd', (string)static::SANDBOX_INFO_DESCRIPTOR]);
+    }
+
+    /**
+     * Whether {@see self::createSandboxed()} works on this host: bubblewrap and a descriptor-closing shell are installed
+     * and a probe (`true` in a default sandbox) succeeds. Probed once per process; a start check of a service that must
+     * not run its converters unsandboxed calls it.
+     */
+    public static function isSandboxAvailable(): bool
+    {
+        if (static::$sandboxAvailable !== null) {
+            return static::$sandboxAvailable;
+        }
+        $workingDirectory = null;
+        try {
+            $workingDirectory = static::createWorkingDirectory('sandbox-probe');
+            $isolatedSandboxProcess = static::createSandboxed('true', [], $workingDirectory, null, 10, null);
+            $isolatedSandboxProcess->process->run();
+            return static::$sandboxAvailable = $isolatedSandboxProcess->process->isSuccessful();
+        } catch (\Throwable) {
+            return static::$sandboxAvailable = false;
+        } finally {
+            if ($workingDirectory !== null) {
+                @unlink(rtrim($workingDirectory, '/') . '.sandbox-info.json');
+                static::removeWorkingDirectory($workingDirectory);
+            }
+        }
+    }
+
+    /**
+     * Whether inherited descriptors are closed before a tool starts (a shell that can close any descriptor number is
+     * installed: bash or busybox; dash cannot close descriptors above 9).
+     */
+    public static function isInheritedDescriptorClosingAvailable(): bool
+    {
+        return static::findDescriptorClosingShellCommand() !== [];
+    }
+
+    /**
+     * The descriptor-closing step in front of a command ({@see self::DESCRIPTOR_CLOSING_SCRIPT}); empty when no shell
+     * that can close every descriptor number is installed (the command then inherits the descriptors as before).
+     *
+     * @param string|null $seccompProgramPath opened as descriptor {@see self::SANDBOX_SECCOMP_DESCRIPTOR} after the closing
+     * @param string|null $sandboxInfoPath opened for writing as descriptor {@see self::SANDBOX_INFO_DESCRIPTOR} after the closing
+     * @return string[]
+     */
+    public static function buildDescriptorClosingPrefix(?string $seccompProgramPath = null, ?string $sandboxInfoPath = null): array
+    {
+        $shellCommand = static::findDescriptorClosingShellCommand();
+        if ($shellCommand === []) {
+            return [];
+        }
+        return array_merge(
+            $shellCommand,
+            ['-c', static::DESCRIPTOR_CLOSING_SCRIPT, static::DESCRIPTOR_CLOSING_PROCESS_NAME, $seccompProgramPath ?? '', $sandboxInfoPath ?? '']
+        );
+    }
+
+    /**
+     * bash, else `busybox sh`, else `sh` when it is not dash (dash parses `exec 12>&-` as a command named 12).
+     *
+     * @return string[] the shell command; [] when none is usable
+     */
+    public static function findDescriptorClosingShellCommand(): array
+    {
+        if (static::$descriptorClosingShellCommand !== null) {
+            return static::$descriptorClosingShellCommand;
+        }
+        $executableFinder = new ExecutableFinder();
+        $bashBinary = $executableFinder->find('bash');
+        if ($bashBinary !== null) {
+            return static::$descriptorClosingShellCommand = [$bashBinary];
+        }
+        $busyboxBinary = $executableFinder->find('busybox');
+        if ($busyboxBinary !== null) {
+            return static::$descriptorClosingShellCommand = [$busyboxBinary, 'sh'];
+        }
+        $shBinary = $executableFinder->find('sh');
+        if ($shBinary !== null && !str_contains(basename((string)realpath($shBinary)), 'dash')) {
+            return static::$descriptorClosingShellCommand = [$shBinary];
+        }
+        return static::$descriptorClosingShellCommand = [];
     }
 
     /**
