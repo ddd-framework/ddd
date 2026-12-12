@@ -28,8 +28,8 @@ class WorkspaceVhostEnvVarProcessorTest extends TestCase
 
     public function testInsideAWorkspaceTheVhostBecomesTheWorkspaceName(): void
     {
-        $processor = $this->processorFor('/var/www/dev-workspaces/prj6/app');
-        $this->assertSame('amqp://user:pw@rabbit:5672/prj6', $this->resolve($processor));
+        $processor = $this->processorFor('/var/www/dev-workspaces/dev3/app');
+        $this->assertSame('amqp://user:pw@rabbit:5672/dev3', $this->resolve($processor));
         $this->assertSame(1, $processor->probes, 'inside a workspace the broker is probed once');
     }
 
@@ -43,7 +43,7 @@ class WorkspaceVhostEnvVarProcessorTest extends TestCase
 
     public function testTheParameterSwitchesItOffAndNothingIsProbed(): void
     {
-        $processor = $this->processorFor('/var/www/dev-workspaces/prj6/app', enabled: false, vhostExists: null);
+        $processor = $this->processorFor('/var/www/dev-workspaces/dev3/app', enabled: false, vhostExists: null);
         $this->assertSame(self::DSN, $this->resolve($processor));
         $this->assertSame(0, $processor->probes);
     }
@@ -51,7 +51,7 @@ class WorkspaceVhostEnvVarProcessorTest extends TestCase
     public function testAMissingWorkspaceVhostReturnsTheEnvDsnUnchanged(): void
     {
         // never a hardcoded "/": the .env DSN as written, query string included
-        $processor = $this->processorFor('/var/www/dev-workspaces/prj6/app', vhostExists: false);
+        $processor = $this->processorFor('/var/www/dev-workspaces/dev3/app', vhostExists: false);
         $this->assertSame(self::DSN, $this->resolve($processor));
         $this->assertSame(
             'amqp://user:pw@rabbit:5672/%2f?heartbeat=30',
@@ -81,7 +81,7 @@ class WorkspaceVhostEnvVarProcessorTest extends TestCase
         );
         $this->assertSame(
             self::DSN,
-            $this->resolve($this->processorFor('/var/www/dev-workspaces/prj6/app', segment: '/checkouts/', vhostExists: null)),
+            $this->resolve($this->processorFor('/var/www/dev-workspaces/dev3/app', segment: '/checkouts/', vhostExists: null)),
             'with a different segment configured, the default layout is no longer a workspace'
         );
     }
@@ -104,7 +104,7 @@ class WorkspaceVhostEnvVarProcessorTest extends TestCase
 
     public function testTheDerivationIsTheOneDDDServiceUses(): void
     {
-        $this->assertSame('prj6', DDDService::workspaceNameFromRootDir('/var/www/dev-workspaces/prj6/app'));
+        $this->assertSame('dev3', DDDService::workspaceNameFromRootDir('/var/www/dev-workspaces/dev3/app'));
         $this->assertNull(DDDService::workspaceNameFromRootDir('/var/www/shop-backend/app'));
         $this->assertSame('alpha', DDDService::workspaceNameFromRootDir('/srv/checkouts/alpha/app', '/checkouts/'));
         $this->assertSame(

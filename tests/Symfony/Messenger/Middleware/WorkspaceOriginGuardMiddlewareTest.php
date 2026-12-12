@@ -63,17 +63,17 @@ class WorkspaceOriginGuardMiddlewareTest extends TestCase
 
     public function testAMessageFromAnotherWorkspaceIsRefused(): void
     {
-        $envelope = new Envelope($this->messageFrom('prj6'), [new ReceivedStamp('async')]);
+        $envelope = new Envelope($this->messageFrom('dev3'), [new ReceivedStamp('async')]);
 
         $this->expectException(UnrecoverableMessageHandlingException::class);
-        $this->expectExceptionMessageMatches('/dispatched from workspace "prj6".*consumed in workspace "dev2"/s');
+        $this->expectExceptionMessageMatches('/dispatched from workspace "dev3".*consumed in workspace "dev2"/s');
         $this->passThrough(new WorkspaceOriginGuardProbe('dev2'), $envelope);
     }
 
     public function testProductionRefusesAWorkspaceMessage(): void
     {
         // the reaper case: production consuming a dev workspace's message must not run it on production code
-        $envelope = new Envelope($this->messageFrom('prj6'), [new ReceivedStamp('async')]);
+        $envelope = new Envelope($this->messageFrom('dev3'), [new ReceivedStamp('async')]);
 
         $this->expectException(UnrecoverableMessageHandlingException::class);
         $this->expectExceptionMessageMatches('/production or a local machine/');
@@ -96,7 +96,7 @@ class WorkspaceOriginGuardMiddlewareTest extends TestCase
     public function testASynchronousDispatchIsNotChecked(): void
     {
         // no ReceivedStamp: the message never left this process, whatever its origin stamp says
-        $this->passThrough(new WorkspaceOriginGuardProbe('dev2'), new Envelope($this->messageFrom('prj6')));
+        $this->passThrough(new WorkspaceOriginGuardProbe('dev2'), new Envelope($this->messageFrom('dev3')));
         $this->assertSame(1, $this->handled);
     }
 

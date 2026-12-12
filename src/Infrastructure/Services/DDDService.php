@@ -391,7 +391,7 @@ class DDDService
     public const string WORKSPACES_PATH_SEGMENT = '/dev-workspaces/';
 
     /**
-     * The name of the workspace this process runs in — `/var/www/dev-workspaces/prj6/app` → `prj6` — or null outside
+     * The name of the workspace this process runs in — `/var/www/dev-workspaces/dev3/app` → `dev3` — or null outside
      * a workspace (production, a developer's machine). Several checkouts of one app share a machine, a database and a
      * message broker; everything that must be told apart per checkout (the broker vhost, the cache namespace, the
      * origin stamp on a message) derives its name from THIS method, so no two of them can ever disagree.

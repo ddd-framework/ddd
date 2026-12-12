@@ -30,13 +30,13 @@ class AppMessage extends ValueObject implements SerializerInterface
     public ?string $tempDirFileName;
 
     /**
-     * @var string|null The project directory the message was dispatched from (`/var/www/dev-workspaces/prj6/app`).
+     * @var string|null The project directory the message was dispatched from (`/var/www/dev-workspaces/dev3/app`).
      * Diagnostic: it tells an operator where a message came from; nothing is derived from it any more.
      */
     public ?string $dispatchedFromWorkspaceDir = null;
 
     /**
-     * @var string|null The name of the workspace the message was dispatched from (`prj6`), null outside a workspace
+     * @var string|null The name of the workspace the message was dispatched from (`dev3`), null outside a workspace
      * (production, a developer's machine) — {@see DDDService::getWorkspaceName()}. Read by
      * {@see \DDD\Symfony\Messenger\Middleware\WorkspaceOriginGuardMiddleware}: a consumer in another workspace REFUSES
      * the message instead of running it on the wrong code. Every workspace has its own broker vhost, so a mismatch is a

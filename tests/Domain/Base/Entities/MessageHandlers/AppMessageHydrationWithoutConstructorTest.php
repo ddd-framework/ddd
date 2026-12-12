@@ -28,7 +28,7 @@ class AppMessageHydrationWithoutConstructorTest extends TestCase
     {
         $message = new ResumeProbeMessage($conversationId);
         $message->accountId = 581;
-        $message->dispatchedFromWorkspaceDir = '/var/www/dev-workspaces/prj6/app';
+        $message->dispatchedFromWorkspaceDir = '/var/www/dev-workspaces/dev3/app';
         return $message;
     }
 
@@ -68,7 +68,7 @@ class AppMessageHydrationWithoutConstructorTest extends TestCase
 
         $this->assertInstanceOf(ResumeProbeMessage::class, $loaded);
         $this->assertSame(9534, $loaded->probeConversationId);
-        $this->assertSame('/var/www/dev-workspaces/prj6/app', $loaded->dispatchedFromWorkspaceDir,
+        $this->assertSame('/var/www/dev-workspaces/dev3/app', $loaded->dispatchedFromWorkspaceDir,
             'the recorded directory must survive — it is what tells an operator where a replayed message came from');
         $this->assertFileDoesNotExist(sys_get_temp_dir() . DIRECTORY_SEPARATOR . $tempDirFileName,
             'the temp file is consumed');
