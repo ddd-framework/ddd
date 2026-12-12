@@ -55,7 +55,7 @@ dimensions).
 ### Foreign URLs (`GuardedHttpFetchService`)
 
 `fetch($url, $maxBytes, $timeoutSeconds, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds,
-$followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it never throws for a foreign URL.
+$followMetaRefresh, $crossOriginRequestHeaderNames)` (container service) answers a `GuardedHttpFetchResult`; it never throws for a foreign URL.
 
 - **Never through a proxy:** every request sets `no_proxy` to `*` (`GuardedHttpFetchService::NO_PROXY_FOR_ANY_HOST`):
   `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` of the environment are ignored by the curl, native and amp clients. A proxy

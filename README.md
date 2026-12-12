@@ -670,7 +670,9 @@ Bytes and strings the server did not produce are never executed or interpreted a
 `GuardedHttpFetchService` (public-address guard per hop, pinned connect, the next checked address after a failed
 connect, an HTTP client of its own per pinned attempt, never a proxy of the environment, byte and time caps per hop
 and per fetch, the Content-Type charset, an opt-in HTML meta refresh followed as a redirect, relative targets resolved
-as RFC 3986 5.2 by `UrlReferenceResolver`, `fetchMultiple()` for several URLs in parallel), `SafeXml`,
+as RFC 3986 5.2 by `UrlReferenceResolver`, the caller's headers on another origin only when harmless or listed in
+`crossOriginRequestHeaderNames`, `fetchMultiple()` for several URLs in parallel), `SafeXml` (no libxml error
+collected; HTML read as UTF-8 whatever it declares),
 `HtmlMarkdownConverter` (foreign HTML as markdown for a model: main region, absolute http(s) links only, the page's
 text escaped so it never becomes a link (GFM autolinks included) or raw HTML, nothing active or hidden, size, table and
 depth caps, the markdown cap held while building and never cutting a construct in half; tokenized once and parsed

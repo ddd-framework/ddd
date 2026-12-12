@@ -4,6 +4,29 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+**Behaviour changes an application checks** (no API is removed; existing calls keep their signature):
+
+- `GuardedHttpFetchService` sends the caller's headers to another origin (redirect or meta refresh) only when they are
+  `Accept`, `Accept-Language`, `Accept-Encoding`, `User-Agent` or listed in the new `crossOriginRequestHeaderNames`
+  (never `Authorization`, `Cookie`, `Proxy-Authorization`). Check: a fetch that relied on an own header (a trace id, an
+  API key) surviving a redirect to another host. It never uses `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`. Check: a host
+  that reaches the internet only through a proxy can no longer fetch foreign URLs. `PublicUrlGuard` refuses more ranges
+  (`PublicUrlGuard::NON_PUBLIC_SUBNETS`). Check: a registration or fetch that targeted multicast, class E or site-local
+  addresses.
+- `SafeXml::loadHtml()` reads the bytes as UTF-8 whatever the document declares and replaces invalid UTF-8. Check: a
+  caller that passes HTML in another charset converts it first (`HtmlMarkdownConverter::convertToUtf8()`).
+- `HtmlMarkdownConverter` (new in this version; relevant for a copy taken before the release): its markdown escapes
+  more (`\(`, `\)`, `\!`, `\|`, `\_`, `\$`; `<`, `>`, `&` as `&lt;`, `&gt;`, `&amp;`; `www&#46;`, `ftp&#58;//`,
+  `@&#8203;` in addresses of the text), inline code is escaped text instead of a code span, emphasis has a space
+  before and after, `HtmlMarkdown::$title` is escaped markdown, and `DEFAULT_MAX_HTML_BYTES` is 2 MB (was 5 MB).
+  Check: a consumer that shows the markdown or the title as plain text, compares it in tests, or renders it with a
+  linkify plugin (keep linkify off); pages above 2 MB are cut (`isTruncated`) unless `maxHtmlBytes` is passed.
+- `EntityManagerFactory::requireActiveScopeForProcess()` (new in this version) closes on its first call every entity
+  manager opened before it except the active scope key's, empties the scope-bound process caches (signed-in accounts
+  included), and from then on refuses any connect of another scope key. Check: call it at boot before the first job;
+  a process that keeps a `DEFAULT` entity manager for its own data reads it without the ORM or before the call; a
+  `DatabaseScopeInUseException` from the call means an entity manager was inside a transaction or held a named lock.
+
 - fix(untrusted, security): `GuardedHttpFetchService` never sends a request through a proxy of the environment
   (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`): every request sets `no_proxy` to `*`. Before, a host with a proxy
   variable sent foreign URLs through the proxy, which connects by name and bypassed the pinned, checked address (a
@@ -42,9 +65,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   long base URL amplified the same way. Host steps: none.
 - fix(untrusted, security): `HtmlMarkdownConverter` escapes the page's text
   (`HtmlMarkdownConverter::escapeMarkdownText()`, also every line of `convertPlainTextToMarkdown()`) and gives inline
-  code a delimiter longer than any backtick run inside. Before, `<p>[click](javascript:alert(1))</p>` came out as a
-  markdown link, a backtick in `<code>` closed the code span, and `&lt;img onerror&gt;` became raw HTML: the "http(s)
-  links only" guarantee did not hold. Host steps: none; text with markdown characters now carries backslashes.
+  code a delimiter longer than any backtick run inside (superseded below: inline code is escaped text). Before,
+  `<p>[click](javascript:alert(1))</p>` came out as a markdown link, a backtick in `<code>` closed the code span, and
+  `&lt;img onerror&gt;` became raw HTML: the "http(s) links only" guarantee did not hold. Host steps: none; text with markdown characters now carries backslashes.
 - fix(untrusted, security): the markdown cap of `HtmlMarkdownConverter` never cuts a construct in half (no open code
   span, link, emphasis or dangling backslash; a cut fenced block is closed), a list item that starts with a fenced
   block gets it below its marker, and markup without text (rules, breaks, emphasis markers, block breaks) is charged.
