@@ -1,61 +1,85 @@
-# Knowledge check 4.1.1
+# Knowledge check 4.2.0
 
-Version: 4.1.1
-Since: v4.1.0
+Version: 4.2.0
+Since: v4.1.1
 
 ## Changelog entries
 
-- fix(storage): a `filesystem` store without its directory (`PLATFORM_STORAGE_<NAME>_DIR` or `path`) and an `s3` store without a bucket (`PLATFORM_STORAGE_<NAME>_BUCKET` or `bucket`) are no longer configured: `ObjectStorageSettings::getNotConfiguredReason()` names the missing variable, `ObjectStorageService` answers null (and logs the reason once) instead of throwing at first use. `credentials: ambient` is unchanged. Host steps: none; a consumer that relied on the throw now gets null like for any store that is not configured. — `ddd-service-specialist` › SKILL.md › Object Storage ("Required platform values", `ObjectStorageService` bullet); README › Object storage; AGENTS.md › Infrastructure Utilities › Object Storage
-- docs(config): a stage file adds or replaces keys of a base map but never removes one; a null keeps the key with the value null (the skill `ddd-standards` said "null removes"). A map whose keys differ per stage (e.g. `Common.Issues.queryEnvironments`) is built whole in each stage file or replaced whole in the application's own base file. — `ddd-standards` › description and `references/settings-and-secrets.md` › "The stage layer"; `ddd-service-specialist` › SKILL.md › Stage files; README › Settings (stage files)
-- docs(issues, workers): several hosts of one stage on one database — each host lists only its own environment in `Common.Issues.queryEnvironments` (a run walks every configured environment), and exactly one host enables `Common.Workers.enabled`; a stage file may derive either value from a platform value such as `PLATFORM_LOGGING_WORKSPACE`. No behaviour change. — `ddd-issues-log-specialist` › SKILL.md › Environments ("Several hosts of one stage on one database"); `ddd-message-handler-specialist` › SKILL.md (rules) › `references/monitoring-and-settings.md` › "One monitoring per database"
-- docs(kernel): a kernel booted without debug (`--no-debug`, `new DDDKernel($env, false)`) reads an existing non-debug container and is refreshed neither by a debug boot nor by a package install: `cache:clear --no-debug` for that env after an install, before such a script runs. — `ddd-composer-update-version` › SKILL.md › "Non-debug containers after an install"; `ddd-cli-command-specialist` › SKILL.md › troubleshooting ("A framework command is not defined after composer update")
+- fix(untrusted, security): `GuardedHttpFetchService` never sends a request through a proxy of the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`): every request sets `no_proxy` to `*`. Before, a host with a proxy variable sent foreign URLs through the proxy, which connects by name and bypassed the pinned, checked address (a name answering a private address after the check reached it). Host steps: none; a subclass that overrides `fetchHop()` adds `'no_proxy' => GuardedHttpFetchService::NO_PROXY_FOR_ANY_HOST` to its request options. — `ddd-untrusted-input-specialist` › SKILL.md › Foreign URLs ("Never through a proxy", "Subclasses": an override adds `no_proxy`); README › Untrusted input
+- feat(untrusted): `GuardedHttpFetchService::fetch()` takes `totalTimeoutSeconds` (budget of the whole fetch across every redirect hop; default null = per hop only as before) and `followMetaRefresh` (opt-in: an HTML meta refresh up to 5 s delay followed like a redirect, guarded again, counted against `maxRedirects`; `metaRefreshCount`). `GuardedHttpFetchResult::$charset` keeps the Content-Type's charset (`UntrustedContentHeaders::findCharsetOfContentType()`). New `fetchMultiple(string[] $urls, …, int $maxConcurrency = 4)` fetches several URLs in parallel with the same guards and answers `GuardedHttpFetchResults` (one result per URL, in order). Existing calls are unchanged. — `ddd-untrusted-input-specialist` › SKILL.md › helpers table (fetch row) and Foreign URLs ("Total time", "Charset", "Meta refresh (opt-in)", "Several URLs"); README › Untrusted input
+- feat(untrusted): `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown` (`title`, `markdown`, `baseUrl`, `isTruncated`): foreign HTML as markdown for a model, parsed only through `SafeXml` (main region, links absolute http(s) only, scripts / navigation / hidden elements dropped, HTML, markdown and depth caps, charset from the server or `<meta charset>`); `convertPlainTextToMarkdown()` for `text/plain`. Host steps: none; a package with its own HTML-to-markdown walk switches to it. — `ddd-untrusted-input-specialist` › SKILL.md › helpers table ("a fetched HTML page as text for a model") and "HTML as markdown for a model"; AGENTS.md › Untrusted Input; README › Untrusted input
+- feat(database): `EntityManagerFactory::requireActiveScopeForProcess()` requires an active scope for every database access of the rest of the process, whatever `Base.Database.requireActiveScope` says (a multi-tenant process decides at boot, e.g. when its tenant file is present); one way, nothing switches it off. `isActiveScopeRequired()` answers the setting OR the process switch, `isActiveScopeRequiredForProcess()` the switch alone. Host steps: none. — `ddd-service-specialist` › SKILL.md › database scopes paragraph and `references/database-scopes.md` › "Requiring a scope"; `ddd-message-handler-specialist` › `references/monitoring-and-settings.md` (monitoring refused also after the process switch); AGENTS.md › Database Scopes
 
 ## New symbols
 
-None: no public symbol is new since v4.1.0.
+| Symbol | Declared in | Knowledge |
+|---|---|---|
+| `EntityManagerFactory::isActiveScopeRequiredForProcess()` | src/Domain/Base/Repo/DB/Doctrine/EntityManagerFactory.php | .claude/skills/ddd-service-specialist/references/database-scopes.md |
+| `EntityManagerFactory::requireActiveScopeForProcess()` | src/Domain/Base/Repo/DB/Doctrine/EntityManagerFactory.php | .claude/skills/ddd-service-specialist/SKILL.md |
+| `GuardedHttpFetchResult::$charset` | src/Infrastructure/Untrusted/GuardedHttpFetchResult.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchResult::$metaRefreshCount` | src/Infrastructure/Untrusted/GuardedHttpFetchResult.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchResult::clearAnswerOfLastHop()` | src/Infrastructure/Untrusted/GuardedHttpFetchResult.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchResults` | src/Infrastructure/Untrusted/GuardedHttpFetchResults.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::BATCH_STREAM_SLICE_SECONDS` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::DEFAULT_MAX_CONCURRENCY` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::MAX_CONCURRENCY` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::META_REFRESH_CONTENT_TYPES` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::META_REFRESH_MAX_DELAY_SECONDS` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::META_REFRESH_SCAN_BYTES` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::NO_PROXY_FOR_ANY_HOST` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::USER_DATA_IDLE_TIMEOUT_SECONDS` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::fetchMultiple()` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `GuardedHttpFetchService::parseMetaRefreshTarget()` | src/Infrastructure/Services/GuardedHttpFetchService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `HtmlMarkdown` | src/Infrastructure/Untrusted/HtmlMarkdown.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `HtmlMarkdownConverter` | src/Infrastructure/Untrusted/HtmlMarkdownConverter.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `UntrustedContentHeaders::findCharsetOfContentType()` | src/Infrastructure/Untrusted/UntrustedContentHeaders.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build `3b56da7`, `7e3d60f`, `15eb5db`, `0dfaef1`; read `git diff v4.1.0..HEAD`,
-  the `## Unreleased` entries, loaded `ddd-composer-update-version` and `ddd-standards`. Verified against code:
-  `ObjectStorageSettings::getNotConfiguredReason()` (directory, then bucket, then keys), `ObjectStorageService::getBasicObjectStorage()`
-  (null and one log line unless the driver is invalid), `Config::mergeConfigValuesKeyByKey()` (never unsets a key; a
-  list replaces), `Config::getSetting()` (null leaf = not set), `IssuesRegistryJobService` (loops every configured
-  environment; lock `ddd_issues_registry_job`, skip reason "another run holds the lock"), `IssuesQueryEnvironments`
-  (the quoted "needs a non-empty selector" error), `IssuesRegistrySettings` (unset map → one environment named after
-  `APP_STAGE`), `IssuesLogSettings::ENV_WORKSPACE` (`PLATFORM_LOGGING_WORKSPACE`).
-- Skills new or updated, their `description` triggers: no new skill. `ddd-standards` description now says stage files
-  never remove a key ("a value differs per stage" trigger). `ddd-service-specialist` ("storing files or adding a
-  storage driver"), `ddd-issues-log-specialist` ("configuring where errors or alerts go"),
-  `ddd-message-handler-specialist` ("worker monitoring"), `ddd-composer-update-version` ("running composer update in
-  an app") carry the other entries; descriptions unchanged otherwise.
-- References and READMEs updated in this pass: `ddd-service-specialist` › SKILL.md (`ObjectStorageService` bullet:
-  null also for a missing bucket, directory or s3 keys; throws only for an unknown driver or a missing driver
-  package); README › Object storage (s3 without bucket, filesystem without `_DIR` / `path` = not configured);
-  `ddd-issues-log-specialist` › SKILL.md › Environments (a map in the application's base file is never touched by a
-  stage file; a per-stage map lives in the stage files only).
-- Stale knowledge removed: `ddd-service-specialist` said `getObjectStorage()` throws for "an incomplete store" (an
-  incomplete store is now not configured); the docblocks of `ObjectStorageService::getObjectStorage()` /
-  `getBasicObjectStorage()` said "configured but incomplete" throws (corrected, comment only). Searched Core's skills,
-  references, README and AGENTS.md for "null removes", "removes the committed value", "at first use" and object
-  storage throws: no other hit. `settings-and-secrets.md` › "Setting a value in a test" (`null` overrides a value
-  away, like a null in a stage file) holds for a leaf and stays. Packages that link here: no module overrides
-  `getNotConfiguredReason()`; a module consumer of a store reads null as "not configured" already.
-- Standards (`ddd-standards`): no own token or HMAC format, no secret per feature; the documented examples derive
-  per-host values in stage files from an existing platform value (`Config::getEnv('PLATFORM_LOGGING_WORKSPACE')`),
-  no new env variable for a setting. No finding.
-- Verified by tests in this pass: `vendor/bin/phpunit` (1754 tests, 14 skipped, green), including
-  `ObjectStorageDriversTest::testFilesystemWithoutDirectoryIsNotConfiguredAndSaysWhy()` and
-  `testS3WithoutBucketIsNotConfiguredAndSaysWhy()`. Not run: integration suites, prod-mode compile gate (no
-  persistence, kernel or DI change).
+- Checked by: a fresh session that did not build `2ed6810`, `308e49f`, `7ba9c51`, `8539717`, `aafa22d`; read
+  `git diff v4.1.1..HEAD` and the `## Unreleased` entries, loaded `ddd-composer-update-version`, `ddd-standards`,
+  `ddd-untrusted-input-specialist`. Verified against code: `GuardedHttpFetchService::fetch()` / `fetchMultiple()`
+  signatures and defaults (concurrency clamped 1 … 16, one shared client, fibers, results re-ordered by index),
+  `fetchWithHttpClient()` (deadline check before each hop, `min($timeoutSeconds, remaining)`, meta refresh only after a
+  successful answer, `clearAnswerOfLastHop()`, `redirectCount` = hop index), `findMetaRefreshTarget()` (types, 64 KB
+  through `SafeXml::loadHtml()`, not inside `<noscript>`, http(s) only, not the page itself), `parseMetaRefreshTarget()`
+  (delay ≤ 5), `fetchHop()` (`no_proxy` `*`, `max_redirects` 0), `UntrustedContentHeaders::findCharsetOfContentType()`;
+  `HtmlMarkdownConverter` (caps, DOCTYPE drop, charset order, main-region choice, `SKIPPED_ELEMENTS`, `isHidden()`,
+  link resolution and escaping, fence length, table rows of this table only, depth fallback without recursion),
+  `HtmlMarkdown`; `EntityManagerFactory::requireActiveScopeForProcess()` / `isActiveScopeRequired()` /
+  `isActiveScopeRequiredForProcess()`, `resolveScope()`, `WorkerMonitoringService::isRefusedForMultipleDatabaseScopes()`
+  (reads `isActiveScopeRequired()`, so the process switch counts), the entry in
+  `config/process-state-classification.php`.
+- Skills new or updated, their `description` triggers: no new skill. `ddd-untrusted-input-specialist` description now
+  names `HtmlMarkdownConverter` (web page as markdown for a model), the fetcher's "no env proxy, batch" and the
+  triggers "fetching a user URL or several at once", "turning a fetched page into text for a model" (993 characters,
+  no `#`; parentheses dropped elsewhere to stay under 1024). `ddd-service-specialist` description already carries
+  "a worker serves several tenant databases"; unchanged.
+- References and READMEs updated in this pass: `ddd-untrusted-input-specialist` › SKILL.md › "HTML as markdown for a
+  model" (main region: first of `main` / `[role=main]` / `article` not hidden and not inside a skipped element; charset
+  bullet names `HtmlMarkdownConverter::findDeclaredCharsetOfHtml()` and `iso-8859-1` read as Windows-1252);
+  `ddd-message-handler-specialist` › `references/monitoring-and-settings.md` (monitoring refused also after
+  `EntityManagerFactory::requireActiveScopeForProcess()`). AGENTS.md › Untrusted Input already names
+  `HtmlMarkdownConverter`; AGENTS.md › Database Scopes and README › Untrusted input already carry the other entries.
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no symbol renamed or
+  removed. The old `fetch()` signature (six parameters) and the result fields without `charset` were replaced in the
+  skill by the commits; no other skill, reference, README or AGENTS.md line quotes them (searched for `fetch($url`,
+  `GuardedHttpFetch`, `requireActiveScope`, `strip_tags`, "html … markdown"). The monitoring reference named only the
+  setting as the trigger of the refusal (fixed above). Workspace examples are neutral (`dev3`); no internal workspace
+  name left in the repository. Open, code only, not a knowledge gap: the `NoActiveDatabaseScopeException` message names
+  only the setting `Base.Database.requireActiveScope`, also when the process switch required the scope.
+- Standards (`ddd-standards`): no own token or HMAC format, no secret per feature, no new setting and no new env
+  variable (the new limits are class constants and parameters); foreign HTML is parsed through `SafeXml`, foreign
+  URLs only through `GuardedHttpFetchService`; no new raw sink (allow-list unchanged, sink scan green). No finding.
+- Verified by tests in this pass: `vendor/bin/phpunit` (1780 tests, 14 skipped, green), including `GuardedHttpFetchOptionsTest`, `GuardedHttpFetchNetworkTest`, `HtmlMarkdownConverterTest`, `EntityManagerFactoryActiveScopeTest`. Not run: integration suites and the prod-mode compile gate (no
+  persistence, schema, kernel or DI change; `requireActiveScopeForProcess()` is a static flag covered by
+  `EntityManagerFactoryActiveScopeTest`).
 - Trigger questions (a fresh session given only the skill descriptions; the skill it picked):
 
 | Question | Picked | Expected |
 |---|---|---|
-| Our dev workspace has no `PLATFORM_STORAGE_UPLOADS_DIR`; does `getObjectStorage('uploads')` throw or return null? | ddd-service-specialist | ddd-service-specialist |
-| An s3 store with `credentials: ambient` but no bucket: is it configured? | ddd-service-specialist | ddd-service-specialist |
-| My prod stage file sets a key of a base config map to null, but the key is still there. How do I drop it for one stage? | ddd-standards | ddd-standards |
-| `queryEnvironments` differs per stage; where do I put the map so a stage does not inherit the other stages' entries? | ddd-standards | ddd-standards or ddd-issues-log-specialist (both link) |
-| Two dev workspaces share one database; the issues job of one also alerts the other's errors. How do I split it? | ddd-issues-log-specialist | ddd-issues-log-specialist |
-| Two hosts write the worker monitoring tables of one database and the numbers double. What is the rule? | ddd-message-handler-specialist | ddd-message-handler-specialist |
-| After `composer install`, a check script that boots `new DDDKernel('prod', false)` still misses a new command. Why? | ddd-composer-update-version | ddd-composer-update-version or ddd-cli-command-specialist |
+| Our server fetches a user-supplied URL, but the host has `HTTPS_PROXY` set. Does the guarded fetch go through the proxy? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| I need to fetch 10 user URLs in parallel with one overall time limit. What do I use? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| A redirect page uses `<meta http-equiv="refresh">`; how do I follow it safely when fetching a foreign URL? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| An agent tool fetches a web page and must give the model readable text, not raw HTML. How do I convert it? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| A worker decides at boot that it serves several tenant databases (a tenant file exists). How do I make every access without an active scope fail for the rest of the process? | ddd-service-specialist | ddd-service-specialist |

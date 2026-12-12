@@ -1,6 +1,6 @@
 ---
 name: ddd-untrusted-input-specialist
-description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder (pinned decode), GuardedHttpFetchService (SSRF-safe fetch, re-checked redirects), SafeXml, ContainedPath (path traversal), IsolatedProcess (closed descriptors, bubblewrap sandbox), ArchiveInspector (zip bombs), UntrustedContentResponseDto (nosniff, CSP sandbox), ExcelDocument text cells, Datafilter sanitizeHtml, UnsafeNameCharacters (bidi names), SvgSanitizer, SvgRasterizer (SVG to PNG); the sink scan UntrustedSinkScanTestCase and allowlist, behaviour tests, the ImageMagick allow-list policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
+description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, no env proxy, batch), HtmlMarkdownConverter (web page as markdown for a model), SafeXml, ContainedPath, IsolatedProcess (bubblewrap sandbox), ArchiveInspector, UntrustedContentResponseDto (nosniff, CSP), ExcelDocument text cells, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer; the sink scan UntrustedSinkScanTestCase and allowlist, the ImageMagick policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL or several at once, turning a fetched page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -126,9 +126,11 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
 - Parsed only through `SafeXml::loadHtml()`; a leading DOCTYPE (internal subset included) is dropped first, entities
   are never expanded (`&secret;` stays text), comments and processing instructions vanish.
 - Charset: the given one (the server's), else a `<meta charset>` in the first
-  `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES`, else UTF-8; invalid bytes are replaced, an unknown name reads as UTF-8.
-- Main region: `main`, `[role=main]` or `article` with at least `HtmlMarkdownConverter::MAIN_REGION_MIN_CHARACTERS`
-  of text (not hidden), else `body`. Title from `<title>` (at most `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS`).
+  `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES` (`HtmlMarkdownConverter::findDeclaredCharsetOfHtml()`), else UTF-8;
+  invalid bytes are replaced, an unknown name reads as UTF-8, `iso-8859-1` as Windows-1252 (as browsers do).
+- Main region: the first `main`, `[role=main]` or `article` (in that order) that is neither hidden nor inside a
+  skipped element and holds at least `HtmlMarkdownConverter::MAIN_REGION_MIN_CHARACTERS` characters of text, else
+  `body`. Title from `<title>` (at most `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS`).
 - Kept: headings, paragraphs, bold / italic, inline code and fenced `pre` (a fence longer than any backtick run
   inside), quotes, nested lists, tables (`|` escaped, nested tables not repeated), links. Dropped with their subtree:
   `HtmlMarkdownConverter::SKIPPED_ELEMENTS` (script, style, noscript, template, svg, iframe, object, nav, footer, aside, forms,
