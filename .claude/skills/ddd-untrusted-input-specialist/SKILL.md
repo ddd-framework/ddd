@@ -93,7 +93,8 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
   by then answers `REASON_TIMEOUT`. Only fibers of the batch are suspended; a fetch inside a fiber of someone else (an
   event loop) blocks as before.
 
-- **Guard per hop:** http/https only, every A / AAAA address of the host public (`PublicUrlGuard::resolvePublicIps()`);
+- **Guard per hop:** http/https only, every A / AAAA address of the host public (`PublicUrlGuard::resolvePublicIps()`; besides private, loopback,
+  link-local and reserved ranges also multicast, class E, site-local and the `PublicUrlGuard::NON_PUBLIC_SUBNETS`);
   one private address refuses the host (`REASON_BLOCKED`). Redirects are followed by hand (`max_redirects` 0): each
   target is guarded again and pinned again. A relative `Location` or meta refresh target resolves against the URL it
   came from as RFC 3986 5.2 says (`UrlReferenceResolver::resolveReference()` in `DDD\Infrastructure\Http`: at

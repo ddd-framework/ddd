@@ -56,6 +56,10 @@ Notes on what applications must do after an upgrade. Every release is described 
   the setting OR the process switch, `isActiveScopeRequiredForProcess()` the switch alone; a
   `NoActiveDatabaseScopeException` names what required the scope (the setting, the process switch, or both). Host
   steps: none.
+- fix(untrusted, security): `PublicUrlGuard` also refuses `192.0.0.0/24`, multicast (`224.0.0.0/4`, `ff00::/8`),
+  class E (`240.0.0.0/4`), IPv6 site-local (`fec0::/10`), the discard prefix (`100::/64`) and ORCHID
+  (`2001:10::/28`, `2001:20::/28`) — `PublicUrlGuard::NON_PUBLIC_SUBNETS`. Before, these passed as public. Host steps:
+  none.
 
 ## 4.1.1
 

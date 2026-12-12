@@ -53,6 +53,16 @@ class PublicUrlGuard
     public const string HOST_UNKNOWN = 'UNKNOWN';
 
     /**
+     * @var string[] Ranges that are no unicast target on the internet, beyond PHP's range flags and Symfony's private
+     *               subnets: IETF protocol assignments, multicast, the reserved class E, site-local, the IPv6 discard
+     *               prefix and ORCHID / ORCHIDv2
+     */
+    public const array NON_PUBLIC_SUBNETS = [
+        '192.0.0.0/24', '224.0.0.0/4', '240.0.0.0/4',
+        'ff00::/8', 'fec0::/10', '100::/64', '2001:10::/28', '2001:20::/28',
+    ];
+
+    /**
      * Throws {@see PublicUrlGuardException} when `$url` is not a public http(s) URL our server may safely call:
      * malformed, non-http(s) scheme, no host, or a host that resolves to a private / loopback / link-local /
      * reserved address. Call at the REGISTRATION gate so an internal target is never stored.
@@ -188,12 +198,14 @@ class PublicUrlGuard
     /**
      * Whether one IP (v4 or v6) is a routable PUBLIC address — NOT private, loopback, link-local, or reserved. The PHP
      * range flags miss some internal ranges (carrier-grade NAT 100.64.0.0/10, IPv4-mapped / 6to4 / Teredo IPv6, …),
-     * so the address must also lie outside Symfony's {@see IpUtils::PRIVATE_SUBNETS}.
+     * so the address must also lie outside Symfony's {@see IpUtils::PRIVATE_SUBNETS} and {@see self::NON_PUBLIC_SUBNETS}
+     * (multicast, class E, site-local, IETF assignments, discard, ORCHID).
      */
     protected static function isPublicIp(string $ip): bool
     {
         return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false
-            && !IpUtils::checkIp($ip, IpUtils::PRIVATE_SUBNETS);
+            && !IpUtils::checkIp($ip, IpUtils::PRIVATE_SUBNETS)
+            && !IpUtils::checkIp($ip, static::NON_PUBLIC_SUBNETS);
     }
 
     /**
