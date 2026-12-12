@@ -86,7 +86,7 @@ class RuntimeErrorGroupsGetRequestDto extends RequestDto
     #[Choice(choices: RuntimeErrorAggregationQuery::ENVIRONMENTS)]
     public ?string $logstashEnvironment = null;
 
-    /** @var string|null One dev workspace, e.g. mgn */
+    /** @var string|null One dev workspace, e.g. dev2 */
     #[Parameter(in: Parameter::QUERY)]
     public ?string $workspace = null;
 
@@ -215,7 +215,7 @@ Two lines a consuming app wrote with 3.12.6 (`tests/Infrastructure/Logging/Fixtu
   "throwSiteFileName": "ZzProbeHandler.php",
   "throwSiteLine": 23,
   "environment": "dev",
-  "workspace": "mgn",
+  "workspace": "dev2",
   "routeParameters": {"elements": []},
   "messenger": {
     "messageClass": "App\\Domain\\ZzProbe\\ZzProbeMessage",
@@ -223,7 +223,7 @@ Two lines a consuming app wrote with 3.12.6 (`tests/Infrastructure/Logging/Fixtu
     "messageKeys": {"elements": [{"key": "orderId", "value": "881"}, {"key": "reason", "value": "order ready"}]},
     "attempt": 4, "retryCount": 3, "final": true, "willRetry": false,
     "transports": ["process_partner_invoice"],
-    "originWorkspace": "mgn", "originDispatchedAt": "2026-10-30T00:56:18Z", "ageSeconds": 8
+    "originWorkspace": "dev2", "originDispatchedAt": "2026-10-30T00:56:18Z", "ageSeconds": 8
   },
   "errorFrames": {"elements": [
     {

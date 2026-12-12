@@ -83,7 +83,7 @@ class ElasticsearchIssuesBackendTest extends IssuesRegistryTestCase
         $httpClient->put($this->elasticsearchUrl . '/' . $this->indexName, ['json' => $indexDefinition]);
         $issuesFixtureThrower = new IssuesFixtureThrower();
         $router = $this->createMock(RouterInterface::class);
-        $context = ['lastLocationId' => 77, 'workspace' => 'mgn', 'environment' => 'test', 'account.id' => 4183511];
+        $context = ['lastLocationId' => 77, 'workspace' => 'dev2', 'environment' => 'test', 'account.id' => 4183511];
         $jsonLines = [
             ...IssuesLogLineWriter::writeLines($router, $context + ['route_name' => 'api_orders_list'], $issuesFixtureThrower->runtimeError(1, 'failed for id 42')),
             ...IssuesLogLineWriter::writeLines($router, $context + ['route_name' => 'api_orders_show'], $issuesFixtureThrower->runtimeError(1, 'failed for id 43 token=abc')),
@@ -193,7 +193,7 @@ class ElasticsearchIssuesBackendTest extends IssuesRegistryTestCase
         $issuesFixtureThrower = new IssuesFixtureThrower();
         $bulkBody = '';
         foreach ([
-            ...IssuesLogLineWriter::writeLinesForWorkspace('mgn', $router, [], $issuesFixtureThrower->runtimeError(1)),
+            ...IssuesLogLineWriter::writeLinesForWorkspace('dev2', $router, [], $issuesFixtureThrower->runtimeError(1)),
             ...IssuesLogLineWriter::writeLinesForWorkspace('ame', $router, [], $issuesFixtureThrower->runtimeError(1)),
         ] as $jsonLine) {
             $bulkBody .= json_encode(['index' => ['_index' => $this->indexName]]) . "\n" . $jsonLine . "\n";
@@ -207,11 +207,11 @@ class ElasticsearchIssuesBackendTest extends IssuesRegistryTestCase
         $workspaceEvents = $elasticsearchIssuesQueryBackend->searchEvents(new IssueEventSearch(
             DateTime::fromTimestamp(time() - 600),
             DateTime::fromTimestamp(time() + 600),
-            workspace: 'mgn',
+            workspace: 'dev2',
         ));
 
         self::assertSame(1, $workspaceEvents->count());
-        self::assertSame('mgn', $workspaceEvents->first()->workspace);
+        self::assertSame('dev2', $workspaceEvents->first()->workspace);
     }
 
     public function testRuntimeErrorGroupsDetailAndTrend(): void
@@ -223,7 +223,7 @@ class ElasticsearchIssuesBackendTest extends IssuesRegistryTestCase
 
         $coarseGroups = $runtimeErrorsService->findErrorGroups();
         $fingerprintGroups = $runtimeErrorsService->findErrorGroups(groupingDimension: RuntimeErrorAggregationQuery::DIMENSION_FINGERPRINT);
-        $accountGroups = $runtimeErrorsService->findErrorGroups(accountId: 4183511, workspace: 'mgn');
+        $accountGroups = $runtimeErrorsService->findErrorGroups(accountId: 4183511, workspace: 'dev2');
         $searchGroups = $runtimeErrorsService->findErrorGroups(searchTerm: 'PDOExc');
         $trend = $runtimeErrorsService->findErrorTrend(hours: 6);
 
@@ -234,7 +234,7 @@ class ElasticsearchIssuesBackendTest extends IssuesRegistryTestCase
         self::assertSame(1, $topGroup->affectedLocationCount);
         self::assertSame('RuntimeException|IssuesFixtureThrower.php', $topGroup->displayFingerprint);
         self::assertNull($topGroup->canonicalFingerprint);
-        self::assertSame('mgn', $topGroup->workspace);
+        self::assertSame('dev2', $topGroup->workspace);
         self::assertGreaterThanOrEqual(2, $fingerprintGroups->count());
         self::assertNotNull($fingerprintGroups->first()->canonicalFingerprint);
         self::assertSame(1, $accountGroups->count());

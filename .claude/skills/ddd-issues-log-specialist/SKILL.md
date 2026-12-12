@@ -109,7 +109,7 @@ With `file`, `stderr` or `none` the records stop at the sink — they no longer 
 **The line** (Elastic Common Schema, `Elastic\Monolog\Formatter\ElasticCommonSchemaFormatter` from `elastic/ecs-logging`):
 `@timestamp`, `log.level`, `message`, `ecs.version`, `log.logger`, plus the context — `event.id` (UUID per event),
 `service.name` / `service.environment` (`APP_STAGE`, else `APP_ENV`) / `service.version` / `service.workspace` (the
-dev workspace, e.g. `mgn`, or the stage — all dev workspaces share `service.environment=dev`), `host.hostname`, `section`,
+dev workspace, e.g. `dev2`, or the stage — all dev workspaces share `service.environment=dev`), `host.hostname`, `section`,
 `route_name`, `http.request.method`, `http.request.id` (`X-Request-Id`), `traceparent`, `account.id`, `application`,
 `environment`, and the error fields: `error.type`, `error.kind`, `error.code`, `error.handled`, `error.stack_trace`,
 `log.origin.file.name/line`, `error.fingerprint`, `error.fingerprint_hash`, `error.fingerprint_short` (their meaning is
@@ -528,11 +528,13 @@ of its own:
 'queryEnvironments' => [
     'prod' => '{project="shop", workspace="prod"}',
     'testing' => '{project="shop", workspace="testing"}',
-    'mgn' => '{project="shop", workspace="mgn"}',
+    'dev2' => '{project="shop", workspace="dev2"}',
 ],
 ```
 
-The names are free keys, typically the workspace codes. Unset, there is one environment: `querySelector` under
+The names are free keys, typically the workspace codes. A map in the application's base file is never touched by a
+stage file (a stage file can only add or replace its keys); a map that differs per stage lives in the stage files
+only (below). Unset, there is one environment: `querySelector` under
 the name of `APP_STAGE` (else `APP_ENV`). Everything is per environment: the key (`environment` + `groupHash` on
 `IssueGroups`, `environment` + `issueHash` on `Issues`), status, alerts, regressions, the job state (one
 `IssuesJobStates` row per environment), the watermark, **seed mode** (an environment added later seeds on its own) and
@@ -590,7 +592,7 @@ Every command takes `--format=json`: stdout then carries only the JSON, messages
 |---|---|
 | `app:issues:list [--environment=prod] [--status=OPEN] [--new-since=24h] [--release=…] [--section=HTTP] [--limit=50]` | groups, last seen first; the status counts per environment |
 | `app:issues:show <groupHash> [--environment=…] [--events=3] [--since=7d]` | one group, its issues, the newest events (from its environment's selector) with full context |
-| `app:issues:search [--environment=…] [--workspace=mgn] [--text=…] [--level=error,warning] [--route=…] [--account=…] [--group=…] [--issue=…] [--since=1h] [--until=…] [--limit=20] [--oldest-first]` | events straight from the backend, any level; every environment merged by time unless `--environment`; `--workspace` filters `service.workspace` and reads only the environments that can hold it (named like it, or a selector pinning `workspace="…"`; else every unpinned one). A failing environment (timeout) is a warning on stderr and `failedEnvironments` in JSON, the others still answer; exit 1 only when all failed |
+| `app:issues:search [--environment=…] [--workspace=dev2] [--text=…] [--level=error,warning] [--route=…] [--account=…] [--group=…] [--issue=…] [--since=1h] [--until=…] [--limit=20] [--oldest-first]` | events straight from the backend, any level; every environment merged by time unless `--environment`; `--workspace` filters `service.workspace` and reads only the environments that can hold it (named like it, or a selector pinning `workspace="…"`; else every unpinned one). A failing environment (timeout) is a warning on stderr and `failedEnvironments` in JSON, the others still answer; exit 1 only when all failed |
 | `app:issues:resolve <groupHash> [--environment=…]` / `ignore` / `reopen` | status; resolve = only a later event reopens it, ignore = never alerts again |
 | `app:issues:trend [--environment=…] [--group=<hash>] [--since=24h] [--until=…] [--step=auto]` | error events per time bucket (gap-free), one environment or all summed, one group or all |
 | `app:issues:sync-registry-from-log-backend [--loop] [--interval=60] [--seed=HOURS]` | the job (former name `app:issues:sync`, a deprecated alias) |
@@ -632,8 +634,8 @@ php bin/console app:issues:resolve <groupHash> --format=json                    
 php bin/console app:issues:search --since=5m --format=json                       # right after running something locally
 ```
 
-**You developed on workspace X** (e.g. `mgn`): its errors are `app:issues:list --environment=mgn --format=json` when the
-registry watches it, and always `app:issues:search --workspace=mgn --since=30m --format=json` straight from the
+**You developed on workspace X** (e.g. `dev2`): its errors are `app:issues:list --environment=dev2 --format=json` when the
+registry watches it, and always `app:issues:search --workspace=dev2 --since=30m --format=json` straight from the
 backend (from any environment's tooling, prod included).
 
 ## Admin endpoints — `IssuesControllerTrait`
@@ -724,7 +726,7 @@ and JSON. Configuration: `PLATFORM_LOGGING_QUERY_URL` / `_USER` / `_TOKEN` and t
 Commands, with the names, options and JSON of that dashboard:
 
 ```bash
-php bin/console app:runtime-errors:extract --logstashEnv=DEVELOPMENT --workspace=mgn --minutes=5 --limit=5
+php bin/console app:runtime-errors:extract --logstashEnv=DEVELOPMENT --workspace=dev2 --minutes=5 --limit=5
 #   → {"filters": {environment, workspace, accountId, locationId, window, minutes, hours, levels, limit},
 #      "count": n, "errors": [{errorType, message, throwSite, route, count, affectedLocationCount, environment,
 #      errorCode, errorKind, firstSeen, lastSeen, fingerprint, stackTrace}]}

@@ -39,7 +39,7 @@ class RuntimeErrorOccurrenceTest extends TestCase
         self::assertSame('HTTP', $runtimeErrorOccurrence->section);
         self::assertFalse($runtimeErrorOccurrence->handled);
         self::assertNotNull($runtimeErrorOccurrence->groupHash);
-        self::assertSame('mgn', $runtimeErrorOccurrence->workspace);
+        self::assertSame('dev2', $runtimeErrorOccurrence->workspace);
         self::assertSame(1, $runtimeErrorOccurrence->routeParameters->count());
         self::assertSame('locationId', $runtimeErrorOccurrence->routeParameters->first()->key);
         self::assertSame('12', $runtimeErrorOccurrence->routeParameters->first()->value);
@@ -80,7 +80,7 @@ class RuntimeErrorOccurrenceTest extends TestCase
         self::assertSame('881', $messenger->messageKeys->getByUniqueKey(RuntimeErrorKeyValue::uniqueKeyStatic('orderId'))?->value);
         self::assertSame(['orderId', 'reason'], array_map(static fn($keyValue) => $keyValue->key, $messenger->messageKeys->getElements()));
         self::assertSame('order ready', $messenger->messageKeys->getElements()[1]->value);
-        self::assertSame('mgn', $messenger->originWorkspace);
+        self::assertSame('dev2', $messenger->originWorkspace);
         self::assertSame('2026-10-30T00:56:18Z', $messenger->originDispatchedAt);
         self::assertSame(8, $messenger->ageSeconds);
         self::assertSame(27, $runtimeErrorOccurrence->errorFrames->count());

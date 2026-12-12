@@ -103,11 +103,11 @@ class IssuesRegistrySettingsTest extends TestCase
         self::assertFalse($singleEnvironmentSettings->hasSeveralEnvironments());
         self::assertSame('https://admin/issues?environment=staging&group=g%2F1', $singleEnvironmentSettings->getAlertLink('g/1', 'staging'));
 
-        Config::overrideSettingForTest('Common.Issues.queryEnvironments', ['prod' => '{workspace="prod"}', 'mgn' => '{workspace="mgn"}']);
+        Config::overrideSettingForTest('Common.Issues.queryEnvironments', ['prod' => '{workspace="prod"}', 'dev2' => '{workspace="dev2"}']);
         $severalEnvironmentsSettings = IssuesRegistrySettings::fromEnvironment();
-        self::assertSame(['prod', 'mgn'], $severalEnvironmentsSettings->getQueryEnvironments()->getNames());
-        self::assertSame('{workspace="mgn"}', $severalEnvironmentsSettings->getQueryEnvironments()->getByName('mgn')->selector);
-        self::assertSame('{workspace="mgn"}', $severalEnvironmentsSettings->withQuerySelector('{workspace="mgn"}')->querySelector);
+        self::assertSame(['prod', 'dev2'], $severalEnvironmentsSettings->getQueryEnvironments()->getNames());
+        self::assertSame('{workspace="dev2"}', $severalEnvironmentsSettings->getQueryEnvironments()->getByName('dev2')->selector);
+        self::assertSame('{workspace="dev2"}', $severalEnvironmentsSettings->withQuerySelector('{workspace="dev2"}')->querySelector);
         self::assertSame('loki', $severalEnvironmentsSettings->withQuerySelector('x')->queryBackend);
 
         Config::overrideSettingForTest('Common.Issues.queryEnvironments', ['prod']);

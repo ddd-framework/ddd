@@ -133,7 +133,7 @@ class LokiIssuesRegistryTest extends IssuesRegistryTestCase
         $logFile = sys_get_temp_dir() . '/ddd-issues-loki-' . $this->runLabel . '.log';
         $streamHandler = new StreamHandler($logFile);
         $streamHandler->setFormatter(new ElasticCommonSchemaFormatter());
-        IssuesLogService::setSettings(new IssuesLogSettings(serviceName: 'ddd-it', release: 'r-test', workspace: 'mgn'));
+        IssuesLogService::setSettings(new IssuesLogSettings(serviceName: 'ddd-it', release: 'r-test', workspace: 'dev2'));
         try {
             $issuesLogService = new IssuesLogService(
                 new Logger('issues', [$streamHandler]),
@@ -285,7 +285,7 @@ class LokiIssuesRegistryTest extends IssuesRegistryTestCase
             DateTime::fromTimestamp(time() + 600),
             workspace: $workspace,
         ))->count();
-        self::assertSame(3, $workspaceSearch('mgn'));
+        self::assertSame(3, $workspaceSearch('dev2'));
         self::assertSame(0, $workspaceSearch('ame'));
 
         $trendFrom = DateTime::fromTimestamp(time() - 600);

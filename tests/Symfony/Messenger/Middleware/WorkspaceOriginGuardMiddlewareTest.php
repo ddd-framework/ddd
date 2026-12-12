@@ -66,8 +66,8 @@ class WorkspaceOriginGuardMiddlewareTest extends TestCase
         $envelope = new Envelope($this->messageFrom('prj6'), [new ReceivedStamp('async')]);
 
         $this->expectException(UnrecoverableMessageHandlingException::class);
-        $this->expectExceptionMessageMatches('/dispatched from workspace "prj6".*consumed in workspace "mgn"/s');
-        $this->passThrough(new WorkspaceOriginGuardProbe('mgn'), $envelope);
+        $this->expectExceptionMessageMatches('/dispatched from workspace "prj6".*consumed in workspace "dev2"/s');
+        $this->passThrough(new WorkspaceOriginGuardProbe('dev2'), $envelope);
     }
 
     public function testProductionRefusesAWorkspaceMessage(): void
@@ -82,27 +82,27 @@ class WorkspaceOriginGuardMiddlewareTest extends TestCase
 
     public function testAMessageFromTheOwnWorkspacePasses(): void
     {
-        $this->passThrough(new WorkspaceOriginGuardProbe('mgn'), new Envelope($this->messageFrom('mgn'), [new ReceivedStamp('async')]));
+        $this->passThrough(new WorkspaceOriginGuardProbe('dev2'), new Envelope($this->messageFrom('dev2'), [new ReceivedStamp('async')]));
         $this->assertSame(1, $this->handled);
     }
 
     public function testAMessageWithoutAnOriginStampPasses(): void
     {
         // built outside dispatch(), or dispatched by a release older than the stamp — refusing those would break the upgrade
-        $this->passThrough(new WorkspaceOriginGuardProbe('mgn'), new Envelope($this->messageFrom(null), [new ReceivedStamp('async')]));
+        $this->passThrough(new WorkspaceOriginGuardProbe('dev2'), new Envelope($this->messageFrom(null), [new ReceivedStamp('async')]));
         $this->assertSame(1, $this->handled);
     }
 
     public function testASynchronousDispatchIsNotChecked(): void
     {
         // no ReceivedStamp: the message never left this process, whatever its origin stamp says
-        $this->passThrough(new WorkspaceOriginGuardProbe('mgn'), new Envelope($this->messageFrom('prj6')));
+        $this->passThrough(new WorkspaceOriginGuardProbe('dev2'), new Envelope($this->messageFrom('prj6')));
         $this->assertSame(1, $this->handled);
     }
 
     public function testANonAppMessagePasses(): void
     {
-        $this->passThrough(new WorkspaceOriginGuardProbe('mgn'), new Envelope(new \stdClass(), [new ReceivedStamp('async')]));
+        $this->passThrough(new WorkspaceOriginGuardProbe('dev2'), new Envelope(new \stdClass(), [new ReceivedStamp('async')]));
         $this->assertSame(1, $this->handled);
     }
 }

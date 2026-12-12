@@ -44,7 +44,7 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
     {
         parent::setUp();
         $this->now = time();
-        $this->fakeIssuesQueryBackends = ['prod' => new FakeIssuesQueryBackend(), 'testing' => new FakeIssuesQueryBackend(), 'mgn' => new FakeIssuesQueryBackend()];
+        $this->fakeIssuesQueryBackends = ['prod' => new FakeIssuesQueryBackend(), 'testing' => new FakeIssuesQueryBackend(), 'dev2' => new FakeIssuesQueryBackend()];
     }
 
     protected function tearDown(): void
@@ -62,7 +62,7 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
             alertLinkTemplate: 'https://admin.example/issues/{environment}/{group_hash}',
             seedHours: $seedHours,
             queryEnvironments: IssuesQueryEnvironments::fromJson($environmentsJson
-                ?? '{"prod": "{workspace=\"prod\"}", "testing": "{workspace=\"testing\"}", "mgn": "{workspace=\"mgn\"}"}'),
+                ?? '{"prod": "{workspace=\"prod\"}", "testing": "{workspace=\"testing\"}", "dev2": "{workspace=\"dev2\"}"}'),
             defaultEnvironment: 'prod',
         );
         $this->recordingIssuesAlertWebhookSender = new RecordingIssuesAlertWebhookSender($issuesRegistrySettings);
@@ -101,11 +101,11 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
         $issuesRegistryJobService = $this->createJobService();
         $this->fakeIssuesQueryBackends['prod']->addEvent($this->now - 600, 'group-a', workspace: 'prod', occurrences: 3);
         $this->fakeIssuesQueryBackends['testing']->addEvent($this->now - 600, 'group-a', workspace: 'testing');
-        $this->fakeIssuesQueryBackends['mgn']->addEvent($this->now - 600, 'group-b', workspace: 'mgn');
+        $this->fakeIssuesQueryBackends['dev2']->addEvent($this->now - 600, 'group-b', workspace: 'dev2');
 
         $issuesRegistryJobResult = $issuesRegistryJobService->run(DateTime::fromTimestamp($this->now));
 
-        self::assertSame(['prod', 'testing', 'mgn'], $issuesRegistryJobResult->environments);
+        self::assertSame(['prod', 'testing', 'dev2'], $issuesRegistryJobResult->environments);
         self::assertSame(3, $issuesRegistryJobResult->groupsCreated);
         self::assertSame(3, $issuesRegistryJobResult->issuesCreated);
         self::assertCount(3, $this->recordingIssuesAlertWebhookSender->sentTexts);
@@ -127,10 +127,10 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
             self::assertSame(0, $issueGroupStatusCounts->getCount('prod', IssueGroup::STATUS_OPEN));
             self::assertSame(1, $issueGroupStatusCounts->getCount('testing', IssueGroup::STATUS_OPEN));
             self::assertSame(2, $issueGroupStatusCounts->getCount(null, IssueGroup::STATUS_OPEN));
-            self::assertSame(['mgn', 'prod', 'testing'], $issueGroupStatusCounts->getEnvironments());
+            self::assertSame(['dev2', 'prod', 'testing'], $issueGroupStatusCounts->getEnvironments());
             /** @var IssuesJobStatesService $issuesJobStatesService */
             $issuesJobStatesService = IssuesJobState::getService();
-            foreach (['prod', 'testing', 'mgn'] as $environment) {
+            foreach (['prod', 'testing', 'dev2'] as $environment) {
                 self::assertNotNull($issuesJobStatesService->getState($environment)->lastSuccessfulRunAt, $environment);
             }
         });
@@ -142,7 +142,7 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
         $this->fakeIssuesQueryBackends['prod']->addEvent($this->now - 600, 'group-a', occurrences: 3, message: 'Payment_100% declined', workspace: 'prod');
         $this->fakeIssuesQueryBackends['prod']->addEvent($this->now - 300, 'group-c', occurrences: 1, message: 'Mailer timeout', workspace: 'prod');
         $this->fakeIssuesQueryBackends['testing']->addEvent($this->now - 600, 'group-a', workspace: 'testing');
-        $this->fakeIssuesQueryBackends['mgn']->addEvent($this->now - 600, 'group-b', workspace: 'mgn');
+        $this->fakeIssuesQueryBackends['dev2']->addEvent($this->now - 600, 'group-b', workspace: 'dev2');
         $issuesRegistryJobService->run(DateTime::fromTimestamp($this->now));
 
         $this->withoutRights(function (): void {
@@ -176,12 +176,12 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
         $issuesRegistryJobService = $this->createJobService('{"prod": "{workspace=\"prod\"}", "testing": "{workspace=\"testing\"}"}', seedHours: 24);
         $this->fakeIssuesQueryBackends['prod']->addEvent($this->now - 600, 'group-a');
         $issuesRegistryJobService->run(DateTime::fromTimestamp($this->now));
-        // a day later: prod is out of seed mode; mgn joins now and starts its own seed period; testing is down
+        // a day later: prod is out of seed mode; dev2 joins now and starts its own seed period; testing is down
         $issuesRegistryJobService = $this->createJobService(seedHours: 24);
         $issuesRegistryJobService->setQueryBackendForEnvironment('testing', new FailingIssuesQueryBackend());
         $later = $this->now + 25 * 3600;
         $this->fakeIssuesQueryBackends['prod']->addEvent($later - 300, 'group-new-in-prod');
-        $this->fakeIssuesQueryBackends['mgn']->addEvent($later - 300, 'group-new-in-mgn');
+        $this->fakeIssuesQueryBackends['dev2']->addEvent($later - 300, 'group-new-in-dev2');
 
         try {
             $issuesRegistryJobService->run(DateTime::fromTimestamp($later));
@@ -193,7 +193,7 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
         self::assertCount(1, $this->recordingIssuesAlertWebhookSender->sentTexts);
         self::assertStringContainsString('[prod]', $this->recordingIssuesAlertWebhookSender->sentTexts[0]);
         $this->withoutRights(function (): void {
-            self::assertNotNull($this->getIssueGroupsService()->findByGroupHash('group-new-in-mgn', 'mgn'));
+            self::assertNotNull($this->getIssueGroupsService()->findByGroupHash('group-new-in-dev2', 'dev2'));
             /** @var IssuesJobStatesService $issuesJobStatesService */
             $issuesJobStatesService = IssuesJobState::getService();
             self::assertSame('backend down', $issuesJobStatesService->getState('testing')->lastError);
@@ -246,16 +246,16 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
         $issuesRegistryJobService = $this->createJobService();
         $this->fakeIssuesQueryBackends['prod']->addEvent($this->now - 600, 'group-a', workspace: 'prod');
         $this->fakeIssuesQueryBackends['testing']->addEvent($this->now - 500, 'group-a', workspace: 'testing');
-        $this->fakeIssuesQueryBackends['mgn']->addEvent($this->now - 400, 'group-b', workspace: 'mgn');
+        $this->fakeIssuesQueryBackends['dev2']->addEvent($this->now - 400, 'group-b', workspace: 'dev2');
         $issuesRegistryJobService->run(DateTime::fromTimestamp($this->now));
 
         $listCommandTester = new CommandTester(new IssuesList());
-        self::assertSame(Command::SUCCESS, $listCommandTester->execute(['--environment' => 'mgn', '--format' => 'json']));
+        self::assertSame(Command::SUCCESS, $listCommandTester->execute(['--environment' => 'dev2', '--format' => 'json']));
         $listPayload = json_decode($listCommandTester->getDisplay(), true);
         self::assertSame(1, $listPayload['count']);
-        self::assertSame('mgn', $listPayload['groups'][0]['environment']);
-        self::assertSame('mgn', $listPayload['groups'][0]['workspace']);
-        self::assertSame('https://admin.example/issues/mgn/group-b', $listPayload['groups'][0]['link']);
+        self::assertSame('dev2', $listPayload['groups'][0]['environment']);
+        self::assertSame('dev2', $listPayload['groups'][0]['workspace']);
+        self::assertSame('https://admin.example/issues/dev2/group-b', $listPayload['groups'][0]['link']);
         self::assertContains(['environment' => 'testing', 'status' => 'OPEN', 'count' => 1], $listPayload['statusCounts']);
 
         // a hash in two environments needs --environment
@@ -274,9 +274,9 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
         $searchCommandTester = new CommandTester(new IssuesSearch());
         self::assertSame(Command::SUCCESS, $searchCommandTester->execute(['--since' => '1h', '--format' => 'json']));
         $searchPayload = json_decode($searchCommandTester->getDisplay(), true);
-        self::assertSame(['prod', 'testing', 'mgn'], $searchPayload['environments']);
+        self::assertSame(['prod', 'testing', 'dev2'], $searchPayload['environments']);
         self::assertSame(3, $searchPayload['count']);
-        self::assertSame('mgn', $searchPayload['events'][0]['issues.environment']);
+        self::assertSame('dev2', $searchPayload['events'][0]['issues.environment']);
         $workspaceCommandTester = new CommandTester(new IssuesSearch());
         self::assertSame(Command::SUCCESS, $workspaceCommandTester->execute(['--since' => '1h', '--workspace' => 'testing', '--format' => 'json']));
         $workspacePayload = json_decode($workspaceCommandTester->getDisplay(), true);
@@ -285,20 +285,20 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
 
         $healthCommandTester = new CommandTester(new IssuesHealth());
         $healthCommandTester->execute(['--format' => 'json']);
-        self::assertStringContainsString('"environment": "mgn"', $healthCommandTester->getDisplay());
+        self::assertStringContainsString('"environment": "dev2"', $healthCommandTester->getDisplay());
     }
 
     public function testAGroupSampledFromAnOldLineTakesTheWorkspaceFromANewerOne(): void
     {
-        $issuesRegistryJobService = $this->createJobService('{"mgn": "{workspace=\\"mgn\\"}"}');
+        $issuesRegistryJobService = $this->createJobService('{"dev2": "{workspace=\\"dev2\\"}"}');
         // a line from before service.workspace, then a new one
-        $this->fakeIssuesQueryBackends['mgn']->addEvent($this->now - 900, 'group-a');
-        $this->fakeIssuesQueryBackends['mgn']->addEvent($this->now - 300, 'group-a', workspace: 'mgn');
+        $this->fakeIssuesQueryBackends['dev2']->addEvent($this->now - 900, 'group-a');
+        $this->fakeIssuesQueryBackends['dev2']->addEvent($this->now - 300, 'group-a', workspace: 'dev2');
 
         $issuesRegistryJobService->run(DateTime::fromTimestamp($this->now));
 
         $this->withoutRights(function (): void {
-            self::assertSame('mgn', $this->getIssueGroupsService()->findByGroupHash('group-a', 'mgn')->workspace);
+            self::assertSame('dev2', $this->getIssueGroupsService()->findByGroupHash('group-a', 'dev2')->workspace);
         });
     }
 
@@ -343,22 +343,22 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
     public function testAWorkspaceSearchReadsOnlyTheEnvironmentsThatCanHoldIt(): void
     {
         $issuesRegistryJobService = $this->createJobService();
-        self::assertSame(['mgn'], $issuesRegistryJobService->getEnvironmentNamesForWorkspace('mgn'));
+        self::assertSame(['dev2'], $issuesRegistryJobService->getEnvironmentNamesForWorkspace('dev2'));
         self::assertSame([], $issuesRegistryJobService->getEnvironmentNamesForWorkspace('xyz'), 'every selector pins another workspace');
-        self::assertSame(['prod', 'testing', 'mgn'], $issuesRegistryJobService->getEnvironmentNamesForWorkspace(null));
+        self::assertSame(['prod', 'testing', 'dev2'], $issuesRegistryJobService->getEnvironmentNamesForWorkspace(null));
         $this->fakeIssuesQueryBackends['dev'] = new FakeIssuesQueryBackend();
         $unpinnedJobService = $this->createJobService('{"prod": "{workspace=\"prod\"}", "dev": "{cluster=\"k8s-dev\"}"}');
         self::assertSame(['dev'], $unpinnedJobService->getEnvironmentNamesForWorkspace('ame'), 'the unpinned dev selector can hold it');
 
-        // prod times out — a workspace search for mgn never asks it
+        // prod times out — a workspace search for dev2 never asks it
         $this->createJobService();
         $issuesRegistryJobService->setQueryBackendForEnvironment('prod', new FailingIssuesQueryBackend());
-        $this->fakeIssuesQueryBackends['mgn']->addEvent(time() - 60, 'group-mgn', workspace: 'mgn');
+        $this->fakeIssuesQueryBackends['dev2']->addEvent(time() - 60, 'group-dev2', workspace: 'dev2');
         $commandTester = new CommandTester(new IssuesSearch());
 
-        self::assertSame(Command::SUCCESS, $commandTester->execute(['--workspace' => 'mgn', '--since' => '1h', '--format' => 'json']));
+        self::assertSame(Command::SUCCESS, $commandTester->execute(['--workspace' => 'dev2', '--since' => '1h', '--format' => 'json']));
         $payload = json_decode($commandTester->getDisplay(), true);
-        self::assertSame(['mgn'], $payload['environments']);
+        self::assertSame(['dev2'], $payload['environments']);
         self::assertSame(1, $payload['count']);
         self::assertSame([], $payload['failedEnvironments']);
     }
@@ -368,7 +368,7 @@ class IssuesRegistryEnvironmentsTest extends IssuesRegistryTestCase
         $issuesRegistryJobService = $this->createJobService();
         $issuesRegistryJobService->setQueryBackendForEnvironment('prod', new FailingIssuesQueryBackend());
         $this->fakeIssuesQueryBackends['testing']->addEvent(time() - 60, 'group-testing');
-        $this->fakeIssuesQueryBackends['mgn']->addEvent(time() - 120, 'group-mgn');
+        $this->fakeIssuesQueryBackends['dev2']->addEvent(time() - 120, 'group-dev2');
 
         $searchCommandTester = new CommandTester(new IssuesSearch());
         self::assertSame(Command::SUCCESS, $searchCommandTester->execute(['--since' => '1h', '--format' => 'json'], ['capture_stderr_separately' => true]));

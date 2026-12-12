@@ -20,7 +20,7 @@ use Throwable;
 
 /**
  * Searches the events in the log backend directly (also those the registry does not group: warnings, other levels) —
- * e.g. right after an agent ran something on workspace mgn: `app:issues:search --workspace=mgn --since=5m --format=json`.
+ * e.g. right after an agent ran something on workspace dev2: `app:issues:search --workspace=dev2 --since=5m --format=json`.
  * `--environment` picks one environment's selector (default: every configured environment, merged by time);
  * `--workspace` filters on the lines' `service.workspace` and, without `--environment`, reads only the environments
  * that can hold that workspace ({@see IssuesRegistryJobService::getEnvironmentNamesForWorkspace()}).
@@ -47,7 +47,7 @@ class IssuesSearch extends IssuesCommand
             ->addOption('until', null, InputOption::VALUE_REQUIRED, 'Window end (default: now)')
             ->addOption('limit', null, InputOption::VALUE_REQUIRED, 'Maximum number of events', '20')
             ->addOption('oldest-first', null, InputOption::VALUE_NONE, 'Oldest events first')
-            ->addOption('workspace', null, InputOption::VALUE_REQUIRED, 'Only lines of this workspace (service.workspace, e.g. mgn)')
+            ->addOption('workspace', null, InputOption::VALUE_REQUIRED, 'Only lines of this workspace (service.workspace, e.g. dev2)')
             ->addEnvironmentOption('Search this registry environment\'s selector only (default: all configured environments)')
             ->addFormatOption();
     }

@@ -61,13 +61,13 @@ class WorkspaceVhostEnvVarProcessorTest extends TestCase
 
     public function testAQueryStringSurvivesAndADsnWithoutAVhostGetsOne(): void
     {
-        $processor = $this->processorFor('/var/www/dev-workspaces/mgn/app');
+        $processor = $this->processorFor('/var/www/dev-workspaces/dev2/app');
         $this->assertSame(
-            'amqp://user:pw@rabbit:5672/mgn?heartbeat=30',
+            'amqp://user:pw@rabbit:5672/dev2?heartbeat=30',
             $this->resolve($processor, 'amqp://user:pw@rabbit:5672/%2f?heartbeat=30')
         );
         $this->assertSame(
-            'amqp://user:pw@rabbit:5672/mgn',
+            'amqp://user:pw@rabbit:5672/dev2',
             $this->resolve($processor, 'amqp://user:pw@rabbit:5672')
         );
     }

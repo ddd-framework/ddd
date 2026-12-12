@@ -136,7 +136,7 @@
                     },
                     {
                         "term": {
-                            "workspace.keyword": "mgn"
+                            "workspace.keyword": "dev2"
                         }
                     }
                 ]
@@ -367,7 +367,7 @@
                     },
                     {
                         "term": {
-                            "workspace.keyword": "mgn"
+                            "workspace.keyword": "dev2"
                         }
                     },
                     {

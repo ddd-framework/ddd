@@ -98,7 +98,7 @@ class IssuesLogSettings extends ValueObject
         public readonly int $maxEventBytes = self::DEFAULT_MAX_EVENT_BYTES,
         public readonly ?string $serviceName = null,
         public readonly ?string $release = null,
-        /** @var string|null `service.workspace` of every line: the dev workspace (`mgn`) or the stage (`prod`) */
+        /** @var string|null `service.workspace` of every line: the dev workspace (`dev2`) or the stage (`prod`) */
         public readonly ?string $workspace = null,
         /** @var int Digit runs of at least this length in free text become `[NUMBER]`; 0 = digits are kept */
         public readonly int $sanitizeNumberMinDigits = self::DEFAULT_SANITIZE_NUMBER_MIN_DIGITS,

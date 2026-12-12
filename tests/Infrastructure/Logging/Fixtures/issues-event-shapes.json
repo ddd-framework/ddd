@@ -1,7 +1,7 @@
 {
   "http_wrapped": {
-    "issues.environment": "mgn",
-    "issues.workspace": "mgn",
+    "issues.environment": "dev2",
+    "issues.workspace": "dev2",
     "@timestamp": "2026-10-30T00:56:17.564242+00:00",
     "log.level": "CRITICAL",
     "message": "RuntimeException: Could not import the menu",
@@ -13,7 +13,7 @@
     },
     "service.name": "symfony",
     "service.environment": "dev",
-    "service.workspace": "mgn",
+    "service.workspace": "dev2",
     "http.request.method": "GET",
     "http_status": 500,
     "error.handled": false,
@@ -26,7 +26,7 @@
     "error.code": "0",
     "log.origin.file.name": "PublicZzProbeController.php",
     "log.origin.file.line": 52,
-    "error.stack_trace": "#0 src/Presentation/Api/Public/Common/ZzProbe/Controller/PublicZzProbeController.php(52): App\\Presentation\\Api\\Public\\Common\\ZzProbe\\Controller\\PublicZzProbeController->importMenu() ← thrown here\n#1 src/Presentation/Api/Public/Common/ZzProbe/Controller/PublicZzProbeController.php(24): App\\Presentation\\Api\\Public\\Common\\ZzProbe\\Controller\\PublicZzProbeController->import()\n#2 vendor/symfony/http-kernel/HttpKernel.php(195): Symfony\\Component\\HttpKernel\\HttpKernel->handleRaw()\n… 4 framework frames\n#7 /data/app/dev-workspaces/mgn/public/index.php(104): {main}()",
+    "error.stack_trace": "#0 src/Presentation/Api/Public/Common/ZzProbe/Controller/PublicZzProbeController.php(52): App\\Presentation\\Api\\Public\\Common\\ZzProbe\\Controller\\PublicZzProbeController->importMenu() ← thrown here\n#1 src/Presentation/Api/Public/Common/ZzProbe/Controller/PublicZzProbeController.php(24): App\\Presentation\\Api\\Public\\Common\\ZzProbe\\Controller\\PublicZzProbeController->import()\n#2 vendor/symfony/http-kernel/HttpKernel.php(195): Symfony\\Component\\HttpKernel\\HttpKernel->handleRaw()\n… 4 framework frames\n#7 /data/app/dev-workspaces/dev2/public/index.php(104): {main}()",
     "error.frames": [
       {
         "file": "src/Presentation/Api/Public/Common/ZzProbe/Controller/PublicZzProbeController.php",
@@ -95,7 +95,7 @@
         "in_app": false
       },
       {
-        "file": "/data/app/dev-workspaces/mgn/public/index.php",
+        "file": "/data/app/dev-workspaces/dev2/public/index.php",
         "line": 104,
         "function": "{main}",
         "in_app": true
@@ -133,8 +133,8 @@
     ]
   },
   "http_no_message": {
-    "issues.environment": "mgn",
-    "issues.workspace": "mgn",
+    "issues.environment": "dev2",
+    "issues.workspace": "dev2",
     "@timestamp": "2026-10-30T00:56:17.845506+00:00",
     "log.level": "CRITICAL",
     "message": "Exception (no message) at src/Presentation/Api/Public/Common/ZzProbe/Controller/PublicZzProbeController.php:34",
@@ -143,7 +143,7 @@
     "route_name": "App\\Presentation\\Api\\Public\\Common\\ZzProbe\\Controller\\PublicZzProbeController:nomsg__GET:/common/zz-probe/nomsg",
     "service.name": "symfony",
     "service.environment": "dev",
-    "service.workspace": "mgn",
+    "service.workspace": "dev2",
     "http.request.method": "GET",
     "http_status": 500,
     "error.handled": false,
@@ -156,7 +156,7 @@
     "error.code": "0",
     "log.origin.file.name": "PublicZzProbeController.php",
     "log.origin.file.line": 34,
-    "error.stack_trace": "#0 src/Presentation/Api/Public/Common/ZzProbe/Controller/PublicZzProbeController.php(34): App\\Presentation\\Api\\Public\\Common\\ZzProbe\\Controller\\PublicZzProbeController->nomsg() ← thrown here\n#1 vendor/symfony/http-kernel/HttpKernel.php(195): Symfony\\Component\\HttpKernel\\HttpKernel->handleRaw()\n#2 vendor/symfony/http-kernel/HttpKernel.php(77): Symfony\\Component\\HttpKernel\\HttpKernel->handle()\n… 3 framework frames\n#6 /data/app/dev-workspaces/mgn/public/index.php(104): {main}()",
+    "error.stack_trace": "#0 src/Presentation/Api/Public/Common/ZzProbe/Controller/PublicZzProbeController.php(34): App\\Presentation\\Api\\Public\\Common\\ZzProbe\\Controller\\PublicZzProbeController->nomsg() ← thrown here\n#1 vendor/symfony/http-kernel/HttpKernel.php(195): Symfony\\Component\\HttpKernel\\HttpKernel->handleRaw()\n#2 vendor/symfony/http-kernel/HttpKernel.php(77): Symfony\\Component\\HttpKernel\\HttpKernel->handle()\n… 3 framework frames\n#6 /data/app/dev-workspaces/dev2/public/index.php(104): {main}()",
     "error.frames": [
       {
         "file": "src/Presentation/Api/Public/Common/ZzProbe/Controller/PublicZzProbeController.php",
@@ -207,7 +207,7 @@
         "in_app": false
       },
       {
-        "file": "/data/app/dev-workspaces/mgn/public/index.php",
+        "file": "/data/app/dev-workspaces/dev2/public/index.php",
         "line": 104,
         "function": "{main}",
         "in_app": true
@@ -218,8 +218,8 @@
     "error.fingerprint_short": "PublicZzProbeController:nomsg__GET:/common/zz-probe/nomsg|Exception@PublicZzProbeController->nomsg~3a4517b5ebc2"
   },
   "worker_final": {
-    "issues.environment": "mgn",
-    "issues.workspace": "mgn",
+    "issues.environment": "dev2",
+    "issues.workspace": "dev2",
     "@timestamp": "2026-10-30T00:56:26.685466+00:00",
     "log.level": "CRITICAL",
     "message": "LogicException: Probe: push payload for order 881 has no recipient",
@@ -227,7 +227,7 @@
     "environment": "dev",
     "service.name": "symfony",
     "service.environment": "dev",
-    "service.workspace": "mgn",
+    "service.workspace": "dev2",
     "transports": [
       "process_partner_invoice"
     ],
@@ -253,7 +253,7 @@
       "orderId": 881,
       "reason": "order ready"
     },
-    "messenger.origin.workspace": "mgn",
+    "messenger.origin.workspace": "dev2",
     "messenger.origin.dispatched_at": "2026-10-30T00:56:18Z",
     "messenger.age_seconds": 8,
     "section": "MESSENGER",
@@ -458,8 +458,8 @@
     "error.fingerprint_short": "MessageHandler:process_partner_invoice|LogicException@ZzProbeHandler->__invoke|DeduplicateMiddleware->handle|AddDefaultStampsMiddleware->handle~ba0df1dea9bf"
   },
   "console": {
-    "issues.environment": "mgn",
-    "issues.workspace": "mgn",
+    "issues.environment": "dev2",
+    "issues.workspace": "dev2",
     "@timestamp": "2026-10-30T00:56:18.832368+00:00",
     "log.level": "CRITICAL",
     "message": "UnexpectedValueException: Probe: column b missing in the nightly export",
@@ -467,7 +467,7 @@
     "environment": "dev",
     "service.name": "symfony",
     "service.environment": "dev",
-    "service.workspace": "mgn",
+    "service.workspace": "dev2",
     "command": "zz:probe-cli",
     "exit_code": 1,
     "error.handled": false,

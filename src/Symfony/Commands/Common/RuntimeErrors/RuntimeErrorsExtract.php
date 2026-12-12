@@ -70,7 +70,7 @@ class RuntimeErrorsExtract extends Command
                 'workspace',
                 null,
                 InputOption::VALUE_OPTIONAL,
-                'Restrict to ONE dev workspace (workspace keyword term, e.g. mgn). Omit for all. Pair with --logstashEnv=DEVELOPMENT.'
+                'Restrict to ONE dev workspace (workspace keyword term, e.g. dev2). Omit for all. Pair with --logstashEnv=DEVELOPMENT.'
             )
             ->addOption(
                 'level',

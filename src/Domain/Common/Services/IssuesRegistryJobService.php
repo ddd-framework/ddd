@@ -39,7 +39,7 @@ use Throwable;
  *    for IGNORED groups, and above Common.Issues.groupExplosionLimit new groups per hour one "explosion" message instead.
  * 4. Its own state: watermark, last successful run, newest event seen, last error ({@see self::getHealth()}).
  *
- * **Environments** (Common.Issues.queryEnvironments, e.g. `prod`, `testing`, `mgn`): each is a selector of its own; a run
+ * **Environments** (Common.Issues.queryEnvironments, e.g. `prod`, `testing`, `dev2`): each is a selector of its own; a run
  * goes through them one after the other. Everything is per environment — the registry key (environment + hash),
  * status, alerts, regressions, the watermark and the job state, seed mode and the explosion guard. A failure in one
  * environment does not stop the others. With one environment (the default: Common.Issues.querySelector under the name of
@@ -55,7 +55,7 @@ class IssuesRegistryJobService
     public const int SETTLE_SECONDS = 60;
 
     /** Every PSR-3 level: the collector check counts a line of any level as a sign of life */
-    /** A selector that pins one workspace: Loki `workspace="mgn"` / `service_workspace="mgn"` */
+    /** A selector that pins one workspace: Loki `workspace="dev2"` / `service_workspace="dev2"` */
     public const string PINNED_WORKSPACE_PATTERN = '/(?:^|[{,\s])(?:service_)?workspace\s*=\s*"([^"]+)"/';
 
     public const array ALL_LOG_LEVELS = [
@@ -137,8 +137,8 @@ class IssuesRegistryJobService
 
     /**
      * The environments whose selector can hold lines of the workspace, so a workspace search does not read every
-     * environment: the environment named like the workspace or whose selector pins it (`workspace="mgn"`,
-     * `service_workspace="mgn"`); without one, every environment whose selector does not pin ANOTHER workspace. Null
+     * environment: the environment named like the workspace or whose selector pins it (`workspace="dev2"`,
+     * `service_workspace="dev2"`); without one, every environment whose selector does not pin ANOTHER workspace. Null
      * workspace = every environment.
      *
      * @return string[] Environment names

@@ -52,7 +52,7 @@ abstract class IssuesCommand extends Command
         return $this;
     }
 
-    protected function addEnvironmentOption(string $description = 'Registry environment (a key of Common.Issues.queryEnvironments, e.g. prod, testing, mgn)'): static
+    protected function addEnvironmentOption(string $description = 'Registry environment (a key of Common.Issues.queryEnvironments, e.g. prod, testing, dev2)'): static
     {
         $this->addOption(self::OPTION_ENVIRONMENT, null, InputOption::VALUE_REQUIRED, $description);
         return $this;

@@ -22,13 +22,13 @@ class RuntimeErrorQueryBodiesTest extends TestCase
         return [
             'groups_default' => ['groups_default', static fn(): array => Query::build()->toGroupsBody()],
             'groups_fingerprint_filters' => ['groups_fingerprint_filters', static fn(): array => Query::build(
-                72, ['ERROR'], 20, null, Query::DIMENSION_FINGERPRINT, 4183511, 77, 'App\\Foo*?', 'mgn'
+                72, ['ERROR'], 20, null, Query::DIMENSION_FINGERPRINT, 4183511, 77, 'App\\Foo*?', 'dev2'
             )->toGroupsBody()],
             'groups_minutes' => ['groups_minutes', static fn(): array => Query::build(24, [], 5, null, Query::DIMENSION_COARSE, minutes: 5)->toGroupsBody()],
             'trend_default' => ['trend_default', static fn(): array => Query::build()->toTrendBody()],
             'trend_long' => ['trend_long', static fn(): array => Query::build(720, ['ERROR', 'CRITICAL'], 50, null, workspace: 'ivs')->toTrendBody()],
             'detail_coarse' => ['detail_coarse', static fn(): array => DetailQuery::build(
-                'PDOException|src/Domain/Foo.php', 24, ['ERROR', 'CRITICAL'], null, 5, Query::DIMENSION_COARSE, 'mgn'
+                'PDOException|src/Domain/Foo.php', 24, ['ERROR', 'CRITICAL'], null, 5, Query::DIMENSION_COARSE, 'dev2'
             )->toDetailBody()],
             'detail_coarse_missing' => ['detail_coarse_missing', static fn(): array => DetailQuery::build('—|—', 6)->toDetailBody()],
             'detail_fingerprint' => ['detail_fingerprint', static fn(): array => DetailQuery::build(

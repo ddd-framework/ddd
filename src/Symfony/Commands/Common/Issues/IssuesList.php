@@ -33,7 +33,7 @@ class IssuesList extends IssuesCommand
             ->addOption('new-since', null, InputOption::VALUE_REQUIRED, 'Registered since (30m, 24h, 7d or a date)')
             ->addOption('release', null, InputOption::VALUE_REQUIRED, 'First or last seen in this release')
             ->addOption('section', null, InputOption::VALUE_REQUIRED, 'HTTP, CLI, MESSAGE_HANDLER, …')
-            ->addEnvironmentOption('Only this registry environment (e.g. prod, testing, mgn); default: all')
+            ->addEnvironmentOption('Only this registry environment (e.g. prod, testing, dev2); default: all')
             ->addOption('limit', null, InputOption::VALUE_REQUIRED, 'Maximum number of groups', '50')
             ->addFormatOption();
     }
