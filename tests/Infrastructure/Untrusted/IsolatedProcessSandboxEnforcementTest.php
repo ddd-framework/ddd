@@ -8,6 +8,8 @@ use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService;
 use DDD\Infrastructure\Untrusted\IsolatedProcess;
 use DDD\Infrastructure\Untrusted\IsolatedSandboxSettings;
+use DDD\Tests\Infrastructure\Untrusted\Fixtures\NetworkNamespaceModeIsolatedProcess;
+use DDD\Tests\Infrastructure\Untrusted\Fixtures\SimulatedProbeIsolatedProcess;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -77,12 +79,12 @@ class IsolatedProcessSandboxEnforcementTest extends TestCase
 
     public function testANetworkNamespaceOfUnshareIsNotUnsharedAgainByBubblewrap(): void
     {
-        $bubblewrapArguments = IsolatedProcess::buildBubblewrapArguments('/tmp/ddd-job-1', new IsolatedSandboxSettings(), false, true);
+        $bubblewrapArguments = IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode('/tmp/ddd-job-1', new IsolatedSandboxSettings(), false, IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE);
         $this->assertNotContains('--unshare-all', $bubblewrapArguments);
         $this->assertNotContains('--unshare-net', $bubblewrapArguments);
         $this->assertNotContains('--share-net', $bubblewrapArguments, 'bubblewrap stays in the namespace unshare created');
         $this->assertSame(
-            ['--unshare-user', '--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try', '--disable-userns'],
+            ['--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try', '--unshare-user', '--disable-userns'],
             array_slice($bubblewrapArguments, 0, 6)
         );
         $this->assertNotContains('--unshare-cgroup', $bubblewrapArguments, 'gVisor has no cgroup namespaces: only the -try form');
@@ -94,6 +96,208 @@ class IsolatedProcessSandboxEnforcementTest extends TestCase
             array_slice($bubblewrapArguments, 6),
             'the modes differ in the namespaces only'
         );
+    }
+
+    public function testWithoutANestedUserNamespaceBubblewrapCreatesNeitherNorSetsAnIdentity(): void
+    {
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->uid = 1000;
+        $isolatedSandboxSettings->gid = 1000;
+        $bubblewrapArguments = IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode(
+            '/tmp/ddd-job-1',
+            $isolatedSandboxSettings,
+            true,
+            IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE
+        );
+        $this->assertSame(['--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try', '--new-session'], array_slice($bubblewrapArguments, 0, 5));
+        foreach (['--unshare-all', '--unshare-user', '--unshare-net', '--disable-userns', '--uid', '--gid', '--share-net'] as $absentArgument) {
+            $this->assertNotContains($absentArgument, $bubblewrapArguments);
+        }
+        $this->assertSame(
+            ['--seccomp', (string)IsolatedProcess::SANDBOX_SECCOMP_DESCRIPTOR, '--info-fd', (string)IsolatedProcess::SANDBOX_INFO_DESCRIPTOR],
+            array_slice($bubblewrapArguments, -4),
+            'the seccomp program replaces --disable-userns'
+        );
+        $nestedArguments = IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode('/tmp/ddd-job-1', $isolatedSandboxSettings, true, IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE);
+        $this->assertContains('--uid', $nestedArguments);
+        $this->assertSame(array_slice($nestedArguments, 6, 20), array_slice($bubblewrapArguments, 4, 20), 'the modes differ in the namespaces and the identity only');
+    }
+
+    public function testASandboxWithoutANestedUserNamespaceIsRefusedWithoutASeccompProgram(): void
+    {
+        $workingDirectory = IsolatedProcess::createWorkingDirectory('sandbox-test');
+        $this->createdPaths[] = $workingDirectory;
+        $this->expectException(InternalErrorException::class);
+        $this->expectExceptionMessage('needs a seccomp program');
+        NetworkNamespaceModeIsolatedProcess::createSandboxedInNetworkNamespaceMode(
+            '/bin/sh',
+            [],
+            $workingDirectory,
+            IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE
+        );
+    }
+
+    public function testTheModesAreProbedInOrderAndWithoutANestedUserNamespaceOnlyWithARefusingSeccompProgram(): void
+    {
+        $seccompProgramPath = $this->createSeccompProgramFile('program-a');
+        $settingsWithProgram = new IsolatedSandboxSettings();
+        $settingsWithProgram->seccompProgramPath = $seccompProgramPath;
+        $unshare = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE;
+        $withoutNested = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE;
+        $bubblewrap = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP;
+        $runs = [IsolatedProcess::SANDBOX_PROBE_RUNS];
+        $refused = [IsolatedProcess::SANDBOX_PROBE_REFUSED];
+
+        try {
+            // 1 runs: chosen, nothing else probed, the probe runs with the program
+            $this->simulateProbes([$unshare => $runs, $withoutNested => $runs, $bubblewrap => $runs]);
+            $this->assertSame($unshare, SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode($settingsWithProgram));
+            $this->assertSame(['true unshare ' . $seccompProgramPath], SimulatedProbeIsolatedProcess::$probes);
+
+            // nested user namespaces refused, no program: mode 2 is never tried
+            $this->simulateProbes([$withoutNested => $runs, $bubblewrap => $runs], $refused);
+            $this->assertSame($bubblewrap, SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode());
+            $this->assertSame(['true unshare -', 'true bubblewrap -'], SimulatedProbeIsolatedProcess::$probes);
+
+            // with a program that refuses user namespaces inside: mode 2
+            $this->simulateProbes([$withoutNested => $runs, $bubblewrap => $runs], $refused);
+            $this->assertSame($withoutNested, SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode($settingsWithProgram));
+            $this->assertSame(
+                ['true unshare ' . $seccompProgramPath, 'true ' . $withoutNested . ' ' . $seccompProgramPath, 'unshare ' . $withoutNested . ' ' . $seccompProgramPath],
+                SimulatedProbeIsolatedProcess::$probes
+            );
+
+            // a program that lets a user namespace through: mode 2 refused, bubblewrap's own or none
+            $this->simulateProbes([$withoutNested => $runs, $bubblewrap => $runs], $runs);
+            $this->assertSame($bubblewrap, SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode($settingsWithProgram));
+            $this->simulateProbes([$withoutNested => $runs], $runs);
+            $this->assertNull(SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode($settingsWithProgram), 'fail closed');
+
+            // cached per program content: the same bytes are not probed again, other bytes are
+            SimulatedProbeIsolatedProcess::$probes = [];
+            $this->assertNull(SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode($settingsWithProgram));
+            $this->assertSame([], SimulatedProbeIsolatedProcess::$probes);
+            file_put_contents($seccompProgramPath, 'program-b');
+            SimulatedProbeIsolatedProcess::$userNamespaceProbeOutcomes = $refused;
+            $this->assertSame($withoutNested, SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode($settingsWithProgram));
+            $this->assertNotSame([], SimulatedProbeIsolatedProcess::$probes);
+        } finally {
+            SimulatedProbeIsolatedProcess::resetSimulation();
+        }
+    }
+
+    public function testAPassingFailureOfThePreferredModeIsRetriedAndNeverCachesAFallback(): void
+    {
+        $unshare = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE;
+        $bubblewrap = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP;
+        $transient = IsolatedProcess::SANDBOX_PROBE_TRANSIENT;
+        try {
+            // one passing failure, then it runs: retried, the preferred mode chosen
+            $this->simulateProbes([$unshare => [$transient, IsolatedProcess::SANDBOX_PROBE_RUNS], $bubblewrap => [IsolatedProcess::SANDBOX_PROBE_RUNS]]);
+            $this->assertSame($unshare, SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode());
+            $this->assertSame(['true unshare -', 'true unshare -'], SimulatedProbeIsolatedProcess::$probes);
+
+            // passing failures on every attempt: no choice, nothing cached, bubblewrap's own never tried
+            $this->simulateProbes([$unshare => [$transient], $bubblewrap => [IsolatedProcess::SANDBOX_PROBE_RUNS]]);
+            $this->assertNull(SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode());
+            $this->assertSame(array_fill(0, IsolatedProcess::SANDBOX_PROBE_ATTEMPTS, 'true unshare -'), SimulatedProbeIsolatedProcess::$probes);
+            SimulatedProbeIsolatedProcess::$probeOutcomesByMode[$unshare] = [IsolatedProcess::SANDBOX_PROBE_RUNS];
+            $this->assertSame($unshare, SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode(), 'probed again on the next call');
+
+            // a passing failure of the user namespace probe leaves the choice open as well
+            $seccompProgramPath = $this->createSeccompProgramFile('program-c');
+            $settingsWithProgram = new IsolatedSandboxSettings();
+            $settingsWithProgram->seccompProgramPath = $seccompProgramPath;
+            $this->simulateProbes(
+                [IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE => [IsolatedProcess::SANDBOX_PROBE_RUNS], $bubblewrap => [IsolatedProcess::SANDBOX_PROBE_RUNS]],
+                [$transient]
+            );
+            $this->assertNull(SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode($settingsWithProgram));
+            $this->assertNotContains('true bubblewrap ' . $seccompProgramPath, SimulatedProbeIsolatedProcess::$probes);
+        } finally {
+            SimulatedProbeIsolatedProcess::resetSimulation();
+        }
+    }
+
+    public function testBubblewrapsOwnNetworkNamespaceIsNeverChosenUnderGvisor(): void
+    {
+        try {
+            $this->simulateProbes([IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP => [IsolatedProcess::SANDBOX_PROBE_RUNS]]);
+            SimulatedProbeIsolatedProcess::$simulatedGvisor = true;
+            $this->assertNull(SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode());
+            $this->assertSame(['true unshare -'], SimulatedProbeIsolatedProcess::$probes);
+        } finally {
+            SimulatedProbeIsolatedProcess::resetSimulation();
+        }
+    }
+
+    public function testProbeFailuresAreLastingOnlyForKnownReasons(): void
+    {
+        $lastingFailures = [
+            'unshare: unshare failed: Operation not permitted',
+            'bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces.',
+            "unshare: unrecognized option '--map-user=33'",
+            'bwrap: Can\'t mount proc on /newroot/proc: Operation not permitted',
+        ];
+        foreach ($lastingFailures as $lastingFailure) {
+            $this->assertSame(IsolatedProcess::SANDBOX_PROBE_REFUSED, $this->classifyFailure($lastingFailure, 1, false), $lastingFailure);
+        }
+        foreach (['bwrap: Creating new namespace failed: Resource temporarily unavailable', 'unshare: unshare failed: No space left on device', 'something new'] as $passingFailure) {
+            $this->assertSame(IsolatedProcess::SANDBOX_PROBE_TRANSIENT, $this->classifyFailure($passingFailure, 1, false), $passingFailure);
+        }
+        $this->assertSame(IsolatedProcess::SANDBOX_PROBE_TRANSIENT, $this->classifyFailure('', 124, false), 'timed out');
+        // the user namespace probe: only unshare's own refusal counts, whatever its errno
+        $this->assertSame(IsolatedProcess::SANDBOX_PROBE_REFUSED, $this->classifyFailure('unshare: unshare failed: No space left on device', 1, true));
+        $this->assertSame(IsolatedProcess::SANDBOX_PROBE_TRANSIENT, $this->classifyFailure('bwrap: Operation not permitted', 1, true));
+    }
+
+    public function testTheBubblewrapArgumentsKeepTheirThreeParameters(): void
+    {
+        $this->assertSame(3, (new \ReflectionMethod(IsolatedProcess::class, 'buildBubblewrapArguments'))->getNumberOfParameters());
+    }
+
+    public function testAnOverrideOfTheArgumentsIsAdaptedOptionByOption(): void
+    {
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->readOnlyBindPaths = ['--uid'];
+        $isolatedSandboxSettings->uid = 1000;
+        $adaptedArguments = IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode(
+            '/tmp/ddd-job-1',
+            $isolatedSandboxSettings,
+            false,
+            IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE
+        );
+        $bindPosition = array_search('--ro-bind', $adaptedArguments, true);
+        foreach (array_keys($adaptedArguments, '--ro-bind', true) as $readOnlyBindPosition) {
+            if ($adaptedArguments[$readOnlyBindPosition + 1] === '--uid') {
+                $bindPosition = $readOnlyBindPosition;
+            }
+        }
+        $this->assertSame(['--ro-bind', '--uid', '--uid'], array_slice($adaptedArguments, (int)$bindPosition, 3), 'a value that looks like an option stays');
+        $this->assertNotContains('1000', $adaptedArguments, 'the --uid option is removed with its value');
+    }
+
+    /** @param array<string, string[]> $probeOutcomesByMode @param string[] $userNamespaceProbeOutcomes */
+    protected function simulateProbes(array $probeOutcomesByMode, array $userNamespaceProbeOutcomes = [IsolatedProcess::SANDBOX_PROBE_RUNS]): void
+    {
+        SimulatedProbeIsolatedProcess::resetSimulation();
+        SimulatedProbeIsolatedProcess::$probeOutcomesByMode = $probeOutcomesByMode;
+        SimulatedProbeIsolatedProcess::$userNamespaceProbeOutcomes = $userNamespaceProbeOutcomes;
+    }
+
+    protected function createSeccompProgramFile(string $content): string
+    {
+        $directory = IsolatedProcess::createWorkingDirectory('sandbox-test');
+        $this->createdPaths[] = $directory;
+        file_put_contents($directory . '/program.bpf', $content);
+        return $directory . '/program.bpf';
+    }
+
+    protected function classifyFailure(string $errorText, int $exitCode, bool $userNamespaceProbe): string
+    {
+        $failedProcess = new \Symfony\Component\Process\Process(['sh', '-c', 'printf "%s" "$1" >&2; exit "$2"', 'probe', $errorText, (string)$exitCode]);
+        $failedProcess->run();
+        return NetworkNamespaceModeIsolatedProcess::classifyProbeFailureOf($failedProcess, $userNamespaceProbe);
     }
 
     public function testUnshareCreatesTheNetworkNamespaceWithTheCallersIdentity(): void

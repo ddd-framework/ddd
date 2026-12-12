@@ -69,25 +69,76 @@ class IsolatedProcess
 
     /**
      * @var string The sandbox's network namespace is created by util-linux `unshare --user --net` (with the caller's
-     *     uid and gid mapped) before bubblewrap starts; bubblewrap creates every other namespace and stays in that one.
-     *     No address, no route, loopback down. The preferred mode: it never asks the runtime's netlink for anything.
+     *     uid and gid mapped) before bubblewrap starts; bubblewrap creates every other namespace, a nested user
+     *     namespace with `--disable-userns` included, and stays in that one. No address, no route, loopback down. The
+     *     preferred mode: it never asks the runtime's netlink for anything.
      */
     public const string SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE = 'unshare';
 
     /**
+     * @var string As {@see self::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE}, but bubblewrap creates no nested user namespace
+     *     (and so cannot set `--disable-userns`): for a runtime that refuses a user namespace inside the one `unshare`
+     *     made (gVisor release-20261102.0 on x86_64 / kvm). The tool's identity is mapped by `unshare` (the settings'
+     *     uid / gid). Chosen only with a seccomp program ({@see IsolatedSandboxSettings::$seccompProgramPath}) that
+     *     replaces `--disable-userns`, and only when a probe with that very program proves that `unshare --user` fails
+     *     inside the sandbox; never without one.
+     */
+    public const string SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE = 'unshare-without-nested-user-namespace';
+
+    /**
      * @var string The sandbox's network namespace is created by bubblewrap (`--unshare-net`), which then adds
      *     127.0.0.1 to loopback over netlink and brings it up: loopback only, no route. Used only where `unshare`
-     *     cannot create it (not installed, util-linux before 2.38 without `--map-user`). Under gVisor bubblewrap's
+     *     cannot create it (not installed, util-linux before 2.37 without `--map-user`). Under gVisor bubblewrap's
      *     loopback setup fails (`loopback: Failed RTM_NEWADDR`): always before runsc release-20261109.0, and for some
      *     of several sandboxes started at once in every release up to release-20261207.4 at least.
      */
     public const string SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP = 'bubblewrap';
 
+    /** @var array<string, int> How many values each bubblewrap option of the sandbox takes (to adapt the arguments) */
+    public const array BUBBLEWRAP_OPTION_VALUE_COUNTS = [
+        '--setenv' => 2, '--unsetenv' => 1, '--bind' => 2, '--ro-bind' => 2, '--dev-bind' => 2, '--bind-try' => 2,
+        '--ro-bind-try' => 2, '--dev-bind-try' => 2, '--symlink' => 2, '--size' => 1, '--tmpfs' => 1, '--proc' => 1,
+        '--dev' => 1, '--mqueue' => 1, '--dir' => 1, '--remount-ro' => 1, '--chdir' => 1, '--cap-drop' => 1,
+        '--cap-add' => 1, '--seccomp' => 1, '--add-seccomp-fd' => 1, '--info-fd' => 1, '--json-status-fd' => 1,
+        '--block-fd' => 1, '--userns-block-fd' => 1, '--sync-fd' => 1, '--uid' => 1, '--gid' => 1, '--hostname' => 1,
+        '--perms' => 1, '--file' => 2, '--bind-data' => 2, '--ro-bind-data' => 2, '--exec-label' => 1,
+        '--file-label' => 1, '--userns' => 1, '--userns2' => 1, '--pidns' => 1, '--argv0' => 1, '--chmod' => 2,
+    ];
+
+    /** @var string A probe sandbox ran */
+    public const string SANDBOX_PROBE_RUNS = 'runs';
+
+    /** @var string A probe sandbox was refused for a lasting reason (a missing tool or option, a refused namespace) */
+    public const string SANDBOX_PROBE_REFUSED = 'refused';
+
+    /** @var string A probe sandbox failed for a passing reason, or one not recognised as lasting (probed again later) */
+    public const string SANDBOX_PROBE_TRANSIENT = 'transient';
+
+    /** @var string[] Error texts of a passing failure (checked first) */
+    public const array SANDBOX_PROBE_TRANSIENT_FAILURE_MARKERS = [
+        'Resource temporarily unavailable', 'Cannot allocate memory', 'No space left on device', 'Too many open files',
+        'Interrupted system call', 'timed out',
+    ];
+
+    /** @var string[] Error texts of a lasting refusal: a missing tool, file or option, a refused namespace */
+    public const array SANDBOX_PROBE_LASTING_FAILURE_MARKERS = [
+        'Operation not permitted', 'Permission denied', 'Invalid argument', 'No permissions to create new namespace',
+        'unrecognized option', 'invalid option', 'not supported', 'does not support', 'No such device',
+        'No such file or directory', 'Failed RTM_NEWADDR', 'not installed',
+    ];
+
+    /** @var int How often a passing failure of a mode is probed in one go before the choice is left open */
+    public const int SANDBOX_PROBE_ATTEMPTS = 3;
+
+    /** @var bool|null Whether this process runs under gVisor, found once per process */
+    protected static ?bool $runningUnderGvisor = null;
+
     /**
-     * @var string|null The network namespace mode the sandbox uses here ({@see self::findSandboxNetworkNamespaceMode()}),
-     *     '' = no sandbox runs; probed once per process
+     * @var string[] The network namespace mode the sandbox uses here ({@see self::findSandboxNetworkNamespaceMode()})
+     *     by seccomp program ('' = none, else the program's sha256), '' = no sandbox runs; probed once per process and
+     *     program (implementation-detail cache)
      */
-    protected static ?string $sandboxNetworkNamespaceMode = null;
+    protected static array $sandboxNetworkNamespaceModes = [];
     /** @var string PATH of the child */
     public const string SAFE_PATH = '/usr/local/bin:/usr/bin:/bin';
 
@@ -182,8 +233,8 @@ class IsolatedProcess
                 throw new InternalErrorException('The sandbox limits are not enforced: ' . implode('; ', $enforcementGaps));
             }
         }
-        // never a sandbox without a network namespace: both modes create one, or the sandbox does not start
-        $networkNamespaceMode = static::findSandboxNetworkNamespaceMode() ?? static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE;
+        // never a sandbox without a network namespace: every mode creates one, or the sandbox does not start
+        $networkNamespaceMode = static::findSandboxNetworkNamespaceMode($isolatedSandboxSettings) ?? static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE;
         return static::buildSandboxedProcess(
             $bubblewrapBinary,
             $resolvedBinary,
@@ -214,14 +265,25 @@ class IsolatedProcess
         ?int $addressSpaceBytes,
         string $networkNamespaceMode
     ): IsolatedSandboxProcess {
-        $networkNamespaceCreatedBeforeBubblewrap = $networkNamespaceMode === static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE;
         $networkNamespacePrefix = [];
-        if ($networkNamespaceCreatedBeforeBubblewrap) {
+        if ($networkNamespaceMode === static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE
+            && $isolatedSandboxSettings->seccompProgramPath === null
+        ) {
+            throw new InternalErrorException('A sandbox without a nested user namespace needs a seccomp program that refuses new user namespaces');
+        }
+        if (static::isNetworkNamespaceCreatedBeforeBubblewrap($networkNamespaceMode)) {
             $unshareBinary = (new ExecutableFinder())->find('unshare');
             if ($unshareBinary === null) {
                 throw new InternalErrorException('unshare (util-linux) is not installed: the sandbox\'s network namespace cannot be created');
             }
-            $networkNamespacePrefix = static::buildNetworkNamespacePrefix($unshareBinary, static::findEffectiveUserId(), static::findEffectiveGroupId());
+            $withoutNestedUserNamespace = $networkNamespaceMode === static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE;
+            // without a nested user namespace the tool's identity is the one unshare maps (bubblewrap's --uid / --gid
+            // need --unshare-user)
+            $networkNamespacePrefix = static::buildNetworkNamespacePrefix(
+                $unshareBinary,
+                $withoutNestedUserNamespace && $isolatedSandboxSettings->uid !== null ? $isolatedSandboxSettings->uid : static::findEffectiveUserId(),
+                $withoutNestedUserNamespace && $isolatedSandboxSettings->gid !== null ? $isolatedSandboxSettings->gid : static::findEffectiveGroupId()
+            );
         }
         $sandboxInfoPath = static::createSandboxInfoFile($workingDirectory);
         $command = array_merge(
@@ -230,25 +292,32 @@ class IsolatedProcess
             $addressSpaceBytes !== null ? static::buildAddressSpacePrefix($addressSpaceBytes) : [],
             $networkNamespacePrefix,
             [$bubblewrapBinary],
-            static::buildBubblewrapArguments(
+            static::buildBubblewrapArgumentsForNetworkNamespaceMode(
                 $workingDirectory,
                 $isolatedSandboxSettings,
                 $isolatedSandboxSettings->seccompProgramPath !== null,
-                $networkNamespaceCreatedBeforeBubblewrap
+                $networkNamespaceMode
             ),
             ['--', $resolvedBinary],
             array_map('strval', array_values($arguments))
         );
         $process = new Process($command, $workingDirectory, static::buildIsolatedEnvironment($workingDirectory));
         $process->setTimeout($timeoutSeconds + 10);
-        return new IsolatedSandboxProcess($process, $sandboxInfoPath, $networkNamespaceCreatedBeforeBubblewrap);
+        return new IsolatedSandboxProcess($process, $sandboxInfoPath, $networkNamespaceMode);
+    }
+
+    /** Whether the mode creates the network namespace with `unshare` before bubblewrap starts */
+    public static function isNetworkNamespaceCreatedBeforeBubblewrap(string $networkNamespaceMode): bool
+    {
+        return $networkNamespaceMode === static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE
+            || $networkNamespaceMode === static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE;
     }
 
     /**
      * `unshare --user --map-user=<uid> --map-group=<gid> --net --`: a user namespace with the caller's own identity
      * and, owned by it, a fresh network namespace (no address, no route, loopback down); bubblewrap is exec'ed into it
      * (no fork) and creates every other namespace. `unshare` either creates both namespaces or exits non-zero without
-     * running bubblewrap: the host's network is never kept. `--map-user` / `--map-group` need util-linux 2.38.
+     * running bubblewrap: the host's network is never kept. `--map-user` / `--map-group` need util-linux 2.37.
      *
      * @return string[]
      */
@@ -295,24 +364,20 @@ class IsolatedProcess
     }
 
     /**
-     * The bubblewrap arguments of {@see self::createSandboxed()} (without the command).
+     * The bubblewrap arguments of {@see self::createSandboxed()} (without the command) when bubblewrap creates every
+     * namespace ({@see self::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP}); the other modes adapt them
+     * ({@see self::buildBubblewrapArgumentsForNetworkNamespaceMode()}), so an override of this method keeps working.
      *
      * @return string[]
      */
     public static function buildBubblewrapArguments(
         string $workingDirectory,
         IsolatedSandboxSettings $isolatedSandboxSettings,
-        bool $withSeccompProgram,
-        bool $networkNamespaceCreatedBeforeBubblewrap = false
+        bool $withSeccompProgram
     ): array {
-        $arguments = array_merge(
-            $networkNamespaceCreatedBeforeBubblewrap
-                // every namespace of --unshare-all but the network one, which `unshare` created already (bubblewrap
-                // stays in it: without --unshare-net and --share-net it keeps its caller's)
-                ? ['--unshare-user', '--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try']
-                // --unshare-all = user (try), ipc, pid, net, uts, cgroup (try)
-                : ['--unshare-all', '--unshare-user'],
-            [
+        $arguments = [
+            '--unshare-all',
+            '--unshare-user',
             '--disable-userns',
             '--new-session',
             '--die-with-parent',
@@ -322,8 +387,7 @@ class IsolatedProcess
             '--setenv', 'HOME', $workingDirectory,
             '--setenv', 'TMPDIR', '/tmp',
             '--setenv', 'LANG', 'C.UTF-8',
-            ]
-        );
+        ];
         foreach (IsolatedSandboxSettings::SYSTEM_READ_ONLY_PATHS as $systemPath) {
             if (is_link($systemPath)) {
                 $arguments = array_merge($arguments, ['--symlink', (string)readlink($systemPath), $systemPath]);
@@ -366,6 +430,54 @@ class IsolatedProcess
             $arguments = array_merge($arguments, ['--seccomp', (string)static::SANDBOX_SECCOMP_DESCRIPTOR]);
         }
         return array_merge($arguments, ['--info-fd', (string)static::SANDBOX_INFO_DESCRIPTOR]);
+    }
+
+    /**
+     * The bubblewrap arguments for a network namespace mode: {@see self::buildBubblewrapArguments()} adapted (that
+     * method is the one place a subclass customises the sandbox):
+     * - {@see self::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP}: unchanged;
+     * - {@see self::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE}: `--unshare-all` (and any `--unshare-net`) replaced by the
+     *   ipc, pid, uts and cgroup (try) namespaces: bubblewrap stays in the network namespace `unshare` created (without
+     *   `--unshare-net` and `--share-net` it keeps its caller's);
+     * - {@see self::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE}: also no `--unshare-user`, no
+     *   `--disable-userns` (bubblewrap takes it only with `--unshare-user`; the seccomp program replaces it) and no
+     *   `--uid` / `--gid` (the identity is the one `unshare` maps).
+     *
+     * @return string[]
+     */
+    public static function buildBubblewrapArgumentsForNetworkNamespaceMode(
+        string $workingDirectory,
+        IsolatedSandboxSettings $isolatedSandboxSettings,
+        bool $withSeccompProgram,
+        string $networkNamespaceMode
+    ): array {
+        $bubblewrapArguments = static::buildBubblewrapArguments($workingDirectory, $isolatedSandboxSettings, $withSeccompProgram);
+        if (!static::isNetworkNamespaceCreatedBeforeBubblewrap($networkNamespaceMode)) {
+            return $bubblewrapArguments;
+        }
+        $withoutNestedUserNamespace = $networkNamespaceMode === static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE;
+        $removedOptions = ['--unshare-net'];
+        if ($withoutNestedUserNamespace) {
+            $removedOptions = array_merge($removedOptions, ['--unshare-user', '--unshare-user-try', '--disable-userns', '--uid', '--gid']);
+        }
+        $adaptedArguments = [];
+        $argumentCount = count($bubblewrapArguments);
+        for ($argumentPosition = 0; $argumentPosition < $argumentCount; $argumentPosition++) {
+            $bubblewrapArgument = $bubblewrapArguments[$argumentPosition];
+            // an option's values are copied as they are, never read as options
+            $valueCount = static::BUBBLEWRAP_OPTION_VALUE_COUNTS[$bubblewrapArgument] ?? 0;
+            $optionWithValues = array_slice($bubblewrapArguments, $argumentPosition, $valueCount + 1);
+            $argumentPosition += $valueCount;
+            if ($bubblewrapArgument === '--unshare-all') {
+                $adaptedArguments = array_merge($adaptedArguments, ['--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try']);
+                continue;
+            }
+            if (in_array($bubblewrapArgument, $removedOptions, true)) {
+                continue;
+            }
+            $adaptedArguments = array_merge($adaptedArguments, $optionWithValues);
+        }
+        return $adaptedArguments;
     }
 
     /**
@@ -474,8 +586,9 @@ class IsolatedProcess
 
     /**
      * Whether {@see self::createSandboxed()} works on this host: bubblewrap and a descriptor-closing shell are installed
-     * and a probe (`true` in a default sandbox) succeeds in one of the network namespace modes. Probed once per process;
-     * a start check of a service that must not run its converters unsandboxed calls it.
+     * and a probe (`true` in a default sandbox, without a seccomp program) succeeds in one of the network namespace
+     * modes. Probed once per process; a start check of a service that must not run its converters unsandboxed calls
+     * it (with its settings: {@see self::findSandboxNetworkNamespaceMode()}).
      */
     public static function isSandboxAvailable(): bool
     {
@@ -483,62 +596,241 @@ class IsolatedProcess
     }
 
     /**
-     * How the sandbox's network namespace is created here, probed once per process: {@see self::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE}
-     * when a probe sandbox runs that way, else {@see self::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP} when it runs that
-     * way, else null (no sandbox runs here). Both give the sandbox a network namespace of its own without a route; no
-     * mode shares the host's network.
+     * How the sandbox's network namespace is created here for these settings, probed once per process and seccomp
+     * program (the program's sha256), in this order:
+     * 1. {@see self::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE} when a probe sandbox runs that way;
+     * 2. {@see self::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE} only with a seccomp program,
+     *    when a probe sandbox runs that way with it AND `unshare --user true` fails inside it (the program refuses new
+     *    user namespaces in place of `--disable-userns`);
+     * 3. {@see self::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP} when a probe sandbox runs that way;
+     * else null (no sandbox runs here). Every mode gives the sandbox a network namespace of its own without a route; no
+     * mode shares the host's network, and none lets the tool create a user namespace.
      *
      * Why `unshare` first: bubblewrap's `--unshare-net` sets up loopback over netlink (RTM_NEWADDR 127.0.0.1/8). Under
      * gVisor that fails — on every start before runsc release-20261109.0 (a new namespace's loopback already carries the
      * address), and for a share of sandboxes started at once in later releases (netlink port ids not per namespace).
      * A namespace made by `unshare` needs no netlink request and runs the same on runc and gVisor.
      */
-    public static function findSandboxNetworkNamespaceMode(): ?string
+    public static function findSandboxNetworkNamespaceMode(?IsolatedSandboxSettings $isolatedSandboxSettings = null): ?string
     {
-        if (static::$sandboxNetworkNamespaceMode === null) {
-            static::$sandboxNetworkNamespaceMode = '';
-            foreach ([static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE, static::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP] as $networkNamespaceMode) {
-                if (static::probeSandbox($networkNamespaceMode)) {
-                    static::$sandboxNetworkNamespaceMode = $networkNamespaceMode;
-                    break;
-                }
-            }
+        $seccompProgramPath = $isolatedSandboxSettings?->seccompProgramPath;
+        $seccompProgramHash = $seccompProgramPath !== null ? @hash_file('sha256', $seccompProgramPath) : '';
+        if ($seccompProgramHash === false) {
+            return null;
         }
-        return static::$sandboxNetworkNamespaceMode !== '' ? static::$sandboxNetworkNamespaceMode : null;
+        if (array_key_exists($seccompProgramHash, static::$sandboxNetworkNamespaceModes)) {
+            $cachedNetworkNamespaceMode = static::$sandboxNetworkNamespaceModes[$seccompProgramHash];
+            return $cachedNetworkNamespaceMode !== '' ? $cachedNetworkNamespaceMode : null;
+        }
+        $networkNamespaceMode = static::probeSandboxNetworkNamespaceMode($seccompProgramPath);
+        if ($networkNamespaceMode === null) {
+            // a passing failure: nothing is cached, the next call probes again (createSandboxed() meanwhile uses the
+            // preferred mode and fails closed if it still fails)
+            return null;
+        }
+        static::$sandboxNetworkNamespaceModes[$seccompProgramHash] = $networkNamespaceMode;
+        return $networkNamespaceMode !== '' ? $networkNamespaceMode : null;
     }
 
-    /** Whether a default sandbox runs `true` in this network namespace mode */
-    protected static function probeSandbox(string $networkNamespaceMode): bool
+    /**
+     * The first network namespace mode a probe sandbox runs in (order: {@see self::findSandboxNetworkNamespaceMode()}).
+     * A mode is passed over only when it was refused for a lasting reason; a passing failure (also after
+     * {@see self::SANDBOX_PROBE_ATTEMPTS} tries) ends the probe without a choice, so a later mode is never chosen
+     * because an earlier one failed by chance. Under gVisor bubblewrap's own network namespace is never chosen.
+     *
+     * @return string|null the mode; '' = no mode runs here (lasting); null = left open (a passing failure)
+     */
+    protected static function probeSandboxNetworkNamespaceMode(?string $seccompProgramPath): ?string
+    {
+        foreach ([
+            static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE,
+            static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE,
+            static::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP,
+        ] as $networkNamespaceMode) {
+            $withoutNestedUserNamespace = $networkNamespaceMode === static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE;
+            if ($withoutNestedUserNamespace && $seccompProgramPath === null) {
+                continue;
+            }
+            // bubblewrap's loopback setup fails for a share of concurrent sandboxes under gVisor: never chosen there
+            if ($networkNamespaceMode === static::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP && static::isRunningUnderGvisor()) {
+                continue;
+            }
+            $probeOutcome = static::probeSandboxRepeatingPassingFailures($networkNamespaceMode, $seccompProgramPath, 'true', []);
+            if ($probeOutcome === static::SANDBOX_PROBE_TRANSIENT) {
+                return null;
+            }
+            if ($probeOutcome === static::SANDBOX_PROBE_REFUSED) {
+                continue;
+            }
+            if ($withoutNestedUserNamespace) {
+                // the seccomp program must refuse a new user namespace inside, in place of --disable-userns: the probe
+                // passes when `unshare --user true` is refused (exit 1, unshare's own message)
+                $userNamespaceOutcome = static::probeSandboxRepeatingPassingFailures($networkNamespaceMode, $seccompProgramPath, 'unshare', ['--user', 'true']);
+                if ($userNamespaceOutcome === static::SANDBOX_PROBE_TRANSIENT) {
+                    return null;
+                }
+                if ($userNamespaceOutcome !== static::SANDBOX_PROBE_REFUSED) {
+                    continue;
+                }
+            }
+            return $networkNamespaceMode;
+        }
+        return '';
+    }
+
+    /**
+     * {@see self::probeSandboxOutcome()} again (up to {@see self::SANDBOX_PROBE_ATTEMPTS} times, 100 ms apart) while it
+     * fails for a passing reason.
+     *
+     * @param string[] $arguments
+     */
+    protected static function probeSandboxRepeatingPassingFailures(
+        string $networkNamespaceMode,
+        ?string $seccompProgramPath,
+        string $binary,
+        array $arguments
+    ): string {
+        $probeOutcome = static::SANDBOX_PROBE_TRANSIENT;
+        for ($probeAttempt = 1; $probeAttempt <= static::SANDBOX_PROBE_ATTEMPTS; $probeAttempt++) {
+            $probeOutcome = static::probeSandboxOutcome($networkNamespaceMode, $seccompProgramPath, $binary, $arguments);
+            if ($probeOutcome !== static::SANDBOX_PROBE_TRANSIENT) {
+                return $probeOutcome;
+            }
+            if ($probeAttempt < static::SANDBOX_PROBE_ATTEMPTS) {
+                usleep(100000);
+            }
+        }
+        return $probeOutcome;
+    }
+
+    /** Whether a default sandbox (with the seccomp program, if given) runs `true` in this network namespace mode */
+    protected static function probeSandbox(string $networkNamespaceMode, ?string $seccompProgramPath = null): bool
+    {
+        return static::probeSandboxOutcome($networkNamespaceMode, $seccompProgramPath, 'true', []) === static::SANDBOX_PROBE_RUNS;
+    }
+
+    /**
+     * Whether `unshare --user true` is refused inside a sandbox of this mode and seccomp program (exit 1 with unshare's
+     * own refusal), not a sandbox that did not start.
+     */
+    protected static function isUserNamespaceRefusedInSandbox(string $networkNamespaceMode, ?string $seccompProgramPath): bool
+    {
+        return static::probeSandboxOutcome($networkNamespaceMode, $seccompProgramPath, 'unshare', ['--user', 'true']) === static::SANDBOX_PROBE_REFUSED;
+    }
+
+    /**
+     * Runs a tool in a default probe sandbox of this mode (with the seccomp program, if given) and tells how it went:
+     * {@see self::SANDBOX_PROBE_RUNS} (exit 0), {@see self::SANDBOX_PROBE_REFUSED} (a lasting reason:
+     * {@see self::SANDBOX_PROBE_LASTING_FAILURE_MARKERS}, a missing tool, `unshare --user` refused inside),
+     * {@see self::SANDBOX_PROBE_TRANSIENT} (a time-out, a signal, {@see self::SANDBOX_PROBE_TRANSIENT_FAILURE_MARKERS},
+     * or an error text not recognised as lasting).
+     *
+     * @param string[] $arguments
+     */
+    protected static function probeSandboxOutcome(string $networkNamespaceMode, ?string $seccompProgramPath, string $binary, array $arguments): string
     {
         $bubblewrapBinary = (new ExecutableFinder())->find('bwrap');
         if ($bubblewrapBinary === null || static::findDescriptorClosingShellCommand() === []) {
-            return false;
+            return static::SANDBOX_PROBE_REFUSED;
         }
-        $workingDirectory = null;
         try {
             $workingDirectory = static::createWorkingDirectory('sandbox-probe');
-            $isolatedSandboxProcess = static::buildSandboxedProcess(
-                $bubblewrapBinary,
-                static::resolveBinary('true'),
-                [],
-                $workingDirectory,
-                new IsolatedSandboxSettings(),
-                10,
-                null,
-                $networkNamespaceMode
-            );
-            $isolatedSandboxProcess->process->run();
-            return $isolatedSandboxProcess->process->isSuccessful();
         } catch (\Throwable) {
-            return false;
-        } finally {
-            if ($workingDirectory !== null) {
-                $probeSandboxInfoPath = rtrim($workingDirectory, '/') . '.sandbox-info.json';
-                if (is_file($probeSandboxInfoPath) && !is_link($probeSandboxInfoPath)) {
-                    @unlink($probeSandboxInfoPath);
-                }
-                static::removeWorkingDirectory($workingDirectory);
+            return static::SANDBOX_PROBE_TRANSIENT;
+        }
+        try {
+            $probeSandboxSettings = new IsolatedSandboxSettings();
+            $probeSandboxSettings->seccompProgramPath = $seccompProgramPath;
+            try {
+                $isolatedSandboxProcess = static::buildSandboxedProcess(
+                    $bubblewrapBinary,
+                    static::resolveBinary($binary),
+                    $arguments,
+                    $workingDirectory,
+                    $probeSandboxSettings,
+                    10,
+                    null,
+                    $networkNamespaceMode
+                );
+            } catch (InternalErrorException) {
+                // a missing tool (unshare, the probe binary) or a refused configuration
+                return static::SANDBOX_PROBE_REFUSED;
             }
+            $probeProcess = $isolatedSandboxProcess->process;
+            try {
+                $probeProcess->run();
+            } catch (\Throwable) {
+                return static::SANDBOX_PROBE_TRANSIENT;
+            }
+            if ($probeProcess->isSuccessful()) {
+                return static::SANDBOX_PROBE_RUNS;
+            }
+            return static::classifyProbeFailure($probeProcess, $binary === 'unshare');
+        } finally {
+            $probeSandboxInfoPath = rtrim($workingDirectory, '/') . '.sandbox-info.json';
+            if (is_file($probeSandboxInfoPath) && !is_link($probeSandboxInfoPath)) {
+                @unlink($probeSandboxInfoPath);
+            }
+            static::removeWorkingDirectory($workingDirectory);
+        }
+    }
+
+    /**
+     * Lasting or passing, from a failed probe's exit and error text. Unrecognised texts count as passing: a mode is
+     * passed over only for a known lasting reason. With `$userNamespaceProbe`, only unshare's own refusal inside the
+     * sandbox (exit 1, `unshare failed`, whatever its errno) is {@see self::SANDBOX_PROBE_REFUSED}; any other failure
+     * there leaves the choice open ({@see self::SANDBOX_PROBE_TRANSIENT}): the refusal is never inferred.
+     */
+    protected static function classifyProbeFailure(Process $probeProcess, bool $userNamespaceProbe): string
+    {
+        $errorOutput = $probeProcess->getErrorOutput();
+        if ($userNamespaceProbe) {
+            return $probeProcess->getExitCode() === 1 && str_contains($errorOutput, 'unshare: unshare failed')
+                ? static::SANDBOX_PROBE_REFUSED
+                : static::SANDBOX_PROBE_TRANSIENT;
+        }
+        // timeout's exit codes (124 timed out, 137 killed), a signal
+        if (in_array($probeProcess->getExitCode(), [124, 137], true) || $probeProcess->hasBeenSignaled()) {
+            return static::SANDBOX_PROBE_TRANSIENT;
+        }
+        foreach (static::SANDBOX_PROBE_TRANSIENT_FAILURE_MARKERS as $transientFailureMarker) {
+            if (str_contains($errorOutput, $transientFailureMarker)) {
+                return static::SANDBOX_PROBE_TRANSIENT;
+            }
+        }
+        foreach (static::SANDBOX_PROBE_LASTING_FAILURE_MARKERS as $lastingFailureMarker) {
+            if (str_contains($errorOutput, $lastingFailureMarker)) {
+                return static::SANDBOX_PROBE_REFUSED;
+            }
+        }
+        return static::SANDBOX_PROBE_TRANSIENT;
+    }
+
+    /**
+     * Whether this process runs under gVisor (runsc): its kernel version names it (`/proc/version`, e.g.
+     * `4.19.0-gvisor`), else its kernel log starts with `Starting gVisor...` (gVisor's sentry answers `dmesg` with
+     * that log, readable without privileges). Found once per process.
+     */
+    public static function isRunningUnderGvisor(): bool
+    {
+        if (static::$runningUnderGvisor !== null) {
+            return static::$runningUnderGvisor;
+        }
+        $kernelVersion = (string)@file_get_contents('/proc/version');
+        if (stripos($kernelVersion, 'gvisor') !== false) {
+            return static::$runningUnderGvisor = true;
+        }
+        $dmesgBinary = PHP_OS_FAMILY === 'Linux' ? (new ExecutableFinder())->find('dmesg') : null;
+        if ($dmesgBinary === null) {
+            return static::$runningUnderGvisor = false;
+        }
+        try {
+            $dmesgProcess = new Process([$dmesgBinary], null, ['LANG' => 'C']);
+            $dmesgProcess->setTimeout(5);
+            $dmesgProcess->run();
+            return static::$runningUnderGvisor = str_contains(substr($dmesgProcess->getOutput(), 0, 4096), 'Starting gVisor');
+        } catch (\Throwable) {
+            return static::$runningUnderGvisor = false;
         }
     }
 

@@ -119,7 +119,13 @@ class UntrustedInputRuntimeCheckService extends Service
     protected function checkProcessSandbox(): UntrustedInputRuntimeCheck
     {
         if (!IsolatedProcess::isSandboxAvailable()) {
-            return $this->createCheck('process-sandbox', UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, 'bubblewrap is not installed or does not run here (Linux with user namespaces)');
+            return $this->createCheck(
+                'process-sandbox',
+                UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE,
+                'bubblewrap is not installed or does not run here with the default settings (Linux with user namespaces; '
+                . 'where nested user namespaces are refused, a sandbox with a seccomp program that refuses new user '
+                . 'namespaces may still run: IsolatedProcess::findSandboxNetworkNamespaceMode($isolatedSandboxSettings))'
+            );
         }
         // how the sandbox's own network namespace is created (unshare, else bubblewrap's --unshare-net)
         $networkNamespaceNote = ' (network namespace by ' . IsolatedProcess::findSandboxNetworkNamespaceMode() . ')';

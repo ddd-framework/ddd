@@ -23,12 +23,17 @@ class IsolatedSandboxProcess
         /** @var string Where bubblewrap writes its info (child pid, namespace ids) */
         public string $sandboxInfoPath,
         /**
-         * @var bool Whether the network namespace was created by `unshare` before bubblewrap
-         *     ({@see IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE}): bubblewrap's info then names no network
-         *     namespace
+         * @var string How the network namespace was created ({@see IsolatedProcess::findSandboxNetworkNamespaceMode()});
+         *     created by `unshare` before bubblewrap, bubblewrap's info names no network namespace
          */
-        public bool $networkNamespaceCreatedBeforeBubblewrap = false
+        public string $networkNamespaceMode = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP
     ) {
+    }
+
+    /** Whether the network namespace was created by `unshare` before bubblewrap */
+    public function isNetworkNamespaceCreatedBeforeBubblewrap(): bool
+    {
+        return IsolatedProcess::isNetworkNamespaceCreatedBeforeBubblewrap($this->networkNamespaceMode);
     }
 
     /** The pid (host view) of the sandbox's first process; null before bubblewrap wrote its info */
@@ -47,7 +52,7 @@ class IsolatedSandboxProcess
 
     /**
      * The inode of the sandbox's network namespace; null before bubblewrap wrote its info, and always null when the
-     * namespace was created before bubblewrap ({@see self::$networkNamespaceCreatedBeforeBubblewrap}: bubblewrap reports
+     * namespace was created before bubblewrap ({@see self::isNetworkNamespaceCreatedBeforeBubblewrap()}: bubblewrap reports
      * only the namespaces it created)
      */
     public function getNetworkNamespaceInode(): ?int

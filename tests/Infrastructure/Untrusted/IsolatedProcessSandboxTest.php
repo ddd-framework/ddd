@@ -8,6 +8,7 @@ use DDD\Infrastructure\Untrusted\IsolatedProcess;
 use DDD\Infrastructure\Untrusted\IsolatedSandboxProcess;
 use DDD\Infrastructure\Untrusted\IsolatedSandboxSettings;
 use DDD\Tests\Infrastructure\Untrusted\Fixtures\NetworkNamespaceModeIsolatedProcess;
+use DDD\Tests\Infrastructure\Untrusted\Fixtures\UserNamespaceRefusingSeccompProgram;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -52,6 +53,7 @@ class IsolatedProcessSandboxTest extends TestCase
     {
         return [
             'unshare' => [IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE],
+            'unshare without nested user namespace' => [IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE],
             'bubblewrap' => [IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP],
         ];
     }
@@ -66,7 +68,11 @@ class IsolatedProcessSandboxTest extends TestCase
      */
     public function testTheSandboxHasNoRouteAndCannotReachAHostListener(string $networkNamespaceMode): void
     {
-        if (!NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable($networkNamespaceMode)) {
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        if ($networkNamespaceMode === IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE) {
+            $isolatedSandboxSettings->seccompProgramPath = $this->createUserNamespaceRefusingSeccompProgram();
+        }
+        if (!NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable($networkNamespaceMode, $isolatedSandboxSettings->seccompProgramPath)) {
             $this->markTestSkipped("The network namespace mode {$networkNamespaceMode} does not run here");
         }
         $hostListener = stream_socket_server('tcp://0.0.0.0:0', $errorCode, $errorMessage);
@@ -102,7 +108,8 @@ class IsolatedProcessSandboxTest extends TestCase
                 . 'echo ROUTES $(grep -v "^Iface" /proc/net/route | wc -l); '
                 . 'echo ROUTES6 $(grep -v " lo$" /proc/net/ipv6_route 2>/dev/null | wc -l); ' . $connectScript],
             $workingDirectory,
-            $networkNamespaceMode
+            $networkNamespaceMode,
+            $isolatedSandboxSettings
         );
         $this->isolatedSandboxProcesses[] = $isolatedSandboxProcess;
         $isolatedSandboxProcess->process->run();
@@ -142,12 +149,71 @@ class IsolatedProcessSandboxTest extends TestCase
     public function testTheSandboxPrefersANetworkNamespaceOfUnshare(): void
     {
         if (!NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable(IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE)) {
-            $this->markTestSkipped('unshare (util-linux 2.38 or later) does not run here');
+            $this->markTestSkipped('unshare (util-linux 2.37 or later) does not run here');
         }
         $this->assertSame(IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE, IsolatedProcess::findSandboxNetworkNamespaceMode());
         $isolatedSandboxProcess = $this->runSandboxed('bash', ['-c', 'readlink /proc/self/ns/net']);
-        $this->assertTrue($isolatedSandboxProcess->networkNamespaceCreatedBeforeBubblewrap);
+        $this->assertTrue($isolatedSandboxProcess->isNetworkNamespaceCreatedBeforeBubblewrap());
         $this->assertNotSame(trim($isolatedSandboxProcess->process->getOutput()), readlink('/proc/self/ns/net'));
+    }
+
+    /**
+     * No mode lets the tool create a user namespace: bubblewrap's `--disable-userns` where it nests one, the seccomp
+     * program in the mode without; a program that lets them through is caught by the probe.
+     */
+    public function testNoModeLetsTheToolCreateAUserNamespace(): void
+    {
+        $unshare = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE;
+        $withoutNested = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE;
+        if (!NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable($unshare)) {
+            $this->markTestSkipped('unshare (util-linux 2.37 or later) does not run here');
+        }
+        // precondition: outside the sandbox a user namespace can be created
+        $this->assertSame(0, (new \Symfony\Component\Process\Process(['unshare', '--user', 'true']))->run(), 'precondition: unshare --user works here');
+        $this->assertTrue(NetworkNamespaceModeIsolatedProcess::isUserNamespaceRefusedInSandboxOfMode($unshare, null));
+
+        $refusingProgramPath = $this->createUserNamespaceRefusingSeccompProgram();
+        $this->assertTrue(NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable($withoutNested, $refusingProgramPath));
+        $this->assertTrue(NetworkNamespaceModeIsolatedProcess::isUserNamespaceRefusedInSandboxOfMode($withoutNested, $refusingProgramPath));
+
+        $allowingProgramPath = dirname($refusingProgramPath) . '/allow-all.bpf';
+        UserNamespaceRefusingSeccompProgram::writeAllowingProgram($allowingProgramPath);
+        $this->assertTrue(NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable($withoutNested, $allowingProgramPath));
+        $this->assertFalse(
+            NetworkNamespaceModeIsolatedProcess::isUserNamespaceRefusedInSandboxOfMode($withoutNested, $allowingProgramPath),
+            'without nested user namespace and without a refusing program the tool could create one: the probe sees it'
+        );
+
+        // where nested user namespaces work, the nested mode stays the choice, with or without a program
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->seccompProgramPath = $refusingProgramPath;
+        $this->assertSame($unshare, IsolatedProcess::findSandboxNetworkNamespaceMode($isolatedSandboxSettings));
+    }
+
+    public function testWithoutANestedUserNamespaceTheIdentityIsMappedByUnshare(): void
+    {
+        $withoutNested = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE;
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->seccompProgramPath = $this->createUserNamespaceRefusingSeccompProgram();
+        if (!NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable($withoutNested, $isolatedSandboxSettings->seccompProgramPath)) {
+            $this->markTestSkipped('The mode without a nested user namespace does not run here');
+        }
+        $isolatedSandboxSettings->uid = 1234;
+        $isolatedSandboxSettings->gid = 1234;
+        $workingDirectory = IsolatedProcess::createWorkingDirectory('sandbox-test');
+        $this->workingDirectories[] = $workingDirectory;
+        $isolatedSandboxProcess = NetworkNamespaceModeIsolatedProcess::createSandboxedInNetworkNamespaceMode(
+            'bash',
+            ['-c', 'echo ID $(id -u) $(id -g); echo PID1 $(cat /proc/1/comm)'],
+            $workingDirectory,
+            $withoutNested,
+            $isolatedSandboxSettings
+        );
+        $this->isolatedSandboxProcesses[] = $isolatedSandboxProcess;
+        $isolatedSandboxProcess->process->run();
+        $this->assertTrue($isolatedSandboxProcess->process->isSuccessful(), $isolatedSandboxProcess->process->getErrorOutput());
+        $this->assertStringContainsString('ID 1234 1234', $isolatedSandboxProcess->process->getOutput());
+        $this->assertNotSame($this->readOwnNamespaceInode('pid'), $isolatedSandboxProcess->getPidNamespaceInode(), 'a PID namespace of its own');
     }
 
     /**
@@ -355,6 +421,18 @@ class IsolatedProcessSandboxTest extends TestCase
             'sandboxed run failed: ' . $isolatedSandboxProcess->process->getErrorOutput()
         );
         return $isolatedSandboxProcess;
+    }
+
+    /** A seccomp program refusing new user namespaces, written for this machine (skips elsewhere) */
+    protected function createUserNamespaceRefusingSeccompProgram(): string
+    {
+        if (!UserNamespaceRefusingSeccompProgram::isSupportedMachine()) {
+            $this->markTestSkipped('The test seccomp program is written for x86_64 and aarch64 only');
+        }
+        $programDirectory = IsolatedProcess::createWorkingDirectory('sandbox-seccomp');
+        $this->workingDirectories[] = $programDirectory;
+        UserNamespaceRefusingSeccompProgram::writeProgram($programDirectory . '/refuse-userns.bpf');
+        return $programDirectory . '/refuse-userns.bpf';
     }
 
     protected function readOwnNamespaceInode(string $namespaceName): ?int

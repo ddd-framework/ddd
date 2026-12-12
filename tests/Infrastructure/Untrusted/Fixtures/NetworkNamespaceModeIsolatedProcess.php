@@ -22,23 +22,36 @@ class NetworkNamespaceModeIsolatedProcess extends IsolatedProcess
         string $binary,
         array $arguments,
         string $workingDirectory,
-        string $networkNamespaceMode
+        string $networkNamespaceMode,
+        ?IsolatedSandboxSettings $isolatedSandboxSettings = null
     ): IsolatedSandboxProcess {
         return static::buildSandboxedProcess(
             (string)(new ExecutableFinder())->find('bwrap'),
             static::resolveBinary($binary),
             $arguments,
             $workingDirectory,
-            new IsolatedSandboxSettings(),
+            $isolatedSandboxSettings ?? new IsolatedSandboxSettings(),
             20,
             null,
             $networkNamespaceMode
         );
     }
 
-    /** Whether a default sandbox runs in this network namespace mode here */
-    public static function isNetworkNamespaceModeAvailable(string $networkNamespaceMode): bool
+    /** Whether a default sandbox (with the seccomp program, if given) runs in this network namespace mode here */
+    public static function isNetworkNamespaceModeAvailable(string $networkNamespaceMode, ?string $seccompProgramPath = null): bool
     {
-        return static::probeSandbox($networkNamespaceMode);
+        return static::probeSandbox($networkNamespaceMode, $seccompProgramPath);
+    }
+
+    /** {@see IsolatedProcess::classifyProbeFailure()} of an ended process */
+    public static function classifyProbeFailureOf(\Symfony\Component\Process\Process $probeProcess, bool $userNamespaceProbe): string
+    {
+        return static::classifyProbeFailure($probeProcess, $userNamespaceProbe);
+    }
+
+    /** Whether `unshare --user true` fails inside a sandbox of this mode and seccomp program */
+    public static function isUserNamespaceRefusedInSandboxOfMode(string $networkNamespaceMode, ?string $seccompProgramPath): bool
+    {
+        return static::isUserNamespaceRefusedInSandbox($networkNamespaceMode, $seccompProgramPath);
     }
 }
