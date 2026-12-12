@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.3.0
 
 **Behaviour changes an application checks** (no API is removed; existing calls keep their signature):
 
