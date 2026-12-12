@@ -256,7 +256,7 @@ class ProcessStateInventoryTest extends \DDD\Testing\Isolation\ProcessStateInven
   (`ProcessStateReflector::buildServiceForInventory()`). A PHP warning, notice or deprecation raised while a service is
   built is swallowed (an `@`-suppressed one stays suppressed): the service is still built and inventoried, nothing
   surfaces as a warning of the test run. A service that throws while it is built is skipped and listed: on stderr of the
-  test run and in a failure message (`ProcessStateReflector::getSkippedServiceIds()`, `getSkippedServiceDescriptions()`);
+  test run and in a failure message (`ProcessStateReflector::getSkippedServiceIds()`, `ProcessStateReflector::getSkippedServiceDescriptions()`);
   entries of its class are not reported as stale. Controllers (`HttpController`) build without a current request.
 - The classification is `config/process-state-classification.php` of the package (Core's own file is always read too):
   categories `resetOnScopeChange`, `keyedByScope`, `tenantNeutral`, `forbiddenInMultiTenant`, each entry
