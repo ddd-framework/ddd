@@ -11,7 +11,8 @@ use DDD\Infrastructure\Traits\Serializer\Attributes\HideProperty;
  * The connection values of one database scope (and generation), answered by a
  * {@see DatabaseScopeConnectionProviderInterface}. Every value left null falls back to what the scope has without a
  * provider: the driver to the setting `Base.Database.scopes.<SCOPE>.driver`, the server version and the direct port to
- * their environment value, the connect timeout to the setting `Base.Database.scopes.<SCOPE>.connectTimeoutSeconds`.
+ * their environment value, the connect timeout to the setting `Base.Database.scopes.<SCOPE>.connectTimeoutSeconds`, the
+ * statement timeout to the setting `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds` (unset: none).
  * Host, database and user are required: a provider that knows a scope answers them.
  */
 class DatabaseScopeConnectionValues extends ValueObject
@@ -46,6 +47,12 @@ class DatabaseScopeConnectionValues extends ValueObject
 
     /** @var int|null Connect timeout in seconds (PostgreSQL); null = the scope's setting, else the driver default */
     public ?int $connectTimeoutSeconds = null;
+
+    /**
+     * @var int|null Statement timeout in seconds, set on every connect of the scope (PostgreSQL `statement_timeout`,
+     *      MariaDB `max_statement_time`; {@see ScopeStatementTimeoutMiddleware}); null = the scope's setting, else none
+     */
+    public ?int $statementTimeoutSeconds = null;
 
     /** @var string|null The generation these values belong to (the provider's own label of an immutable snapshot) */
     public ?string $generation = null;

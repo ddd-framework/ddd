@@ -4,6 +4,10 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+- feat(database): a statement timeout per database scope. `DatabaseScopeConnectionValues::$statementTimeoutSeconds`
+  (else the setting `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`) is set on every connect of the scope:
+  PostgreSQL `SET statement_timeout`, MariaDB `SET SESSION max_statement_time` (`ScopeStatementTimeoutMiddleware`).
+  Unset, nothing is sent (unchanged). Check: a value covers lock waits and long work of the scope too.
 - feat(testing): Core's `config/process-state-classification.php` classifies the properties of Core's services (28 new
   entries covering 74 properties declared by 25 classes). Core's suite inventories them without a kernel through the new
   `ProcessStateInventoryTestCase::getServiceClassNamesForInventory()` /

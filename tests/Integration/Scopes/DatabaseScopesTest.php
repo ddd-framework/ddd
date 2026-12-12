@@ -37,6 +37,7 @@ class DatabaseScopesTest extends TestCase
     protected const string TENANT_A = 'TENANT_A';
     protected const string TENANT_B = 'TENANT_B';
     protected const string SECOND_DATABASE = 'ddd_test_b';
+    protected const string STATEMENT_TIMEOUT_GENERATION = 'with-statement-timeout';
 
     protected static ?FixedScopeConnectionProvider $fixedScopeConnectionProvider = null;
 
@@ -211,6 +212,31 @@ class DatabaseScopesTest extends TestCase
         $this->assertNull((new DBCounterRow())->find(1));
     }
 
+    public function testAStatementTimeoutOfTheScopeIsSetOnConnectAndCutsALongerStatement(): void
+    {
+        EntityManagerFactory::setActiveScope(self::TENANT_A);
+        $this->assertSame(0, $this->readSessionStatementTimeoutMilliseconds(), 'a scope without a timeout keeps the server default');
+
+        EntityManagerFactory::setActiveScope(self::TENANT_B, self::STATEMENT_TIMEOUT_GENERATION);
+        try {
+            $this->assertSame(1000, $this->readSessionStatementTimeoutMilliseconds());
+            $connection = EntityManagerFactory::getInstance()->getConnection();
+            try {
+                $connection->fetchOne(static::isPostgres() ? 'SELECT pg_sleep(3)' : 'SELECT SLEEP(3)');
+                $this->fail('a statement longer than the timeout is cut');
+            } catch (\Doctrine\DBAL\Exception $databaseException) {
+                $this->assertMatchesRegularExpression('/statement timeout|max_statement_time/i', $databaseException->getMessage());
+            }
+
+            // a reconnect sets it again
+            $connection->close();
+            $this->assertSame(1000, $this->readSessionStatementTimeoutMilliseconds());
+        } finally {
+            EntityManagerFactory::setActiveScope(null);
+            EntityManagerFactory::closeScope(self::TENANT_B, self::STATEMENT_TIMEOUT_GENERATION);
+        }
+    }
+
     public function testNamedLocksLiveInTheScopesOwnDatabase(): void
     {
         $lockName = 'ddd_it_scope_lock_' . bin2hex(random_bytes(4));
@@ -246,12 +272,22 @@ class DatabaseScopesTest extends TestCase
         }
     }
 
+    /** The statement timeout of the active scope's session in milliseconds (0 = none) */
+    protected function readSessionStatementTimeoutMilliseconds(): int
+    {
+        $connection = EntityManagerFactory::getInstance()->getConnection();
+        if (static::isPostgres()) {
+            return (int)$connection->fetchOne("SELECT setting FROM pg_settings WHERE name = 'statement_timeout'");
+        }
+        return (int)round((float)$connection->fetchOne('SELECT @@SESSION.max_statement_time') * 1000);
+    }
+
     protected static function registerScopes(): void
     {
         $driver = (string)static::currentDriver();
         $connectionValuesByScopeKey = [];
         foreach ([self::TENANT_A => $_ENV['PLATFORM_DB_DEFAULT_DATABASE'], self::TENANT_B => self::SECOND_DATABASE] as $scope => $database) {
-            foreach ([null, 'g1', 'g2'] as $generation) {
+            foreach ([null, 'g1', 'g2', self::STATEMENT_TIMEOUT_GENERATION] as $generation) {
                 $connectionValues = new DatabaseScopeConnectionValues();
                 $connectionValues->host = $_ENV['PLATFORM_DB_DEFAULT_HOST'];
                 $connectionValues->port = (int)$_ENV['PLATFORM_DB_DEFAULT_PORT'];
@@ -261,6 +297,9 @@ class DatabaseScopesTest extends TestCase
                 $connectionValues->driver = $driver;
                 $connectionValues->serverVersion = $_ENV['PLATFORM_DB_DEFAULT_SERVER_VERSION'];
                 $connectionValues->generation = $generation;
+                if ($generation === self::STATEMENT_TIMEOUT_GENERATION) {
+                    $connectionValues->statementTimeoutSeconds = 1;
+                }
                 if ($driver === 'pdo_pgsql') {
                     $connectionValues->directHost = $_ENV['PLATFORM_DB_DEFAULT_DIRECT_HOST'];
                     $connectionValues->directPort = (int)$_ENV['PLATFORM_DB_DEFAULT_DIRECT_PORT'];

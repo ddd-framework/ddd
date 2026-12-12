@@ -16,6 +16,7 @@ use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionProviderInter
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionValues;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeInUseException;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeConnectGuardMiddleware;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeStatementTimeoutMiddleware;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\NoActiveDatabaseScopeException;
 use DDD\Domain\Base\Repo\Virtual\VirtualEntityRegistry;
 use DDD\Domain\Common\Services\CacheScopeInvalidationsService;
@@ -641,7 +642,8 @@ class EntityManagerFactory
      * knows the scope answers host, port, database, user, password and server version instead of the environment, and
      * the driver when it names one. Connect timeout (PostgreSQL): the provider's, else the setting
      * `Base.Database.scopes.<SCOPE>.connectTimeoutSeconds`, else the driver's default; `tcpUserTimeoutMilliseconds` only
-     * where the setting is set.
+     * where the setting is set. Statement timeout (both databases): the provider's, else the setting
+     * `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`, else none ({@see ScopeStatementTimeoutMiddleware}).
      *
      * @throws DatabaseConfigurationException A generation without values from the provider
      */
@@ -679,6 +681,11 @@ class EntityManagerFactory
             ?? Config::getSetting("Base.Database.scopes.{$scope}.connectTimeoutSeconds");
         if ($connectTimeoutSeconds !== null) {
             $config[PdoPgSqlDriver::PARAM_CONNECT_TIMEOUT_SECONDS] = (int)$connectTimeoutSeconds;
+        }
+        $statementTimeoutSeconds = $databaseScopeConnectionValues?->statementTimeoutSeconds
+            ?? Config::getSetting("Base.Database.scopes.{$scope}.statementTimeoutSeconds");
+        if ($statementTimeoutSeconds !== null) {
+            $config[ScopeStatementTimeoutMiddleware::PARAM_STATEMENT_TIMEOUT_SECONDS] = (int)$statementTimeoutSeconds;
         }
         $tcpUserTimeoutMilliseconds = Config::getSetting("Base.Database.scopes.{$scope}.tcpUserTimeoutMilliseconds");
         if ($tcpUserTimeoutMilliseconds !== null) {
@@ -748,6 +755,14 @@ class EntityManagerFactory
         $dialect->configureOrm($config);
         // a kept connection of this scope key never reconnects while another scope is the required active one
         $config->setMiddlewares([...$config->getMiddlewares(), new ScopeConnectGuardMiddleware($scopeKey)]);
+        // a scope with a statement timeout sets it on every connect; without one nothing is sent
+        $statementTimeoutSeconds = $configSettings['connectionParams'][ScopeStatementTimeoutMiddleware::PARAM_STATEMENT_TIMEOUT_SECONDS] ?? null;
+        if ($statementTimeoutSeconds !== null) {
+            $config->setMiddlewares([
+                ...$config->getMiddlewares(),
+                new ScopeStatementTimeoutMiddleware((int)$statementTimeoutSeconds, $dialect->capabilities()->isPostgres()),
+            ]);
+        }
         self::$dialects[$scopeKey] = $dialect;
 
         // DQL function and Doctrine type registration moved verbatim into $dialect->configureOrm() above

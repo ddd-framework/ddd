@@ -375,7 +375,7 @@ A worker that serves several tenants, each with its own database, switches the a
 `DatabaseScopeConnectionProviderInterface`; `Base.Database.requireActiveScope` (or, decided at boot,
 `EntityManagerFactory::requireActiveScopeForProcess()`, one way; it closes the entity managers opened before it) makes a
 forgotten switch fail (`NoActiveDatabaseScopeException`), and a kept connection of another scope never reconnects. A process that never switches is unchanged. Active scope, provider, generations,
-`closeScope()`, the scope-keyed process caches, PostgreSQL connect / keepalive timeouts (`PdoPgSqlDriver`), per-tenant
+`closeScope()`, the scope-keyed process caches, PostgreSQL connect / keepalive timeouts (`PdoPgSqlDriver`), a statement timeout per scope (`statementTimeoutSeconds`), per-tenant
 object storage and issues context, the process-state inventory test:
 [references/database-scopes.md](references/database-scopes.md).
 

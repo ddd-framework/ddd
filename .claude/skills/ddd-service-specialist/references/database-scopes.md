@@ -114,7 +114,8 @@ EntityManagerFactory::setScopeConnectionProvider(new TenantDatabaseConnectionPro
 
 - `DatabaseScopeConnectionValues`: `host`, `port`, `database`, `user`, `password` (`#[HideProperty]`, never serialized),
   `directHost` / `directPort` (PostgreSQL named locks, non-pooled), `driver` (else the setting
-  `Base.Database.scopes.<SCOPE>.driver`), `serverVersion`, `connectTimeoutSeconds`, `generation`.
+  `Base.Database.scopes.<SCOPE>.driver`), `serverVersion`, `connectTimeoutSeconds`, `statementTimeoutSeconds`
+  (below), `generation`.
 - `EntityManagerFactory::getScopeConnectionValues($scope, $generation)` asks the provider
   (`EntityManagerFactory::getScopeConnectionProvider()`). A scope **with a generation** takes its values from the provider only: without an
   answer it throws `DatabaseConfigurationException` (fail closed, never the environment).
@@ -153,6 +154,34 @@ The PostgreSQL dialect connects through `PdoPgSqlDriver` (DBAL `driverClass`; an
   sent to a vanished peer fails after it instead of after the kernel's retransmission timeout (minutes).
 
 The driver uses DBAL's PDO connection class (internal API); a DBAL upgrade checks it.
+
+## Statement timeout per scope
+
+A scope may carry a statement timeout: `DatabaseScopeConnectionValues::$statementTimeoutSeconds` of the provider, else
+the setting `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`, else none. With one, every connect of the scope —
+also a reconnect after a scope switch closed the connection — sends right after the connection opens (DBAL driver
+middleware `ScopeStatementTimeoutMiddleware` with its driver `ScopeStatementTimeoutDriver`, connection parameter
+`ScopeStatementTimeoutMiddleware::PARAM_STATEMENT_TIMEOUT_SECONDS`):
+
+| Database | Statement | A longer statement |
+|---|---|---|
+| PostgreSQL | `SET statement_timeout = <seconds × 1000>` | fails with SQLSTATE 57014 (canceling statement due to statement timeout) |
+| MariaDB | `SET SESSION max_statement_time = <seconds>` | fails with error 1969 (max_statement_time exceeded) |
+
+```php
+$connectionValues->statementTimeoutSeconds = 30;   // this tenant's statements stop after 30 s
+```
+
+- Without a value nothing is sent: the server's default (usually none) holds, as before. At least 1 second.
+- It covers every statement of the scope's ORM connection, lock waits included (`GET_LOCK()` and
+  `acquireTransactionLock()` on MariaDB, `pg_advisory_xact_lock`, `SELECT … FOR UPDATE`): keep it above the longest
+  lock wait and above long work (schema applies, backfills) of the scope, or run that work on a scope without one.
+  `SqlDialect::setTransactionTimeouts()` overrides it for one transaction (PostgreSQL `SET LOCAL`, MariaDB restores the
+  scope's value afterwards).
+- The direct connection of named locks on PostgreSQL (`PostgresLockService`) does not carry it.
+- Behind a transaction-mode pooler (PgBouncer) a session `SET` stays on the server connection and reaches other
+  clients of the same pool (same database and user); set it on the role instead (`ALTER ROLE … SET statement_timeout`)
+  when other clients share that pool.
 
 ## Per-tenant services
 

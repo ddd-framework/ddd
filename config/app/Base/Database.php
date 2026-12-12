@@ -27,6 +27,8 @@ return [
     //   AUTOGENERATE_EVAL, AUTOGENERATE_FILE_NOT_EXISTS_OR_CHANGED
     // - `connectTimeoutSeconds` (PostgreSQL): connect timeout; unset = 5 (PdoPgSqlDriver::DEFAULT_CONNECT_TIMEOUT_SECONDS)
     // - `tcpUserTimeoutMilliseconds` (PostgreSQL): libpq tcp_user_timeout; unset = not sent
+    // - `statementTimeoutSeconds`: set on every connect (PostgreSQL statement_timeout, MariaDB max_statement_time);
+    //   unset = nothing sent, the server's default holds; a scope connection provider's value wins
     'scopes' => [
         'DEFAULT' => ['driver' => 'pdo_mysql'],
         'LEGACY_DB' => ['driver' => 'pdo_mysql'],
