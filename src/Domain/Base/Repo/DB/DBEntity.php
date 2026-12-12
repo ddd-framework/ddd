@@ -611,7 +611,10 @@ class DBEntity extends DatabaseRepoEntity
         $this->ormInstance = new (static::getBaseModelNameForEntityInstance($entity))();
         $this->mapToRepository($entity, $propertyNames);
         $entityManager = EntityManagerFactory::getInstance();
-        $rowId = $entityManager->updateColumnsById($this->ormInstance, $propertyNames);
+        $rowId = $entityManager->updateColumnsById(
+            $this->ormInstance,
+            $this->getFieldNamesOfPartialWrite($propertyNames)
+        );
         // The raw upsert bypasses the UnitOfWork: a model of this row that an EARLIER query hydrated stays MANAGED
         // with its pre-write field values, and every later hydration of the same row in this process (a set query, a
         // find(), even one with HINT_REFRESH) hands the stale managed instance back — so a status written a moment
@@ -626,6 +629,33 @@ class DBEntity extends DatabaseRepoEntity
             DoctrineEntityRegistry::getInstance()->forgetEntity(static::class, $entity->id);
         }
         return $rowId;
+    }
+
+    /**
+     * The model fields a partial write writes: the named properties plus the ChangeHistory `updated` column (when the
+     * entity has ChangeHistory and the model maps the column) — a partial write is a write, its time is the row's
+     * modification time. `created` is never added: a partial write never touches the creation time.
+     *
+     * @param string[] $propertyNames The properties named by the caller
+     * @return string[]
+     */
+    protected function getFieldNamesOfPartialWrite(array $propertyNames): array
+    {
+        /** @var ChangeHistoryTrait $entityClass */
+        $entityClass = $this->ormInstance::ENTITY_CLASS;
+        if (!method_exists($entityClass, 'getChangeHistoryAttribute')) {
+            return $propertyNames;
+        }
+        $modifiedColumn = $entityClass::getChangeHistoryAttribute(true)?->getModifiedColumn();
+        if (
+            !$modifiedColumn
+            || in_array($modifiedColumn, $propertyNames, true)
+            || !property_exists($this->ormInstance, $modifiedColumn)
+            || !isset($this->ormInstance->$modifiedColumn)
+        ) {
+            return $propertyNames;
+        }
+        return [...$propertyNames, $modifiedColumn];
     }
 
     public function mapCreatedAndUpdatedTime(DefaultObject &$entity): void
@@ -683,12 +713,11 @@ class DBEntity extends DatabaseRepoEntity
                     $this->ormInstance->$createdColumn = $createdTime;
                 }
             }
-            if (
-                $modifiedTime && ((!$createdTime && property_exists(
-                            $this->ormInstance,
-                            $modifiedColumn
-                        ) || (isset($entity->id) && !isset($entity->changeHistory->createdTime))) || (isset($entity->changeHistory) && $entity->changeHistory->overwriteCreatedAndModifiedTime))
-            ) {
+            // `updated` is the time of the write, on every write: insert (a new row, with or without an id), update,
+            // batch upsert, partial write. The generated tables carry no `ON UPDATE CURRENT_TIMESTAMP` and no trigger,
+            // so a row inserted without it kept `updated` NULL until its first full update (on PostgreSQL for good,
+            // where no legacy column definition fills it). Only the internal overwrite flag writes a given time.
+            if ($modifiedTime && $modifiedColumn && property_exists($this->ormInstance, $modifiedColumn)) {
                 $this->ormInstance->$modifiedColumn = $modifiedTime;
             }
         }
