@@ -38,7 +38,7 @@ dimensions).
 | Need | Use | Never |
 |---|---|---|
 | decode an image | `RasterImageDecoder::readBlob($bytes)` / `readFirstFrameOfFile($path)`; `probe($bytes)` → `RasterImageInfo` (width, height, mimeType from the bytes); `detectFormat()` / `isAllowed()`; encode with `setOutputFormat($imagick, 'jpg')` (upper-case coder name) | `new Imagick()` + `readImageBlob()` (the magic bytes pick the coder: PostScript runs Ghostscript) |
-| fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds, $followMetaRefresh, $sensitiveRequestHeaderNames)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `charset`, `refusalReason`); several at once: `fetchMultiple($urls, …, $maxConcurrency)` → `GuardedHttpFetchResults`; the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
+| fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds, $followMetaRefresh, $crossOriginRequestHeaderNames)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `charset`, `refusalReason`); several at once: `fetchMultiple($urls, …, $maxConcurrency)` → `GuardedHttpFetchResults`; the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
 | a fetched HTML page as text for a model | `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown` (`title`, `markdown`, `isTruncated`); `convertPlainTextToMarkdown()`; below | an own DOM walk, a third-party HTML parser, `strip_tags()` |
 | parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` (reads UTF-8 whatever the page declares, `SafeXml::HTML_PARSE_IGNORE_ENCODING`: convert first) / `createReader()`; no libxml error is collected or reported (`SafeXml::LIBXML_SILENT_FLAGS`, internal error list off during the parse) | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()`, `libxml_use_internal_errors(true)` around a parse of foreign bytes (every error kept in memory) |
 | a path from a request | `ContainedPath::resolveExistingFile($root, $relative, ['svg'])` / `resolveNewFile()` | `file_get_contents($root . $requestDto->path)` |
@@ -62,10 +62,13 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
   connects by name and would bypass the pinned, checked address. (The `proxy` option cannot do it: `null` means "from
   the environment", and an empty proxy fails on the native client.)
 - **Credentials stay with their origin:** `$requestHeaders` go to every hop of the same origin (scheme, host, port;
-  `GuardedHttpFetchService::isSameOrigin()`); from the first redirect or meta refresh to another origin on,
-  `Authorization`, `Cookie`, `Proxy-Authorization` (`GuardedHttpFetchService::CROSS_ORIGIN_DROPPED_REQUEST_HEADERS`) and
-  the names given in `$sensitiveRequestHeaderNames` (a parameter of `fetch()` and `fetchMultiple()`, e.g. an API key
-  header) are no longer sent, also when a later hop comes back (as browsers do). Prefer passing no credentials at all.
+  `GuardedHttpFetchService::isSameOrigin()`); from the first redirect or meta refresh to another origin on, only the
+  harmless ones are sent: `Accept`, `Accept-Language`, `Accept-Encoding`, `User-Agent`
+  (`GuardedHttpFetchService::CROSS_ORIGIN_KEPT_REQUEST_HEADERS`) and the names given in `$crossOriginRequestHeaderNames`
+  (a parameter of `fetch()` and `fetchMultiple()`, e.g. a trace id). Every other header, a credential under any name
+  (`X-Api-Key`) included, is dropped, also when a later hop comes back; `Authorization`, `Cookie`,
+  `Proxy-Authorization` (`GuardedHttpFetchService::CROSS_ORIGIN_NEVER_KEPT_REQUEST_HEADERS`) even when listed. Prefer
+  passing no credentials at all.
 - **Total time:** `$totalTimeoutSeconds` (null = none) is the budget of the whole fetch, every hop included: each hop
   gets at most what is left (`min($timeoutSeconds, remaining)`), a hop that would start with less than
   `GuardedHttpFetchService::MIN_CONNECT_ATTEMPT_SECONDS` left answers `REASON_TIMEOUT` without a request. Without it,

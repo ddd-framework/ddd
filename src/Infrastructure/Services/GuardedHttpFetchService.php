@@ -39,8 +39,9 @@ use Throwable;
  *   before the body is read);
  * - several URLs at once with {@see self::fetchMultiple()} (same guards, bounded concurrency);
  * - one HTTP client per pinned attempt: a connection, DNS override or pool of one address is never reused for another;
- * - credentials of the caller's headers (`Authorization`, `Cookie`, `Proxy-Authorization` and the names the caller
- *   marks sensitive) are dropped on the first redirect or meta refresh to another origin, as browsers do.
+ * - from the first redirect or meta refresh to another origin on, only harmless headers of the caller are sent
+ *   (`Accept`, `Accept-Language`, `Accept-Encoding`, `User-Agent` and the names the caller lists): a credential under
+ *   any name (`Authorization`, `Cookie`, an `X-Api-Key`) never reaches another origin.
  *
  * Our own APIs with configured hosts keep using their own clients; a URL from outside goes through here.
  */
@@ -76,10 +77,17 @@ class GuardedHttpFetchService extends Service
     public const string USER_DATA_IDLE_TIMEOUT_SECONDS = 'guardedFetchIdleTimeoutSeconds';
 
     /**
-     * @var string[] Request headers (lower case) dropped on the first redirect or meta refresh to another origin
-     *               (scheme, host, port), besides the ones the caller marks sensitive
+     * @var string[] Request headers (lower case) still sent from the first redirect or meta refresh to another origin
+     *               (scheme, host, port) on; every other header of the caller is dropped there, besides the harmless
+     *               names the caller lists in `$crossOriginRequestHeaderNames`
      */
-    public const array CROSS_ORIGIN_DROPPED_REQUEST_HEADERS = ['authorization', 'cookie', 'proxy-authorization'];
+    public const array CROSS_ORIGIN_KEPT_REQUEST_HEADERS = ['accept', 'accept-language', 'accept-encoding', 'user-agent'];
+
+    /**
+     * @var string[] Request headers (lower case) never sent to another origin, even when the caller lists them in
+     *               `$crossOriginRequestHeaderNames`
+     */
+    public const array CROSS_ORIGIN_NEVER_KEPT_REQUEST_HEADERS = ['authorization', 'cookie', 'proxy-authorization'];
 
     /** Checked addresses of one hop tried at most (the first that connects is used) */
     public const int MAX_CONNECT_ATTEMPTS = 3;
@@ -126,9 +134,10 @@ class GuardedHttpFetchService extends Service
      * @param bool $followMetaRefresh follow an HTML `<meta http-equiv="refresh" content="0;url=…">` (delay up to
      *                                META_REFRESH_MAX_DELAY_SECONDS) like a redirect: guarded again, counted against
      *                                `$maxRedirects`
-     * @param string[] $sensitiveRequestHeaderNames further names of `$requestHeaders` (any case) that, like
-     *                                             CROSS_ORIGIN_DROPPED_REQUEST_HEADERS, are not sent after a redirect
-     *                                             or meta refresh to another origin
+     * @param string[] $crossOriginRequestHeaderNames further names of `$requestHeaders` (any case) that, like
+     *                                               CROSS_ORIGIN_KEPT_REQUEST_HEADERS, are still sent after a redirect
+     *                                               or meta refresh to another origin (harmless ones only; every other
+     *                                               header, an API key under any name included, is dropped there)
      * @return GuardedHttpFetchResult
      */
     public function fetch(
@@ -140,7 +149,7 @@ class GuardedHttpFetchService extends Service
         array $requestHeaders = [],
         ?float $totalTimeoutSeconds = null,
         bool $followMetaRefresh = false,
-        array $sensitiveRequestHeaderNames = []
+        array $crossOriginRequestHeaderNames = []
     ): GuardedHttpFetchResult {
         $deadlineAt = $totalTimeoutSeconds === null ? null : microtime(true) + max(0.0, $totalTimeoutSeconds);
         return $this->fetchFollowingHops(
@@ -152,7 +161,7 @@ class GuardedHttpFetchService extends Service
             $requestHeaders,
             $deadlineAt,
             $followMetaRefresh,
-            $sensitiveRequestHeaderNames
+            $crossOriginRequestHeaderNames
         );
     }
 
@@ -170,7 +179,7 @@ class GuardedHttpFetchService extends Service
      *                                        REASON_TIMEOUT; null = per hop only
      * @param bool $followMetaRefresh
      * @param int $maxConcurrency URLs in flight at once (1 … MAX_CONCURRENCY)
-     * @param string[] $sensitiveRequestHeaderNames as for {@see self::fetch()}
+     * @param string[] $crossOriginRequestHeaderNames as for {@see self::fetch()}
      * @return GuardedHttpFetchResults one result per URL, in the order of `$urls`
      */
     public function fetchMultiple(
@@ -183,7 +192,7 @@ class GuardedHttpFetchService extends Service
         ?float $totalTimeoutSeconds = null,
         bool $followMetaRefresh = false,
         int $maxConcurrency = self::DEFAULT_MAX_CONCURRENCY,
-        array $sensitiveRequestHeaderNames = []
+        array $crossOriginRequestHeaderNames = []
     ): GuardedHttpFetchResults {
         $deadlineAt = $totalTimeoutSeconds === null ? null : microtime(true) + max(0.0, $totalTimeoutSeconds);
         $maxConcurrency = max(1, min(static::MAX_CONCURRENCY, $maxConcurrency));
@@ -208,7 +217,7 @@ class GuardedHttpFetchService extends Service
                         $requestHeaders,
                         $deadlineAt,
                         $followMetaRefresh,
-                        $sensitiveRequestHeaderNames
+                        $crossOriginRequestHeaderNames
                     ));
                     $this->batchFetchFiberIds[spl_object_id($fetchFiber)] = true;
                     $fetchFiber->start();
@@ -251,7 +260,7 @@ class GuardedHttpFetchService extends Service
      * @param string[] $requestHeaders
      * @param float|null $deadlineAt `microtime(true)` by which the fetch ends; null = none
      * @param bool $followMetaRefresh
-     * @param string[] $sensitiveRequestHeaderNames dropped with CROSS_ORIGIN_DROPPED_REQUEST_HEADERS on the first hop
+     * @param string[] $crossOriginRequestHeaderNames kept with CROSS_ORIGIN_KEPT_REQUEST_HEADERS from the first hop
      *                                             to another origin
      * @return GuardedHttpFetchResult
      */
@@ -264,7 +273,7 @@ class GuardedHttpFetchService extends Service
         array $requestHeaders,
         ?float $deadlineAt,
         bool $followMetaRefresh,
-        array $sensitiveRequestHeaderNames = []
+        array $crossOriginRequestHeaderNames = []
     ): GuardedHttpFetchResult {
         $guardedHttpFetchResult = new GuardedHttpFetchResult();
         $guardedHttpFetchResult->requestedUrl = $url;
@@ -307,8 +316,8 @@ class GuardedHttpFetchService extends Service
                 return $guardedHttpFetchResult;
             }
             if (!static::isSameOrigin($currentUrl, $redirectTarget)) {
-                // as browsers do: credentials meant for one origin never reach another, nor any hop after it
-                $requestHeaders = static::removeSensitiveRequestHeaders($requestHeaders, $sensitiveRequestHeaderNames);
+                // credentials meant for one origin never reach another, nor any hop after it: only harmless headers go on
+                $requestHeaders = static::keepCrossOriginRequestHeaders($requestHeaders, $crossOriginRequestHeaderNames);
             }
             $currentUrl = $redirectTarget;
         }
@@ -340,20 +349,24 @@ class GuardedHttpFetchService extends Service
     }
 
     /**
-     * The request headers without CROSS_ORIGIN_DROPPED_REQUEST_HEADERS and without the given sensitive names (any case).
+     * The request headers sent to another origin: only CROSS_ORIGIN_KEPT_REQUEST_HEADERS and the names the caller lists
+     * (any case), never CROSS_ORIGIN_NEVER_KEPT_REQUEST_HEADERS.
      *
      * @param string[] $requestHeaders header name => value
-     * @param string[] $sensitiveRequestHeaderNames
+     * @param string[] $crossOriginRequestHeaderNames
      * @return string[]
      */
-    protected static function removeSensitiveRequestHeaders(array $requestHeaders, array $sensitiveRequestHeaderNames): array
+    protected static function keepCrossOriginRequestHeaders(array $requestHeaders, array $crossOriginRequestHeaderNames): array
     {
-        $droppedHeaderNames = [...static::CROSS_ORIGIN_DROPPED_REQUEST_HEADERS, ...array_map('strtolower', $sensitiveRequestHeaderNames)];
+        $keptHeaderNames = array_diff(
+            [...static::CROSS_ORIGIN_KEPT_REQUEST_HEADERS, ...array_map(static fn(string $headerName): string => strtolower(trim($headerName)), $crossOriginRequestHeaderNames)],
+            static::CROSS_ORIGIN_NEVER_KEPT_REQUEST_HEADERS
+        );
         $keptRequestHeaders = [];
         foreach ($requestHeaders as $headerName => $headerValue) {
             // a header given as a line (`Name: value`) under a numeric key is named by its line
             $comparedHeaderName = is_int($headerName) ? explode(':', (string)$headerValue, 2)[0] : $headerName;
-            if (!in_array(strtolower(trim($comparedHeaderName)), $droppedHeaderNames, true)) {
+            if (in_array(strtolower(trim($comparedHeaderName)), $keptHeaderNames, true)) {
                 $keptRequestHeaders[$headerName] = $headerValue;
             }
         }

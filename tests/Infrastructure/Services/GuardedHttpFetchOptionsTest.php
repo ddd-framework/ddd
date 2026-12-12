@@ -52,27 +52,33 @@ class GuardedHttpFetchOptionsTest extends TestCase
 
         $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch(
             'https://example.com/start',
-            requestHeaders: ['Authorization' => 'Bearer t', 'COOKIE' => 'c=1', 'Proxy-Authorization' => 'p', 'X-Secret' => 's', 'Accept-Language' => 'de', 'x-api-key: k'],
-            sensitiveRequestHeaderNames: ['x-secret', 'X-Api-Key']
+            requestHeaders: [
+                'Authorization' => 'Bearer t', 'COOKIE' => 'c=1', 'Proxy-Authorization' => 'p', 'X-Api-Key' => 's',
+                'Accept-Language' => 'de', 'x-trace-id: k', 'User-Agent' => 'ua',
+            ],
+            // a listed credential name stays dropped; an unlisted API key needs no listing to be dropped
+            crossOriginRequestHeaderNames: ['X-Trace-Id', 'authorization']
         );
 
         $this->assertTrue($guardedHttpFetchResult->isSuccessful());
+        $observedHeaderNames = ['authorization', 'cookie', 'proxy-authorization', 'x-api-key', 'accept-language', 'x-trace-id', 'user-agent'];
         $headerNamesByRequest = array_map(
-            static fn(array $headerLines): array => array_values(array_intersect(
-                array_map(static fn(string $headerLine): string => explode(':', $headerLine, 2)[0], $headerLines),
-                ['authorization', 'cookie', 'proxy-authorization', 'x-secret', 'x-api-key', 'accept-language']
-            )),
+            static function (array $headerLines) use ($observedHeaderNames): array {
+                $headerNames = array_values(array_intersect(
+                    array_map(static fn(string $headerLine): string => explode(':', $headerLine, 2)[0], $headerLines),
+                    $observedHeaderNames
+                ));
+                sort($headerNames);
+                return $headerNames;
+            },
             $scriptedGuardedHttpFetchService->requestHeaderLines
         );
-        $allHeaderNames = ['authorization', 'cookie', 'proxy-authorization', 'x-secret', 'accept-language', 'x-api-key'];
+        $allHeaderNames = $observedHeaderNames;
         sort($allHeaderNames);
-        $firstTwoRequests = array_map(static function (array $headerNames): array {
-            sort($headerNames);
-            return $headerNames;
-        }, array_slice($headerNamesByRequest, 0, 2));
         // the same origin keeps every header; from the first hop to another origin on only the harmless ones
-        $this->assertSame([$allHeaderNames, $allHeaderNames], $firstTwoRequests);
-        $this->assertSame([['accept-language'], ['accept-language']], array_slice($headerNamesByRequest, 2));
+        $this->assertSame([$allHeaderNames, $allHeaderNames], array_slice($headerNamesByRequest, 0, 2));
+        $harmlessHeaderNames = ['accept-language', 'user-agent', 'x-trace-id'];
+        $this->assertSame([$harmlessHeaderNames, $harmlessHeaderNames], array_slice($headerNamesByRequest, 2));
         $this->assertTrue(GuardedHttpFetchService::isSameOrigin('https://Example.com./a', 'https://example.com:443/b'));
         $this->assertFalse(GuardedHttpFetchService::isSameOrigin('https://example.com/', 'http://example.com/'));
         $this->assertFalse(GuardedHttpFetchService::isSameOrigin('https://example.com/', 'https://example.com:8443/'));
