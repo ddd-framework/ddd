@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Testing\Isolation;
 
+use ErrorException;
 use ReflectionClass;
 use ReflectionProperty;
 use Symfony\Component\DependencyInjection\Container;
@@ -53,7 +54,10 @@ class ProcessStateReflector
 
     /**
      * The properties of the container's services whose class is below the prefixes (`Class->$property`, by declaring
-     * class). Every service id is fetched once; a service that cannot be built is skipped (it holds no state).
+     * class). Every service id is fetched once; a service that cannot be built is skipped (it holds no state). A PHP
+     * warning or notice raised while a service is built (a constructor that expects a request, a console or a booted
+     * runtime the inventory does not provide) skips that service too, instead of surfacing as a warning of the test
+     * run ({@see self::buildServiceForInventory()}).
      *
      * @param string[] $namespacePrefixes
      * @param string[] $excludedNamespacePrefixes
@@ -64,11 +68,7 @@ class ProcessStateReflector
         $serviceIds = $container->getServiceIds();
         sort($serviceIds);
         foreach ($serviceIds as $serviceId) {
-            try {
-                $service = $container->get($serviceId, Container::NULL_ON_INVALID_REFERENCE);
-            } catch (Throwable) {
-                continue;
-            }
+            $service = $this->buildServiceForInventory($container, $serviceId);
             if (!is_object($service) || !$this->isClassInNamespaces($service::class, $namespacePrefixes, $excludedNamespacePrefixes)) {
                 continue;
             }
@@ -89,6 +89,27 @@ class ProcessStateReflector
             }
         }
         return $processStateFindings;
+    }
+
+    /**
+     * The service of the id, or null when it cannot be built here: an exception, or a PHP warning, notice or deprecation
+     * raised while it is built (turned into an exception for the duration of the fetch only).
+     */
+    protected function buildServiceForInventory(Container $container, string $serviceId): ?object
+    {
+        set_error_handler(
+            static function (int $errorLevel, string $errorMessage, string $errorFile, int $errorLine): bool {
+                throw new ErrorException($errorMessage, 0, $errorLevel, $errorFile, $errorLine);
+            },
+            E_WARNING | E_NOTICE | E_DEPRECATED | E_USER_WARNING | E_USER_NOTICE | E_USER_DEPRECATED
+        );
+        try {
+            return $container->get($serviceId, Container::NULL_ON_INVALID_REFERENCE);
+        } catch (Throwable) {
+            return null;
+        } finally {
+            restore_error_handler();
+        }
     }
 
     /**

@@ -190,6 +190,9 @@ class ProcessStateInventoryTest extends \DDD\Testing\Isolation\ProcessStateInven
   properties and function-local `static` variables (`ProcessStateScanner`), reflection over the statics of loaded
   `DDD\` / `App\` classes (`ProcessStateReflector`), and, when `getContainerForInventory()` returns the booted
   container, the properties of every service. Findings are `ProcessStateFinding` / `ProcessStateFindings`.
+- The service inventory builds every service outside a request, console or worker run: a service that throws, or raises
+  a PHP warning, notice or deprecation while it is built, is skipped (`ProcessStateReflector::buildServiceForInventory()`)
+  instead of surfacing as a warning of the test run. Controllers (`HttpController`) build without a current request.
 - The classification is `config/process-state-classification.php` of the package (Core's own file is always read too):
   categories `resetOnScopeChange`, `keyedByScope`, `tenantNeutral`, `forbiddenInMultiTenant`, each entry
   `identifier => reason` (`ProcessStateClassification`). Identifiers: `Class::$property`, `Class::method()::$variable`,

@@ -12,10 +12,14 @@ use Symfony\Component\HttpFoundation\Response;
 
 class HttpController extends BaseController
 {
+    /**
+     * `?noCache` of the current request switches the caches off. A controller built without a current request (a
+     * console command, a test that fetches every container service) has nothing to read.
+     */
     public function __construct(RequestStack $requestStack)
     {
         $request = $requestStack->getCurrentRequest();
-        if ($request->query->get('noCache')){
+        if ($request?->query->get('noCache')) {
             DDDService::instance()->deactivateCaches();
         }
     }
