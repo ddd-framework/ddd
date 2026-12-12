@@ -268,6 +268,22 @@ composer update mgamadeus/ddd -W --ignore-platform-req=ext-redis   # only the mi
 
 If a lock was already poisoned by the broad form, re-run a plain `composer update` (with `config.platform.php` set) to re-resolve back onto the pinned PHP.
 
+### Non-debug containers after an install
+
+A kernel booted without debug — `bin/console --no-debug`, `APP_DEBUG=0`, or a check script doing
+`new DDDKernel($env, false)` — loads the compiled `…<Env>Container` from the cache directory whenever it exists and
+never checks it against `vendor/` or the config. A debug boot builds its own `…<Env>DebugContainer` beside it and does
+not refresh the non-debug one, and the app's `post-install-cmd` / `post-update-cmd` clear only the cache directory of
+the env they run in (`APP_ENV` of `.env`): a script booting another env or another `APP_CACHE_DIR` keeps its old
+container. After an install or update, before such a script or a `--no-debug` worker runs:
+
+```bash
+APP_ENV=<env> php bin/console cache:clear --no-debug    # the same env (and APP_CACHE_DIR) the script uses
+```
+
+Run it as the PHP-FPM user and with no other process writing that cache directory at the same time (a worker or a
+second `cache:clear` booting in parallel).
+
 ### Verify the new version landed
 
 ```bash

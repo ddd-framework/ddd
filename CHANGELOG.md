@@ -17,6 +17,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   `Common.Issues.queryEnvironments` (a run walks every configured environment), and exactly one host enables
   `Common.Workers.enabled`; a stage file may derive either value from a platform value such as
   `PLATFORM_LOGGING_WORKSPACE`. No behaviour change.
+- docs(kernel): a kernel booted without debug (`--no-debug`, `new DDDKernel($env, false)`) reads an existing
+  non-debug container and is refreshed neither by a debug boot nor by a package install: `cache:clear --no-debug` for
+  that env after an install, before such a script runs.
 
 ## 4.1.0
 

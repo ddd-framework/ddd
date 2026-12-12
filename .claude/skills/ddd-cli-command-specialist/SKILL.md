@@ -551,7 +551,10 @@ var/cache` repairs it; run console commands as the FPM user from then on (see Cr
 **A framework command "is not defined" after `composer update`:** `bin/console --no-debug` (and `APP_ENV=prod`) runs
 from a compiled container that is not rebuilt when `vendor/` changes, so commands added by a new Core release stay
 unregistered until `php bin/console cache:clear --no-debug` (with the same `APP_ENV`). The debug container notices the
-change and rebuilds itself. Deployments clear the cache in the image build or the composer `post-install-cmd`.
+change and rebuilds itself — and does not refresh the non-debug container beside it. The same holds for a script
+that boots `new DDDKernel($env, false)` (a check script): it reads the existing non-debug container of that env's
+cache directory. After an install, run `cache:clear --no-debug` for that env (no other process writing the cache at
+the same time) before such a script. Deployments clear the cache in the image build or the composer `post-install-cmd`.
 
 **The generator output is the model.** A hand-edited `DB*Model.php` is not supported: the next `composer update` regenerates it, and a restore-from-git routine is a bug waiting for the one time it is forgotten. Every deviation must be expressible on the entity — a default the model must not carry is `#[PreserveOnOmission]`, nullability is `#[NotNull]`, column details are `#[DatabaseColumn]`. After an update, `git status -- '*DB*Model.php'` shows only what the entities changed.
 
