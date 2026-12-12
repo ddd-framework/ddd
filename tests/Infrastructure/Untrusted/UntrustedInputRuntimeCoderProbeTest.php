@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace DDD\Tests\Infrastructure\Untrusted;
 
+use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService;
+use DDD\Infrastructure\Untrusted\ImageMagickProbeAnswer;
 use DDD\Infrastructure\Untrusted\IsolatedProcess;
 use DDD\Infrastructure\Untrusted\UntrustedInputRuntimeCheck;
 use PHPUnit\Framework\TestCase;
@@ -12,13 +14,20 @@ use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
 
 /**
- * The interpreter coders are read in a child process: a native crash of an open coder (ImageMagick 6.9.11 under a
- * distribution's default policy: MSL segfaults, TEXT aborts) becomes an UNSAFE check instead of ending the process.
+ * The ImageMagick probes run in a child process and fail closed: a native crash of an open coder (ImageMagick 6.9.11
+ * under a distribution's default policy: MSL segfaults, TEXT aborts) is UNSAFE instead of ending the process; a child
+ * that cannot run, answers badly or runs another ImageMagick is BROKEN, never SAFE.
  */
 class UntrustedInputRuntimeCoderProbeTest extends TestCase
 {
     protected function setUp(): void
     {
+        if (!extension_loaded('imagick')) {
+            $this->markTestSkipped('imagick is not loaded');
+        }
+        if ((new ExecutableFinder())->find('bash') === null) {
+            $this->markTestSkipped('bash is not installed');
+        }
         $this->createServiceWithChildScript(null)::forgetMemoizedProbes();
     }
 
@@ -28,14 +37,39 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
     }
 
     /**
-     * A service whose coder probe child is a bash script (null = no child can be created).
+     * A record as the real child writes it, with this process's runtime unless fields are given.
+     * @param string[]|bool[] $fieldOverrides
+     */
+    protected function buildRecord(string $answer, string $message = '', array $fieldOverrides = []): string
+    {
+        $fields = array_merge([
+            'answer' => $answer,
+            'message' => $message,
+            'imageMagickVersion' => (string)(\Imagick::getVersion()['versionString'] ?? ''),
+            'imagickExtensionVersion' => (string)phpversion('imagick'),
+            'formatsHash' => hash('sha256', implode(',', \Imagick::queryFormats())),
+            'isFormatListed' => false,
+        ], $fieldOverrides);
+        return ImageMagickProbeAnswer::RECORD_PREFIX . base64_encode((string)json_encode($fields)) . "\n";
+    }
+
+    /**
+     * A bash script that writes the given bytes to stdout, then runs the tail (exit, kill …).
+     */
+    protected function buildChildScript(string $stdoutBytes, string $tail = 'exit 0'): string
+    {
+        return "printf '%s' " . escapeshellarg($stdoutBytes) . "; {$tail}";
+    }
+
+    /**
+     * A service whose probe child is a bash script (null = no PHP CLI binary is found).
      */
     protected function createServiceWithChildScript(?string $childShellScript): UntrustedInputRuntimeCheckService
     {
         return new class ($childShellScript) extends UntrustedInputRuntimeCheckService {
-            public static int $inThisProcessProbeCount = 0;
-
             public static int $childCount = 0;
+
+            public static ?string $otherFormatsHash = null;
 
             public function __construct(protected ?string $childShellScript)
             {
@@ -43,30 +77,39 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
 
             public static function forgetMemoizedProbes(): void
             {
-                static::$memoizedCoderChecksByCoder = [];
+                static::$memoizedImageMagickChecksByName = [];
                 static::$memoizedSvgRasterizerCheck = null;
-                static::$inThisProcessProbeCount = 0;
                 static::$childCount = 0;
+                static::$otherFormatsHash = null;
             }
 
-            public function checkOneCoder(string $coder): UntrustedInputRuntimeCheck
+            public function checkOneCoder(string $coder, ?float $probeDeadline = null): UntrustedInputRuntimeCheck
             {
-                return $this->checkCoderIsRefused($coder, static::INTERPRETER_PROBE_BODIES[$coder]);
+                return $this->checkCoderIsRefused($coder, static::INTERPRETER_PROBE_BODIES[$coder], $probeDeadline);
             }
 
-            protected function createCoderProbeChildProcess(string $coder, string $probeBody, string $workingDirectory): ?Process
+            public function checkRaster(): UntrustedInputRuntimeCheck
             {
-                if ($this->childShellScript === null) {
-                    return null;
+                return $this->checkRasterCoderWorks();
+            }
+
+            protected function findPhpCliBinary(): ?string
+            {
+                return $this->childShellScript === null ? null : parent::findPhpCliBinary();
+            }
+
+            protected function createImageMagickProbeChildProcess(string $mode, string $coder, string $probeBody, string $workingDirectory, int $timeoutSeconds): Process
+            {
+                if ($this->findPhpCliBinary() === null) {
+                    throw new InternalErrorException('no PHP CLI binary found: the probes never run in this process');
                 }
                 static::$childCount++;
-                return IsolatedProcess::create('bash', ['-c', $this->childShellScript], $workingDirectory, 10, null);
+                return IsolatedProcess::create('bash', ['-c', (string)$this->childShellScript], $workingDirectory, $timeoutSeconds, null);
             }
 
-            protected function checkCoderIsRefusedInThisProcess(string $coder, string $probeBody): UntrustedInputRuntimeCheck
+            protected function findThisProcessFormatsHash(): string
             {
-                static::$inThisProcessProbeCount++;
-                return $this->createCheck('imagemagick-reads-' . strtolower($coder), UntrustedInputRuntimeCheck::STATUS_SAFE, 'probed in this process');
+                return static::$otherFormatsHash ?? parent::findThisProcessFormatsHash();
             }
 
             protected function checkSvgRasterizer(): UntrustedInputRuntimeCheck
@@ -76,117 +119,195 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
         };
     }
 
-    protected function requireBash(): void
+    public function testACoderThatCrashesTheChildIsUnsafeAndThisProcessLivesOn(): void
     {
-        if ((new ExecutableFinder())->find('bash') === null) {
-            $this->markTestSkipped('bash is not installed');
+        $segfaultCheck = $this->createServiceWithChildScript('kill -SEGV $$')->checkOneCoder('MSL');
+        $this->assertSame('imagemagick-reads-msl', $segfaultCheck->name);
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $segfaultCheck->status);
+        $this->assertStringContainsString('crashed while reading MSL (signal 11)', $segfaultCheck->detail);
+        $abortCheck = $this->createServiceWithChildScript('kill -ABRT $$')->checkOneCoder('TEXT');
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $abortCheck->status);
+        $this->assertStringContainsString('(signal 6)', $abortCheck->detail);
+    }
+
+    public function testACrashAfterARefusalIsUnsafeNotSafe(): void
+    {
+        $refusalRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not allowed by the security policy');
+        $coderCheck = $this->createServiceWithChildScript($this->buildChildScript($refusalRecord, 'kill -SEGV $$'))->checkOneCoder('PS');
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $coderCheck->status);
+        $this->assertStringContainsString('signal 11', $coderCheck->detail);
+    }
+
+    public function testAnAnswerWithANonZeroExitOrAKillIsBroken(): void
+    {
+        $refusalRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not allowed by the security policy');
+        $exitCheck = $this->createServiceWithChildScript($this->buildChildScript($refusalRecord, 'exit 3'))->checkOneCoder('PS');
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $exitCheck->status);
+        $this->assertStringContainsString('exit code 3', $exitCheck->detail);
+        $killCheck = $this->createServiceWithChildScript($this->buildChildScript($refusalRecord, 'kill -KILL $$'))->checkOneCoder('PS');
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $killCheck->status);
+    }
+
+    public function testMalformedDuplicateOrUnterminatedRecordsAreBroken(): void
+    {
+        $refusalRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized');
+        $malformedOutputs = [
+            'no record' => '',
+            'garbage' => "something else\n",
+            'two records' => $refusalRecord . $refusalRecord,
+            'noise before' => "noise\n" . $refusalRecord,
+            'unterminated' => rtrim($refusalRecord, "\n"),
+            'invalid base64' => ImageMagickProbeAnswer::RECORD_PREFIX . "not*base64\n",
+            'invalid json' => ImageMagickProbeAnswer::RECORD_PREFIX . base64_encode('{"answer":') . "\n",
+            'unknown answer' => $this->buildRecord('REFUSED'),
+            'field of another type' => $this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized', ['isFormatListed' => 'no']),
+        ];
+        foreach ($malformedOutputs as $case => $childOutput) {
+            $coderCheck = $this->createServiceWithChildScript($this->buildChildScript($childOutput))->checkOneCoder('PS');
+            $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $coderCheck->status, $case);
+            $this->assertStringContainsString('no valid answer', $coderCheck->detail, $case);
         }
     }
 
-    public function testACoderThatCrashesTheChildIsUnsafeAndThisProcessLivesOn(): void
+    public function testTheValidAnswersAreClassified(): void
     {
-        $this->requireBash();
-        $untrustedInputRuntimeCheckService = $this->createServiceWithChildScript('kill -SEGV $$');
-        $coderCheck = $untrustedInputRuntimeCheckService->checkOneCoder('MSL');
-        $this->assertSame('imagemagick-reads-msl', $coderCheck->name);
-        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $coderCheck->status);
-        $this->assertStringContainsString('crashed while reading MSL (signal 11)', $coderCheck->detail);
-        $this->assertSame(0, $untrustedInputRuntimeCheckService::$inThisProcessProbeCount, 'a crash is never retried in this process');
-    }
-
-    public function testAnAbortAndAnExitWithoutAnswerAreUnsafeToo(): void
-    {
-        $this->requireBash();
-        $abortedCheck = $this->createServiceWithChildScript('kill -ABRT $$')->checkOneCoder('TEXT');
-        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $abortedCheck->status);
-        $this->assertStringContainsString('(signal 6)', $abortedCheck->detail);
-        $silentCheck = $this->createServiceWithChildScript('exit 3')->checkOneCoder('TEXT');
-        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $silentCheck->status);
-        $this->assertStringContainsString('exit code 3, no answer', $silentCheck->detail);
-    }
-
-    public function testTheAnswersOfTheChildAreClassifiedAsInThisProcess(): void
-    {
-        $this->requireBash();
-        $answerPrefix = UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_PREFIX;
-        $decodedCheck = $this->createServiceWithChildScript("echo 'some noise'; echo '{$answerPrefix}DECODED'")->checkOneCoder('MVG');
+        $decodedCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_DECODED)))->checkOneCoder('MVG');
         $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $decodedCheck->status);
         $this->assertStringContainsString('ImageMagick decoded MVG', $decodedCheck->detail);
 
-        $policyMessage = base64_encode("attempt to perform an operation not allowed by the security policy `PS'");
-        $refusedCheck = $this->createServiceWithChildScript("echo '{$answerPrefix}THREW {$policyMessage}'")->checkOneCoder('PS');
+        $refusedRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, "attempt to perform an operation not allowed by the security policy `PS'");
+        $refusedCheck = $this->createServiceWithChildScript($this->buildChildScript($refusedRecord))->checkOneCoder('PS');
         $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $refusedCheck->status);
         $this->assertStringStartsWith('refused: ', $refusedCheck->detail);
 
-        $notInstalledMessage = base64_encode('Unable to set format');
-        $notInstalledCheck = $this->createServiceWithChildScript("echo '{$answerPrefix}THREW {$notInstalledMessage}'")->checkOneCoder('SVG');
-        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $notInstalledCheck->status);
-
-        $coderFailureMessage = base64_encode('improper image header');
-        $ranCheck = $this->createServiceWithChildScript("echo '{$answerPrefix}THREW {$coderFailureMessage}'")->checkOneCoder('MVG');
+        $ranRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'improper image header');
+        $ranCheck = $this->createServiceWithChildScript($this->buildChildScript($ranRecord))->checkOneCoder('MVG');
         $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $ranCheck->status);
         $this->assertStringContainsString('ran the MVG coder (improper image header)', $ranCheck->detail);
     }
 
-    public function testWithoutAChildOrWithoutImagickInTheChildTheProbeRunsInThisProcess(): void
+    public function testUnableToSetFormatIsRefusedOnlyForACoderThatIsNotListed(): void
     {
-        $this->requireBash();
-        $withoutChildService = $this->createServiceWithChildScript(null);
-        $this->assertSame('probed in this process', $withoutChildService->checkOneCoder('PS')->detail);
-        $this->assertSame(1, $withoutChildService::$inThisProcessProbeCount);
+        $unlistedRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'Unable to set format', ['isFormatListed' => false]);
+        $unlistedCheck = $this->createServiceWithChildScript($this->buildChildScript($unlistedRecord))->checkOneCoder('SVG');
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $unlistedCheck->status);
+        $this->assertStringContainsString('SVG is not installed', $unlistedCheck->detail);
 
-        $answerPrefix = UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_PREFIX;
-        $imagickMissingService = $this->createServiceWithChildScript("echo '{$answerPrefix}IMAGICK_MISSING'");
-        $this->assertSame('probed in this process', $imagickMissingService->checkOneCoder('PS')->detail);
-        $this->assertSame(2, $imagickMissingService::$inThisProcessProbeCount);
+        $listedRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'Unable to set format', ['isFormatListed' => true]);
+        $listedCheck = $this->createServiceWithChildScript($this->buildChildScript($listedRecord))->checkOneCoder('SVG');
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $listedCheck->status);
+        $this->assertStringContainsString('lists SVG but cannot set it', $listedCheck->detail);
     }
 
-    public function testTheCoderProbesRunOncePerProcessUnlessAskedAfresh(): void
+    public function testAChildWithAnotherImageMagickIsBrokenNeverSafe(): void
     {
-        if (!extension_loaded('imagick')) {
-            $this->markTestSkipped('imagick is not loaded');
-        }
-        $this->requireBash();
-        $answerPrefix = UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_PREFIX;
-        $policyMessage = base64_encode('not authorized');
-        $untrustedInputRuntimeCheckService = $this->createServiceWithChildScript("echo '{$answerPrefix}THREW {$policyMessage}'");
-        $coderCount = count(UntrustedInputRuntimeCheckService::INTERPRETER_PROBE_BODIES);
-        $untrustedInputRuntimeCheckService->checkRuntime();
-        $untrustedInputRuntimeCheckService->checkRuntime();
-        $this->assertSame($coderCount, $untrustedInputRuntimeCheckService::$childCount);
-        $untrustedInputRuntimeCheckService->checkRuntime(probeImageMagickCodersAgain: true);
-        $this->assertSame(2 * $coderCount, $untrustedInputRuntimeCheckService::$childCount);
+        $refusedRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized', ['imageMagickVersion' => 'ImageMagick 0.0.1 other']);
+        $versionCheck = $this->createServiceWithChildScript($this->buildChildScript($refusedRecord))->checkOneCoder('PS');
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $versionCheck->status);
+        $this->assertStringContainsString("the CLI's ImageMagick differs from this process's: version ImageMagick 0.0.1 other vs", $versionCheck->detail);
+
+        $formatsService = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized')));
+        $formatsService::$otherFormatsHash = hash('sha256', 'PNG');
+        $formatsCheck = $formatsService->checkOneCoder('PS');
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $formatsCheck->status);
+        $this->assertStringContainsString('another list of formats', $formatsCheck->detail);
+
+        $missingCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_IMAGICK_MISSING)))->checkOneCoder('PS');
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $missingCheck->status);
+        $this->assertStringContainsString('no imagick extension', $missingCheck->detail);
     }
 
-    public function testTheChildCodeAnswersWithTheConstantPrefixAndAnswers(): void
+    public function testWithoutAPhpCliEveryImageMagickProbeIsBrokenAndNothingRunsHere(): void
     {
-        $childCode = UntrustedInputRuntimeCheckService::CODER_PROBE_CHILD_CODE;
-        $this->assertStringContainsString("'" . UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_PREFIX . "'", $childCode);
-        foreach ([UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_DECODED, UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_THREW, UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_IMAGICK_MISSING] as $answer) {
-            $this->assertStringContainsString($answer, $childCode);
-        }
-    }
-
-    public function testTheRealChildReadsEveryProbeAndAnswers(): void
-    {
-        if (!extension_loaded('imagick')) {
-            $this->markTestSkipped('imagick is not loaded');
-        }
-        $realChildService = new class extends UntrustedInputRuntimeCheckService {
-            public function findChildAnswer(string $coder): ?string
-            {
-                $workingDirectory = IsolatedProcess::createWorkingDirectory('coder-probe-test');
-                try {
-                    $coderProbeProcess = $this->startCoderProbeChildProcess($coder, static::INTERPRETER_PROBE_BODIES[$coder], $workingDirectory);
-                    return $coderProbeProcess === null ? null : $this->findCoderProbeAnswer($coderProbeProcess->getOutput());
-                } finally {
-                    IsolatedProcess::removeWorkingDirectory($workingDirectory);
-                }
+        $untrustedInputRuntimeChecks = $this->createServiceWithChildScript(null)->checkRuntime(probeImageMagickCodersAgain: true);
+        foreach ($untrustedInputRuntimeChecks->getElements() as $untrustedInputRuntimeCheck) {
+            if (str_starts_with($untrustedInputRuntimeCheck->name, 'imagemagick-reads-') || $untrustedInputRuntimeCheck->name === 'raster-decode-and-encode') {
+                $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $untrustedInputRuntimeCheck->status, $untrustedInputRuntimeCheck->name);
+                $this->assertStringContainsString('no PHP CLI binary found', $untrustedInputRuntimeCheck->detail);
             }
-        };
-        // PS: refused or not installed on every development and CI runtime; the child answers either way
-        $childAnswer = $realChildService->findChildAnswer('PS');
-        $this->assertNotNull($childAnswer, 'the PHP child gives an answer line');
-        $this->assertMatchesRegularExpression('/^(THREW |DECODED$|IMAGICK_MISSING$)/', $childAnswer);
+        }
+        $this->assertFalse($untrustedInputRuntimeChecks->isSafe());
+    }
+
+    public function testTheRasterProbeRunsInTheChildToo(): void
+    {
+        $worksCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_RASTER_WORKS)))->checkRaster();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $worksCheck->status);
+        $failedCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_RASTER_FAILED, 'no PNG coder')))->checkRaster();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $failedCheck->status);
+        $this->assertStringContainsString('no PNG coder', $failedCheck->detail);
+        $crashedCheck = $this->createServiceWithChildScript('kill -SEGV $$')->checkRaster();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $crashedCheck->status);
+    }
+
+    public function testThePerProbeTimeLimitAndTheBudgetOfAllProbesBoundTheTime(): void
+    {
+        $sleepingService = $this->createServiceWithChildScript('sleep 5');
+        $spentCheck = $sleepingService->checkOneCoder('PS', hrtime(true) / 1e9 - 1);
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $spentCheck->status);
+        $this->assertStringContainsString('time budget', $spentCheck->detail);
+        $this->assertSame(0, $sleepingService::$childCount, 'no child starts past the budget');
+
+        $startSeconds = hrtime(true) / 1e9;
+        $shortCheck = $sleepingService->checkOneCoder('PS', $startSeconds + 1.5);
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $shortCheck->status);
+        $this->assertLessThan(4.5, hrtime(true) / 1e9 - $startSeconds, 'the probe is limited to what is left of the budget');
+    }
+
+    public function testTheProbeResultsAreKeptOncePerProcessExceptBroken(): void
+    {
+        $refusedService = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized')));
+        $probeCount = count(UntrustedInputRuntimeCheckService::INTERPRETER_PROBE_BODIES) + 1;
+        $refusedService->checkRuntime();
+        $refusedService->checkRuntime();
+        // the raster probe answers THREW here: BROKEN, probed again every time
+        $this->assertSame($probeCount + 1, $refusedService::$childCount);
+        $refusedService->checkRuntime(probeImageMagickCodersAgain: true);
+        $this->assertSame(2 * $probeCount + 1, $refusedService::$childCount);
+    }
+
+    public function testTheImageMagickAndPhpConfigurationReachesTheChildAndNothingElse(): void
+    {
+        $passedNames = ['MAGICK_CONFIGURE_PATH', 'MAGICK_AREA_LIMIT', 'PHP_INI_SCAN_DIR'];
+        $previousValues = [];
+        foreach (array_merge($passedNames, ['DDD_PROBE_TEST_SECRET']) as $environmentName) {
+            $previousValues[$environmentName] = getenv($environmentName, true);
+            putenv("{$environmentName}=probe-test-" . strtolower($environmentName));
+        }
+        try {
+            $environmentService = new class extends UntrustedInputRuntimeCheckService {
+                public function findProbeChildEnvironment(): array
+                {
+                    $workingDirectory = IsolatedProcess::createWorkingDirectory('probe-environment-test');
+                    try {
+                        return $this->createImageMagickProbeChildProcess(static::IMAGEMAGICK_PROBE_MODE_CODER, 'PS', 'x', $workingDirectory, 5)->getEnv();
+                    } finally {
+                        IsolatedProcess::removeWorkingDirectory($workingDirectory);
+                    }
+                }
+            };
+            $childEnvironment = $environmentService->findProbeChildEnvironment();
+            foreach ($passedNames as $passedName) {
+                $this->assertSame('probe-test-' . strtolower($passedName), $childEnvironment[$passedName] ?? null, $passedName);
+            }
+            $this->assertNotSame('probe-test-ddd_probe_test_secret', $childEnvironment['DDD_PROBE_TEST_SECRET'] ?? false);
+        } finally {
+            foreach ($previousValues as $environmentName => $previousValue) {
+                putenv($previousValue === false ? $environmentName : "{$environmentName}={$previousValue}");
+            }
+        }
+    }
+
+    public function testTheRealChildAnswersWithThisProcessRuntime(): void
+    {
+        $untrustedInputRuntimeChecks = (new UntrustedInputRuntimeCheckService())->checkRuntime(probeImageMagickCodersAgain: true);
+        foreach ($untrustedInputRuntimeChecks->getElements() as $untrustedInputRuntimeCheck) {
+            if ($untrustedInputRuntimeCheck->name === 'raster-decode-and-encode') {
+                $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $untrustedInputRuntimeCheck->status, $untrustedInputRuntimeCheck->detail);
+            }
+            if (str_starts_with($untrustedInputRuntimeCheck->name, 'imagemagick-reads-')) {
+                $this->assertStringNotContainsString('not probed', $untrustedInputRuntimeCheck->detail);
+            }
+        }
     }
 }

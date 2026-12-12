@@ -436,15 +436,23 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_EDGE_PIXELS`. Health checks call
   `UntrustedInputRuntimeCheckService::checkRuntime()->isSafe()`: the renderer probe and the coder probes run at most
   once per process (static memo); `checkRuntime(probeSvgRasterizerAgain: true, probeImageMagickCodersAgain: true)`
-  probes afresh, which the command always does. Each interpreter coder is read in a PHP child process of its own
-  (`UntrustedInputRuntimeCheckService::CODER_PROBE_CHILD_CODE`, an `IsolatedProcess`; it answers one line
-  `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_PREFIX` + `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_DECODED` /
-  `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_THREW` /
-  `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_IMAGICK_MISSING`, at most
-  `UntrustedInputRuntimeCheckService::CODER_PROBE_TIMEOUT_SECONDS`): an open coder that crashes natively — ImageMagick
-  6.9.11 under Debian's default policy, which refuses PS/EPS/PDF only: MSL segfaults, TEXT aborts — is reported UNSAFE
-  (`crashed while reading MSL (signal 11)`) instead of ending the command with exit 139 and no output. Without a PHP
-  CLI binary or with no imagick in the child's PHP the probe runs in the process as before.
+  probes afresh, which the command always does (a BROKEN result is never kept). Every ImageMagick probe — each
+  interpreter coder and the PNG/JPEG check — runs in a PHP child process of its own, never in the calling process
+  (`UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_CHILD_CODE`, an `IsolatedProcess`, modes
+  `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_CODER` / `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_RASTER`; at most
+  `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_TIMEOUT_SECONDS` each, all of them within
+  `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBES_BUDGET_SECONDS`). An open coder that crashes natively —
+  ImageMagick 6.9.11 under Debian's default policy, which refuses PS/EPS/PDF only: MSL segfaults, TEXT aborts — is
+  UNSAFE (`crashed while reading MSL (signal 11)`, a signal of `UntrustedInputRuntimeCheckService::CRASH_SIGNALS`)
+  instead of ending the command with exit 139 and no output. It fails closed: the child gets the ImageMagick and PHP
+  configuration of the environment (`UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_ENVIRONMENT_NAMES`,
+  `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_ENVIRONMENT_NAME_PATTERN`) and answers exactly one
+  `ImageMagickProbeAnswer` record (`ImageMagickProbeAnswer::RECORD_PREFIX`, `ImageMagickProbeAnswer::fromChildOutput()`)
+  that names its ImageMagick version, imagick version and format list; a child with another runtime ("the CLI's
+  ImageMagick differs from this process's"), without imagick, without a PHP CLI binary, with no or a malformed
+  record, a non-zero exit or past the budget is BROKEN, never SAFE. "Unable to set format" is refused only for a coder
+  missing from the child's `Imagick::queryFormats()` (`ImageMagickProbeAnswer::$isFormatListed`;
+  `UntrustedInputRuntimeCheckService::UNKNOWN_FORMAT_MESSAGE_PATTERN`), a listed one is BROKEN.
   Two more entries, never a failure: `inherited-descriptor-closing` (SAFE when bash or busybox closes the inherited
   descriptors, UNAVAILABLE when isolated processes inherit them as before) and `process-sandbox` (UNAVAILABLE when
   bubblewrap does not run here — the detail names util-linux `unshare` 2.36.1 and gVisor —, and also when it runs with

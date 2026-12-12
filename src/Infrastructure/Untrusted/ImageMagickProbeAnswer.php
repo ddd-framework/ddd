@@ -1,0 +1,112 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Infrastructure\Untrusted;
+
+use DDD\Domain\Base\Entities\ValueObject;
+use JsonException;
+
+/**
+ * The answer of an ImageMagick probe child of {@see \DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService}:
+ * one record on the child's stdout, {@see self::RECORD_PREFIX} + the base64 of a JSON object + a line feed, nothing
+ * else. Besides the outcome the child names its runtime (ImageMagick version, imagick extension version, hash of the
+ * format list), which the parent compares with its own before it trusts the outcome.
+ */
+class ImageMagickProbeAnswer extends ValueObject
+{
+    /** @var string The start of the one record a probe child writes */
+    public const string RECORD_PREFIX = 'DDD_IMAGEMAGICK_PROBE ';
+
+    /** The interpreter coder decoded its probe */
+    public const string ANSWER_DECODED = 'DECODED';
+
+    /** The read threw; {@see self::$message} holds the message */
+    public const string ANSWER_THREW = 'THREW';
+
+    /** PNG decoded and JPEG written */
+    public const string ANSWER_RASTER_WORKS = 'RASTER_WORKS';
+
+    /** The raster probe failed; {@see self::$message} holds why */
+    public const string ANSWER_RASTER_FAILED = 'RASTER_FAILED';
+
+    /** The child's PHP has no imagick extension */
+    public const string ANSWER_IMAGICK_MISSING = 'IMAGICK_MISSING';
+
+    /** @var string[] Every answer a record may carry */
+    public const array ANSWERS = [
+        self::ANSWER_DECODED,
+        self::ANSWER_THREW,
+        self::ANSWER_RASTER_WORKS,
+        self::ANSWER_RASTER_FAILED,
+        self::ANSWER_IMAGICK_MISSING,
+    ];
+
+    /** @var string One of ANSWERS */
+    public string $answer;
+
+    /** @var string The exception message (THREW, RASTER_FAILED) */
+    public string $message = '';
+
+    /** @var string `Imagick::getVersion()['versionString']` of the child */
+    public string $imageMagickVersion = '';
+
+    /** @var string `phpversion('imagick')` of the child */
+    public string $imagickExtensionVersion = '';
+
+    /** @var string sha256 of the child's `Imagick::queryFormats()`, comma-joined */
+    public string $formatsHash = '';
+
+    /** @var bool Whether the probed coder is in the child's `Imagick::queryFormats()` */
+    public bool $isFormatListed = false;
+
+    /**
+     * Reads the child's whole stdout: exactly one complete record, nothing before or after it.
+     * @param string $childOutput
+     * @return static|null null for anything else: no record, two records, a record without line feed, invalid
+     *     base64 or JSON, an unknown answer, a field missing or of another type
+     */
+    public static function fromChildOutput(string $childOutput): ?static
+    {
+        if (!str_starts_with($childOutput, static::RECORD_PREFIX) || !str_ends_with($childOutput, "\n") || substr_count($childOutput, "\n") !== 1) {
+            return null;
+        }
+        $encodedRecord = substr($childOutput, strlen(static::RECORD_PREFIX), -1);
+        if (preg_match('/^[A-Za-z0-9+\/]+={0,2}$/', $encodedRecord) !== 1) {
+            return null;
+        }
+        $recordJson = base64_decode($encodedRecord, true);
+        if ($recordJson === false) {
+            return null;
+        }
+        try {
+            $recordFields = json_decode($recordJson, true, 4, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return null;
+        }
+        if (!is_array($recordFields) || !in_array($recordFields['answer'] ?? null, static::ANSWERS, true)) {
+            return null;
+        }
+        foreach (['message', 'imageMagickVersion', 'imagickExtensionVersion', 'formatsHash'] as $stringFieldName) {
+            if (!is_string($recordFields[$stringFieldName] ?? null)) {
+                return null;
+            }
+        }
+        if (!is_bool($recordFields['isFormatListed'] ?? null)) {
+            return null;
+        }
+        $imageMagickProbeAnswer = new static();
+        $imageMagickProbeAnswer->answer = $recordFields['answer'];
+        $imageMagickProbeAnswer->message = $recordFields['message'];
+        $imageMagickProbeAnswer->imageMagickVersion = $recordFields['imageMagickVersion'];
+        $imageMagickProbeAnswer->imagickExtensionVersion = $recordFields['imagickExtensionVersion'];
+        $imageMagickProbeAnswer->formatsHash = $recordFields['formatsHash'];
+        $imageMagickProbeAnswer->isFormatListed = $recordFields['isFormatListed'];
+        return $imageMagickProbeAnswer;
+    }
+
+    public function uniqueKey(): string
+    {
+        return self::uniqueKeyStatic((string)spl_object_id($this));
+    }
+}

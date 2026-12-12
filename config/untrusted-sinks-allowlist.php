@@ -13,7 +13,6 @@ return [
     ['file' => 'src/Infrastructure/Untrusted/SafeXml.php', 'sink' => 'xml-parse', 'reason' => 'the safe loader: no network, no DTD, DOCTYPE refused, size cap'],
     ['file' => 'src/Infrastructure/Untrusted/IsolatedProcess.php', 'sink' => 'process', 'reason' => 'the isolated process: argument array, stripped environment, timeout'],
     ['file' => 'src/Infrastructure/Services/GuardedHttpFetchService.php', 'sink' => 'http-client', 'reason' => 'the guarded fetcher: public address guard per hop, pinned connect, manual redirects, caps'],
-    ['file' => 'src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php', 'sink' => 'imagick-decode', 'reason' => 'the runtime check: reads its own harmless probe bodies to prove the policy refuses them'],
     ['file' => 'src/Domain/Common/Entities/MediaItems/ExcelDocument.php', 'sink' => 'spreadsheet-cell', 'reason' => 'writeCellValue(): non-numeric strings typed as text; the other call writes a date number'],
 
     // our own processes and fixed-host clients

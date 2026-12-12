@@ -4,16 +4,20 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
-- fix(untrusted): `app:untrusted-input:check-runtime` and `UntrustedInputRuntimeCheckService::checkRuntime()` read
-  each interpreter coder probe (PS, EPS, PDF, SVG, MVG, MSL, TEXT) in a PHP child process of its own
-  (`IsolatedProcess`, `UntrustedInputRuntimeCheckService::CODER_PROBE_CHILD_CODE`). An open coder that crashes
-  natively no longer kills the command (before: exit 139, no output): with ImageMagick 6.9.11 under Debian's default
-  policy (refuses PS/EPS/PDF/XPS only) MSL segfaulted and TEXT aborted; both are now reported UNSAFE
-  (`ImageMagick crashed while reading MSL (signal 11)`), MVG UNSAFE as decoded. Without a PHP CLI binary, or with no
-  imagick in the child's PHP, the probe runs in the process as before. "Unable to set format" (the coder is not
-  installed) now counts as refused. The coder probes run once per process like the renderer probe;
-  `checkRuntime(probeImageMagickCodersAgain: true)` probes afresh (the command does). Nothing changes for an image
-  with an allow-list `policy.xml`.
+- fix(untrusted): `app:untrusted-input:check-runtime` and `UntrustedInputRuntimeCheckService::checkRuntime()` run
+  every ImageMagick probe (PS, EPS, PDF, SVG, MVG, MSL, TEXT and the PNG/JPEG check) in a PHP child process of its own
+  (`IsolatedProcess`), never in the calling process. An open coder that crashes natively no longer kills the command
+  or a health check (before: exit 139, no output): with ImageMagick 6.9.11 under Debian's default policy (refuses
+  PS/EPS/PDF/XPS only) MSL segfaulted and TEXT aborted; both are now UNSAFE (`ImageMagick crashed while reading MSL
+  (signal 11)`), MVG UNSAFE as decoded. Fail closed: the child gets the ImageMagick and PHP configuration of the
+  environment (`MAGICK_CONFIGURE_PATH`, `MAGICK_HOME`, the module paths, `MAGICK_*_LIMIT`, `PHPRC`, `PHP_INI_SCAN_DIR`)
+  and answers exactly one `ImageMagickProbeAnswer` record naming its ImageMagick, imagick and format list; another
+  runtime than the caller's, no PHP CLI binary, no imagick in the child, a missing, malformed or second record, a
+  non-zero exit, a time limit of 30 s per probe or 60 s for all spent: BROKEN (exit 1), never SAFE. "Unable to set
+  format" counts as refused only when the coder is not in the child's format list. The results are kept once per
+  process except BROKEN ones; `checkRuntime(probeImageMagickCodersAgain: true)` probes afresh (the command does).
+  A host whose PHP-FPM image has no PHP CLI binary gets BROKEN from its health check: install the CLI. Nothing else
+  changes for an image with an allow-list `policy.xml`.
 - docs(untrusted): under gVisor release-20261102.0 the sandbox's network namespace has its own loopback up (gVisor
   brings it up itself; down from release-20261109.0 on, as on runc); still no route and no host access.
 
