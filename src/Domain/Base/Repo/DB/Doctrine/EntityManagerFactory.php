@@ -997,8 +997,10 @@ class EntityManagerFactory
     }
 
     /**
-     * Whether the scope has a connection configured in this environment (`PLATFORM_DB_<SCOPE>_HOST`, or values of the
-     * scope connection provider) and a driver
+     * Whether the scope has a usable connection configured in this environment (`PLATFORM_DB_<SCOPE>_HOST`, or values
+     * of the scope connection provider) and a driver. False both when it is not configured and when its configuration
+     * is refused (a statement timeout that is no whole number, one on a pooled PostgreSQL scope, a generation without
+     * provider values): {@see self::findScopeConfigurationRefusalReason()} tells the two apart.
      */
     public static function isScopeConfigured(string $scope = self::SCOPE_DEFAULT): bool
     {
@@ -1008,6 +1010,21 @@ class EntityManagerFactory
             return false;
         }
         return (string)($connectionParams['driver'] ?? '') !== '' && (string)($connectionParams['host'] ?? '') !== '';
+    }
+
+    /**
+     * Why the scope's configuration is refused (the message of its {@see DatabaseConfigurationException}); null when it
+     * is accepted or simply not configured. For callers that report why a scope cannot be used
+     * ({@see self::isScopeConfigured()} answers false in both cases).
+     */
+    public static function findScopeConfigurationRefusalReason(string $scope = self::SCOPE_DEFAULT): ?string
+    {
+        try {
+            self::getDBConfigForScope($scope, static::getGenerationOfScope($scope));
+        } catch (DatabaseConfigurationException $databaseConfigurationException) {
+            return $databaseConfigurationException->getMessage();
+        }
+        return null;
     }
 
     /**

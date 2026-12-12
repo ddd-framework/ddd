@@ -219,6 +219,8 @@ $connectionValues->statementTimeoutSeconds = 0;    // no timeout for this tenant
   (PostgreSQL `SET LOCAL`, MariaDB restores the scope's value afterwards). Work that needs no limit at all runs on a
   scope or generation without one on a direct connection.
 - The direct connection of named locks on PostgreSQL (`PostgresLockService`) does not carry it.
+- A refused configuration makes `EntityManagerFactory::isScopeConfigured()` answer false like a missing one;
+  `EntityManagerFactory::findScopeConfigurationRefusalReason()` names the refusal (`app:db:read` reports it).
 
 ## Per-tenant services
 

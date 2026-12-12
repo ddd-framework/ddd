@@ -85,6 +85,15 @@ class RunReadOnlyQuery extends Command
             return Command::INVALID;
         }
 
+        $scopeConfigurationRefusalReason = EntityManagerFactory::findScopeConfigurationRefusalReason($scope);
+        if ($scopeConfigurationRefusalReason !== null) {
+            $output->writeln(sprintf(
+                '<error>The configuration of the database scope %s is refused: %s</error>',
+                $scope,
+                $scopeConfigurationRefusalReason
+            ));
+            return Command::INVALID;
+        }
         if (!EntityManagerFactory::isScopeConfigured($scope)) {
             $output->writeln(sprintf(
                 '<error>The database scope %s is not configured in this environment (no %s* variables)%s.</error>',

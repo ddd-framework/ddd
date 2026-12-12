@@ -36,6 +36,10 @@ Notes on what applications must do after an upgrade. Every release is described 
   (`retryAfterSeconds:` / `setRetryAfterSeconds()`). `ExceptionListener` adds the response headers of an exception that
   implements the new `ExceptionWithResponseHeadersInterface`: a 503 with a retry-after answers `Retry-After: <seconds>`;
   the JSON body is unchanged. A package's own 503 exception keeps working as before.
+- fix(database): `EntityManagerFactory::findScopeConfigurationRefusalReason()` tells a scope whose configuration is
+  refused (an invalid or pooled statement timeout, a generation without provider values) from one that is not
+  configured (`isScopeConfigured()` answers false for both); `app:db:read` reports the refusal instead of "not
+  configured".
 - fix(http): `CorsListener` exposes `Retry-After` to cross-origin browser clients (`Access-Control-Expose-Headers`:
   `Content-Disposition,Content-Length,Retry-After`, `CorsListener::EXPOSED_RESPONSE_HEADERS`), so a web client reads
   the delay of a 503 or 429.
