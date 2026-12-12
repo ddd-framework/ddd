@@ -38,7 +38,9 @@ use Throwable;
  * - a byte cap, a time cap per hop and optionally for the whole fetch, an optional Content-Type allow-list (checked
  *   before the body is read);
  * - several URLs at once with {@see self::fetchMultiple()} (same guards, bounded concurrency);
- * - one HTTP client per pinned attempt: a connection, DNS override or pool of one address is never reused for another.
+ * - one HTTP client per pinned attempt: a connection, DNS override or pool of one address is never reused for another;
+ * - credentials of the caller's headers (`Authorization`, `Cookie`, `Proxy-Authorization` and the names the caller
+ *   marks sensitive) are dropped on the first redirect or meta refresh to another origin, as browsers do.
  *
  * Our own APIs with configured hosts keep using their own clients; a URL from outside goes through here.
  */
@@ -72,6 +74,12 @@ class GuardedHttpFetchService extends Service
 
     /** Key of a request's `user_data` that carries its idle timeout (read by {@see self::readBody()}) */
     public const string USER_DATA_IDLE_TIMEOUT_SECONDS = 'guardedFetchIdleTimeoutSeconds';
+
+    /**
+     * @var string[] Request headers (lower case) dropped on the first redirect or meta refresh to another origin
+     *               (scheme, host, port), besides the ones the caller marks sensitive
+     */
+    public const array CROSS_ORIGIN_DROPPED_REQUEST_HEADERS = ['authorization', 'cookie', 'proxy-authorization'];
 
     /** Checked addresses of one hop tried at most (the first that connects is used) */
     public const int MAX_CONNECT_ATTEMPTS = 3;
@@ -118,6 +126,9 @@ class GuardedHttpFetchService extends Service
      * @param bool $followMetaRefresh follow an HTML `<meta http-equiv="refresh" content="0;url=…">` (delay up to
      *                                META_REFRESH_MAX_DELAY_SECONDS) like a redirect: guarded again, counted against
      *                                `$maxRedirects`
+     * @param string[] $sensitiveRequestHeaderNames further names of `$requestHeaders` (any case) that, like
+     *                                             CROSS_ORIGIN_DROPPED_REQUEST_HEADERS, are not sent after a redirect
+     *                                             or meta refresh to another origin
      * @return GuardedHttpFetchResult
      */
     public function fetch(
@@ -128,7 +139,8 @@ class GuardedHttpFetchService extends Service
         array $allowedContentTypes = [],
         array $requestHeaders = [],
         ?float $totalTimeoutSeconds = null,
-        bool $followMetaRefresh = false
+        bool $followMetaRefresh = false,
+        array $sensitiveRequestHeaderNames = []
     ): GuardedHttpFetchResult {
         $deadlineAt = $totalTimeoutSeconds === null ? null : microtime(true) + max(0.0, $totalTimeoutSeconds);
         return $this->fetchFollowingHops(
@@ -139,7 +151,8 @@ class GuardedHttpFetchService extends Service
             $allowedContentTypes,
             $requestHeaders,
             $deadlineAt,
-            $followMetaRefresh
+            $followMetaRefresh,
+            $sensitiveRequestHeaderNames
         );
     }
 
@@ -157,6 +170,7 @@ class GuardedHttpFetchService extends Service
      *                                        REASON_TIMEOUT; null = per hop only
      * @param bool $followMetaRefresh
      * @param int $maxConcurrency URLs in flight at once (1 … MAX_CONCURRENCY)
+     * @param string[] $sensitiveRequestHeaderNames as for {@see self::fetch()}
      * @return GuardedHttpFetchResults one result per URL, in the order of `$urls`
      */
     public function fetchMultiple(
@@ -168,7 +182,8 @@ class GuardedHttpFetchService extends Service
         array $requestHeaders = [],
         ?float $totalTimeoutSeconds = null,
         bool $followMetaRefresh = false,
-        int $maxConcurrency = self::DEFAULT_MAX_CONCURRENCY
+        int $maxConcurrency = self::DEFAULT_MAX_CONCURRENCY,
+        array $sensitiveRequestHeaderNames = []
     ): GuardedHttpFetchResults {
         $deadlineAt = $totalTimeoutSeconds === null ? null : microtime(true) + max(0.0, $totalTimeoutSeconds);
         $maxConcurrency = max(1, min(static::MAX_CONCURRENCY, $maxConcurrency));
@@ -192,7 +207,8 @@ class GuardedHttpFetchService extends Service
                         $allowedContentTypes,
                         $requestHeaders,
                         $deadlineAt,
-                        $followMetaRefresh
+                        $followMetaRefresh,
+                        $sensitiveRequestHeaderNames
                     ));
                     $this->batchFetchFiberIds[spl_object_id($fetchFiber)] = true;
                     $fetchFiber->start();
@@ -235,6 +251,8 @@ class GuardedHttpFetchService extends Service
      * @param string[] $requestHeaders
      * @param float|null $deadlineAt `microtime(true)` by which the fetch ends; null = none
      * @param bool $followMetaRefresh
+     * @param string[] $sensitiveRequestHeaderNames dropped with CROSS_ORIGIN_DROPPED_REQUEST_HEADERS on the first hop
+     *                                             to another origin
      * @return GuardedHttpFetchResult
      */
     protected function fetchFollowingHops(
@@ -245,7 +263,8 @@ class GuardedHttpFetchService extends Service
         array $allowedContentTypes,
         array $requestHeaders,
         ?float $deadlineAt,
-        bool $followMetaRefresh
+        bool $followMetaRefresh,
+        array $sensitiveRequestHeaderNames = []
     ): GuardedHttpFetchResult {
         $guardedHttpFetchResult = new GuardedHttpFetchResult();
         $guardedHttpFetchResult->requestedUrl = $url;
@@ -287,10 +306,58 @@ class GuardedHttpFetchService extends Service
             if ($redirectTarget === null) {
                 return $guardedHttpFetchResult;
             }
+            if (!static::isSameOrigin($currentUrl, $redirectTarget)) {
+                // as browsers do: credentials meant for one origin never reach another, nor any hop after it
+                $requestHeaders = static::removeSensitiveRequestHeaders($requestHeaders, $sensitiveRequestHeaderNames);
+            }
             $currentUrl = $redirectTarget;
         }
         $guardedHttpFetchResult->refusalReason = GuardedHttpFetchResult::REASON_TOO_MANY_REDIRECTS;
         return $guardedHttpFetchResult;
+    }
+
+    /**
+     * Whether two http(s) URLs share their origin: scheme, host (case ignored, a trailing dot ignored) and port (the
+     * scheme's default when none is given).
+     *
+     * @param string $firstUrl
+     * @param string $secondUrl
+     * @return bool
+     */
+    public static function isSameOrigin(string $firstUrl, string $secondUrl): bool
+    {
+        $originParts = [];
+        foreach ([$firstUrl, $secondUrl] as $url) {
+            $urlParts = parse_url($url);
+            if (!is_array($urlParts) || !isset($urlParts['scheme'], $urlParts['host'])) {
+                return false;
+            }
+            $scheme = strtolower($urlParts['scheme']);
+            $originParts[] = $scheme . '://' . rtrim(strtolower($urlParts['host']), '.') . ':'
+                . ($urlParts['port'] ?? ($scheme === 'https' ? 443 : 80));
+        }
+        return $originParts[0] === $originParts[1];
+    }
+
+    /**
+     * The request headers without CROSS_ORIGIN_DROPPED_REQUEST_HEADERS and without the given sensitive names (any case).
+     *
+     * @param string[] $requestHeaders header name => value
+     * @param string[] $sensitiveRequestHeaderNames
+     * @return string[]
+     */
+    protected static function removeSensitiveRequestHeaders(array $requestHeaders, array $sensitiveRequestHeaderNames): array
+    {
+        $droppedHeaderNames = [...static::CROSS_ORIGIN_DROPPED_REQUEST_HEADERS, ...array_map('strtolower', $sensitiveRequestHeaderNames)];
+        $keptRequestHeaders = [];
+        foreach ($requestHeaders as $headerName => $headerValue) {
+            // a header given as a line (`Name: value`) under a numeric key is named by its line
+            $comparedHeaderName = is_int($headerName) ? explode(':', (string)$headerValue, 2)[0] : $headerName;
+            if (!in_array(strtolower(trim($comparedHeaderName)), $droppedHeaderNames, true)) {
+                $keptRequestHeaders[$headerName] = $headerValue;
+            }
+        }
+        return $keptRequestHeaders;
     }
 
     /**

@@ -41,6 +41,43 @@ class GuardedHttpFetchOptionsTest extends TestCase
         $this->assertSame(['*', '*'], $scriptedGuardedHttpFetchService->requestNoProxyValues);
     }
 
+    public function testCredentialsOfTheCallerNeverReachAnotherOrigin(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location: /same-origin']]),
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location: https://other.example.org/x']]),
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location: https://example.com/back']]),
+            new MockResponse('ok', ['http_code' => 200]),
+        ]);
+
+        $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch(
+            'https://example.com/start',
+            requestHeaders: ['Authorization' => 'Bearer t', 'COOKIE' => 'c=1', 'Proxy-Authorization' => 'p', 'X-Secret' => 's', 'Accept-Language' => 'de', 'x-api-key: k'],
+            sensitiveRequestHeaderNames: ['x-secret', 'X-Api-Key']
+        );
+
+        $this->assertTrue($guardedHttpFetchResult->isSuccessful());
+        $headerNamesByRequest = array_map(
+            static fn(array $headerLines): array => array_values(array_intersect(
+                array_map(static fn(string $headerLine): string => explode(':', $headerLine, 2)[0], $headerLines),
+                ['authorization', 'cookie', 'proxy-authorization', 'x-secret', 'x-api-key', 'accept-language']
+            )),
+            $scriptedGuardedHttpFetchService->requestHeaderLines
+        );
+        $allHeaderNames = ['authorization', 'cookie', 'proxy-authorization', 'x-secret', 'accept-language', 'x-api-key'];
+        sort($allHeaderNames);
+        $firstTwoRequests = array_map(static function (array $headerNames): array {
+            sort($headerNames);
+            return $headerNames;
+        }, array_slice($headerNamesByRequest, 0, 2));
+        // the same origin keeps every header; from the first hop to another origin on only the harmless ones
+        $this->assertSame([$allHeaderNames, $allHeaderNames], $firstTwoRequests);
+        $this->assertSame([['accept-language'], ['accept-language']], array_slice($headerNamesByRequest, 2));
+        $this->assertTrue(GuardedHttpFetchService::isSameOrigin('https://Example.com./a', 'https://example.com:443/b'));
+        $this->assertFalse(GuardedHttpFetchService::isSameOrigin('https://example.com/', 'http://example.com/'));
+        $this->assertFalse(GuardedHttpFetchService::isSameOrigin('https://example.com/', 'https://example.com:8443/'));
+    }
+
     public function testTheCharsetOfTheContentTypeIsKept(): void
     {
         $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([

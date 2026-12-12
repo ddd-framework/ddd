@@ -65,6 +65,12 @@ Notes on what applications must do after an upgrade. Every release is described 
   connections and the process caches). Before, it only set the flag: an entity manager of `DEFAULT` opened during boot
   stayed in the factory, and code that had kept it still reached that database. Host steps: none; a process that calls
   it while a connection is inside a transaction or holds a named lock now gets `DatabaseScopeInUseException`.
+- fix(untrusted, security): `GuardedHttpFetchService` drops `Authorization`, `Cookie`, `Proxy-Authorization`
+  (`GuardedHttpFetchService::CROSS_ORIGIN_DROPPED_REQUEST_HEADERS`) and the names given in the new parameter
+  `sensitiveRequestHeaderNames` (of `fetch()` and `fetchMultiple()`) from the first redirect or meta refresh to another
+  origin on, as browsers do (`GuardedHttpFetchService::isSameOrigin()`). Before, every caller header went to every
+  hop: a 302 to another host received the caller's credentials. Host steps: none; a caller that sends an API key in an
+  own header names it in `sensitiveRequestHeaderNames`.
 
 ## 4.1.1
 

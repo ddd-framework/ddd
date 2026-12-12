@@ -34,6 +34,9 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
     /** @var string[] The `no_proxy` option of each request, in order */
     public array $requestNoProxyValues = [];
 
+    /** @var string[][] The header lines of each request (`name: value`, lower-case names), in order */
+    public array $requestHeaderLines = [];
+
     /** How long each name resolution takes (a slow resolver), also the second one that classifies a refused host */
     public float $resolveDelaySeconds = 0.0;
 
@@ -77,6 +80,10 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
             $this->pinnedIps[] = (string)reset($options['resolve']);
             $this->requestTimeouts[] = (string)$options['timeout'];
             $this->requestNoProxyValues[] = (string)($options['no_proxy'] ?? '');
+            $this->requestHeaderLines[] = array_map(
+                static fn(string $headerLine): string => strtolower(explode(':', $headerLine, 2)[0]) . ':' . (explode(':', $headerLine, 2)[1] ?? ''),
+                array_values($options['headers'] ?? [])
+            );
             return array_shift($this->scriptedResponses) ?? new MockResponse('', ['error' => 'No scripted response left']);
         });
     }
