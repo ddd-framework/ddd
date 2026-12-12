@@ -142,8 +142,8 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES` (`HtmlMarkdownConverter::findDeclaredCharsetOfHtml()`), else UTF-8;
   invalid bytes are replaced, an unknown name reads as UTF-8, `iso-8859-1` as Windows-1252 (as browsers do).
 - Main region: the first `main`, `[role=main]` or `article` (in that order) that is neither hidden nor inside a
-  skipped element and holds at least `HtmlMarkdownConverter::MAIN_REGION_MIN_CHARACTERS` characters of text, else
-  `body`. Title from `<title>` (at most `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS`).
+  skipped element and holds at least `HtmlMarkdownConverter::MAIN_REGION_MIN_CHARACTERS` characters of text (the first
+  `HtmlMarkdownConverter::MAX_MAIN_REGION_CANDIDATES` of each kind are measured), else `body`. Title from `<title>` (at most `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS`).
 - Kept: headings, paragraphs, bold / italic, inline code and fenced `pre` (a fence longer than any backtick run
   inside), quotes, nested lists, tables (`|` escaped, nested tables not repeated), links. Dropped with their subtree:
   `HtmlMarkdownConverter::SKIPPED_ELEMENTS` (script, style, noscript, template, svg, iframe, object, nav, footer, aside, forms,
@@ -154,8 +154,14 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   text escapes `[` `]`, the target encodes space, parentheses, `<`, `>`, quotes and backticks.
 - Caps: the HTML is cut at `$maxHtmlBytes` (`HtmlMarkdownConverter::DEFAULT_MAX_HTML_BYTES`, 5 MB) before parsing,
   the markdown at `$maxMarkdownCharacters` (`HtmlMarkdownConverter::DEFAULT_MAX_MARKDOWN_CHARACTERS`, 100 000);
-  either sets `isTruncated`. Elements deeper than `HtmlMarkdownConverter::MAX_NESTING_DEPTH` contribute their visible
-  text only (walked without recursion).
+  either sets `isTruncated`. The markdown cap holds while the markdown is built, not only at the end: every piece that
+  can outgrow its HTML (text, link targets, list and quote indentation, table padding) is charged to an
+  `HtmlMarkdownOutputBudget` and the walk stops once it is spent, so a page never costs more memory than its cap
+  (`HtmlMarkdownOutputBudget::chargeMarkdown()`, `HtmlMarkdownOutputBudget::chargeCharacters()`,
+  `HtmlMarkdownOutputBudget::isExhausted()`, `HtmlMarkdownOutputBudget::$isTruncated`). Tables keep at most
+  `HtmlMarkdownConverter::MAX_TABLE_COLUMNS` (64) columns and `HtmlMarkdownConverter::MAX_TABLE_ROWS` (1000) rows,
+  bounded before any row is padded. Elements deeper than `HtmlMarkdownConverter::MAX_NESTING_DEPTH` contribute their
+  visible text only (walked without recursion).
 - `HtmlMarkdown` (value object): `title`, `markdown`, `baseUrl`, `isTruncated`. The markdown is still foreign text: a
   model reads it as data, never as instructions; rendered as HTML it goes through `Datafilter::sanitizeHtml()`.
 - `convertPlainTextToMarkdown($text, $baseUrl, $charset)` for a `text/plain` answer (controls removed, line ends

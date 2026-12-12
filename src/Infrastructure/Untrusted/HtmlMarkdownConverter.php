@@ -19,7 +19,8 @@ use ValueError;
  *
  * The HTML is parsed only through {@see SafeXml::loadHtml()} (no network, no DTD, no entity expansion); nothing of it
  * is executed or followed. Caps: the HTML before parsing, the nesting depth walked (deeper content becomes plain text),
- * the markdown's length.
+ * the markdown's length — enforced while the markdown is built ({@see HtmlMarkdownOutputBudget}), not only at the end,
+ * so no page costs more memory than its cap — and the rows and columns of a table.
  */
 class HtmlMarkdownConverter
 {
@@ -46,6 +47,15 @@ class HtmlMarkdownConverter
 
     /** @var int Characters of a link target at most; a longer one is left out (the text stays) */
     public const int MAX_LINK_URL_CHARACTERS = 2048;
+
+    /** @var int Columns of a table kept at most; further cells are left out (and the result marked truncated) */
+    public const int MAX_TABLE_COLUMNS = 64;
+
+    /** @var int Rows of a table kept at most; further rows are left out (and the result marked truncated) */
+    public const int MAX_TABLE_ROWS = 1000;
+
+    /** @var int Candidates per main-region query (`main`, `[role=main]`, `article`) whose text is measured at most */
+    public const int MAX_MAIN_REGION_CANDIDATES = 32;
 
     /** @var string[] Elements whose whole subtree is dropped */
     public const array SKIPPED_ELEMENTS = [
@@ -100,8 +110,12 @@ class HtmlMarkdownConverter
         if ($contentRoot === null) {
             return $htmlMarkdown;
         }
-        $markdown = static::normalizeMarkdown(static::convertChildren($contentRoot, $linkBaseUrl, 0, 0));
+        $htmlMarkdownOutputBudget = new HtmlMarkdownOutputBudget(max(0, $maxMarkdownCharacters));
+        $markdown = static::normalizeMarkdown(static::convertChildren($contentRoot, $linkBaseUrl, 0, 0, $htmlMarkdownOutputBudget));
         static::applyMarkdownCap($htmlMarkdown, $markdown, $maxMarkdownCharacters);
+        if ($htmlMarkdownOutputBudget->isTruncated) {
+            $htmlMarkdown->isTruncated = true;
+        }
         return $htmlMarkdown;
     }
 
@@ -222,7 +236,12 @@ class HtmlMarkdownConverter
         $domXPath = new DOMXPath($domDocument);
         foreach (['//main', '//*[@role="main"]', '//article'] as $mainRegionQuery) {
             $mainRegionNodes = $domXPath->query($mainRegionQuery);
+            $candidateCount = 0;
             foreach ($mainRegionNodes === false ? [] : $mainRegionNodes as $mainRegionNode) {
+                // the text of nested candidates is measured again for each: a cap keeps it linear
+                if (++$candidateCount > static::MAX_MAIN_REGION_CANDIDATES) {
+                    break;
+                }
                 if ($mainRegionNode instanceof DOMElement && !static::isInsideHiddenOrSkippedElement($mainRegionNode)
                     && mb_strlen(trim($mainRegionNode->textContent)) >= static::MAIN_REGION_MIN_CHARACTERS
                 ) {
@@ -247,19 +266,37 @@ class HtmlMarkdownConverter
         return false;
     }
 
-    protected static function convertChildren(DOMNode $parentNode, string $baseUrl, int $listDepth, int $nestingDepth): string
-    {
+    protected static function convertChildren(
+        DOMNode $parentNode,
+        string $baseUrl,
+        int $listDepth,
+        int $nestingDepth,
+        HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget
+    ): string {
         $markdown = '';
         foreach ($parentNode->childNodes as $childNode) {
-            $markdown .= static::convertNode($childNode, $baseUrl, $listDepth, $nestingDepth + 1);
+            if ($htmlMarkdownOutputBudget->isExhausted()) {
+                break;
+            }
+            $markdown .= static::convertNode($childNode, $baseUrl, $listDepth, $nestingDepth + 1, $htmlMarkdownOutputBudget);
         }
         return $markdown;
     }
 
-    protected static function convertNode(DOMNode $domNode, string $baseUrl, int $listDepth, int $nestingDepth): string
-    {
+    protected static function convertNode(
+        DOMNode $domNode,
+        string $baseUrl,
+        int $listDepth,
+        int $nestingDepth,
+        HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget
+    ): string {
         if ($domNode instanceof DOMText) {
-            return (string)preg_replace('/\s+/u', ' ', $domNode->data);
+            $text = (string)preg_replace('/\s+/u', ' ', $domNode->data);
+            // white space between tags collapses away later: only text with content is charged
+            if (trim($text) !== '') {
+                $htmlMarkdownOutputBudget->chargeMarkdown($text);
+            }
+            return $text;
         }
         if (!$domNode instanceof DOMElement) {
             return '';
@@ -269,7 +306,9 @@ class HtmlMarkdownConverter
             return '';
         }
         if ($nestingDepth > static::MAX_NESTING_DEPTH) {
-            return ' ' . static::collapseInline(static::findVisibleText($domNode)) . ' ';
+            $deepText = static::collapseInline(static::findVisibleText($domNode));
+            $htmlMarkdownOutputBudget->chargeMarkdown($deepText);
+            return ' ' . $deepText . ' ';
         }
         switch ($tagName) {
             case 'h1':
@@ -278,7 +317,7 @@ class HtmlMarkdownConverter
             case 'h4':
             case 'h5':
             case 'h6':
-                $headingText = static::collapseInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth));
+                $headingText = static::collapseInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget));
                 return $headingText === '' ? '' : "\n\n" . str_repeat('#', (int)substr($tagName, 1)) . ' ' . $headingText . "\n\n";
             case 'br':
                 return "\n";
@@ -286,38 +325,44 @@ class HtmlMarkdownConverter
                 return "\n\n---\n\n";
             case 'strong':
             case 'b':
-                return static::wrapInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth), '**');
+                return static::wrapInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget), '**');
             case 'em':
             case 'i':
-                return static::wrapInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth), '*');
+                return static::wrapInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget), '*');
             case 'code':
-                return static::wrapInline(static::findVisibleText($domNode), '`');
+                $codeText = static::findVisibleText($domNode);
+                $htmlMarkdownOutputBudget->chargeMarkdown($codeText);
+                return static::wrapInline($codeText, '`');
             case 'pre':
-                return static::convertPreformatted($domNode);
+                return static::convertPreformatted($domNode, $htmlMarkdownOutputBudget);
             case 'blockquote':
-                $quotedText = trim(static::normalizeMarkdown(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth)));
+                $quotedText = trim(static::normalizeMarkdown(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget)));
+                // every quote level adds its marker to every line it holds
+                $htmlMarkdownOutputBudget->chargeCharacters(2 * (substr_count($quotedText, "\n") + 1));
                 return $quotedText === '' ? '' : "\n\n> " . str_replace("\n", "\n> ", $quotedText) . "\n\n";
             case 'a':
-                return static::convertLink($domNode, $baseUrl, $listDepth, $nestingDepth);
+                return static::convertLink($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget);
             case 'ul':
             case 'ol':
-                return static::convertList($domNode, $baseUrl, $listDepth, $nestingDepth, $tagName === 'ol');
+                return static::convertList($domNode, $baseUrl, $listDepth, $nestingDepth, $tagName === 'ol', $htmlMarkdownOutputBudget);
             case 'li':
-                return "\n" . str_repeat('  ', $listDepth) . '- ' . trim(static::convertChildren($domNode, $baseUrl, $listDepth + 1, $nestingDepth)) . "\n";
+                $htmlMarkdownOutputBudget->chargeCharacters(2 * $listDepth);
+                return "\n" . str_repeat('  ', $listDepth) . '- ' . trim(static::convertChildren($domNode, $baseUrl, $listDepth + 1, $nestingDepth, $htmlMarkdownOutputBudget)) . "\n";
             case 'table':
-                return static::convertTable($domNode, $baseUrl, $nestingDepth);
+                return static::convertTable($domNode, $baseUrl, $nestingDepth, $htmlMarkdownOutputBudget);
             default:
-                $childrenMarkdown = static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth);
+                $childrenMarkdown = static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget);
                 return in_array($tagName, static::BLOCK_ELEMENTS, true) ? "\n\n" . $childrenMarkdown . "\n\n" : $childrenMarkdown;
         }
     }
 
-    protected static function convertPreformatted(DOMElement $preElement): string
+    protected static function convertPreformatted(DOMElement $preElement, HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget): string
     {
         $preformattedText = trim(static::findVisibleText($preElement), "\n");
         if (trim($preformattedText) === '') {
             return '';
         }
+        $htmlMarkdownOutputBudget->chargeMarkdown($preformattedText);
         // a fence longer than any backtick run inside, so the content cannot close it
         preg_match_all('/`+/', $preformattedText, $backtickRunMatches);
         $longestBacktickRun = max([0, ...array_map('strlen', $backtickRunMatches[0])]);
@@ -325,9 +370,14 @@ class HtmlMarkdownConverter
         return "\n\n" . $fence . "\n" . $preformattedText . "\n" . $fence . "\n\n";
     }
 
-    protected static function convertLink(DOMElement $linkElement, string $baseUrl, int $listDepth, int $nestingDepth): string
-    {
-        $linkText = static::collapseInline(static::convertChildren($linkElement, $baseUrl, $listDepth, $nestingDepth));
+    protected static function convertLink(
+        DOMElement $linkElement,
+        string $baseUrl,
+        int $listDepth,
+        int $nestingDepth,
+        HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget
+    ): string {
+        $linkText = static::collapseInline(static::convertChildren($linkElement, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget));
         if ($linkText === '') {
             return '';
         }
@@ -337,51 +387,76 @@ class HtmlMarkdownConverter
         }
         $escapedLinkText = str_replace(['\\', '[', ']'], ['\\\\', '\\[', '\\]'], $linkText);
         $escapedUrl = str_replace([' ', '(', ')', '<', '>', '"', '`'], ['%20', '%28', '%29', '%3C', '%3E', '%22', '%60'], $absoluteUrl);
+        // a short relative href becomes a long absolute target: the target is charged, not the href
+        $htmlMarkdownOutputBudget->chargeCharacters(strlen($escapedUrl) + 4);
         return '[' . $escapedLinkText . '](' . $escapedUrl . ')';
     }
 
-    protected static function convertList(DOMElement $listElement, string $baseUrl, int $listDepth, int $nestingDepth, bool $isOrdered): string
-    {
+    protected static function convertList(
+        DOMElement $listElement,
+        string $baseUrl,
+        int $listDepth,
+        int $nestingDepth,
+        bool $isOrdered,
+        HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget
+    ): string {
         $markdown = "\n";
         $itemNumber = 0;
         foreach ($listElement->childNodes as $childNode) {
+            if ($htmlMarkdownOutputBudget->isExhausted()) {
+                break;
+            }
             if (!$childNode instanceof DOMElement) {
                 continue;
             }
             if (strtolower($childNode->tagName) !== 'li') {
-                $markdown .= static::convertNode($childNode, $baseUrl, $listDepth, $nestingDepth + 1);
+                $markdown .= static::convertNode($childNode, $baseUrl, $listDepth, $nestingDepth + 1, $htmlMarkdownOutputBudget);
                 continue;
             }
             if (static::isHidden($childNode)) {
                 continue;
             }
-            $itemText = trim(static::normalizeMarkdown(static::convertChildren($childNode, $baseUrl, $listDepth + 1, $nestingDepth + 1)));
+            $itemText = trim(static::normalizeMarkdown(static::convertChildren($childNode, $baseUrl, $listDepth + 1, $nestingDepth + 1, $htmlMarkdownOutputBudget)));
             if ($itemText === '') {
                 continue;
             }
             $itemNumber++;
             $marker = $isOrdered ? $itemNumber . '.' : '-';
+            // the marker and the indent of every line of the item (a nested list is indented again at each level)
+            $htmlMarkdownOutputBudget->chargeCharacters(2 * $listDepth + strlen($marker) + 1 + substr_count($itemText, "\n") * 2 * ($listDepth + 1));
             $markdown .= str_repeat('  ', $listDepth) . $marker . ' ' . str_replace("\n", "\n" . str_repeat('  ', $listDepth + 1), $itemText) . "\n";
         }
         return $listDepth === 0 ? "\n" . $markdown . "\n" : $markdown;
     }
 
-    protected static function convertTable(DOMElement $tableElement, string $baseUrl, int $nestingDepth): string
+    protected static function convertTable(DOMElement $tableElement, string $baseUrl, int $nestingDepth, HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget): string
     {
         $tableRows = [];
         $domXPath = new DOMXPath($tableElement->ownerDocument);
         // the rows of this table, not of a table nested in one of its cells
         $rowNodes = $domXPath->query('./tr | ./thead/tr | ./tbody/tr | ./tfoot/tr', $tableElement);
         foreach ($rowNodes === false ? [] : $rowNodes as $rowNode) {
+            if ($htmlMarkdownOutputBudget->isExhausted()) {
+                break;
+            }
             if (!$rowNode instanceof DOMElement || static::isHidden($rowNode)) {
                 continue;
             }
+            if (count($tableRows) >= static::MAX_TABLE_ROWS) {
+                $htmlMarkdownOutputBudget->isTruncated = true;
+                break;
+            }
             $cellTexts = [];
             foreach ($rowNode->childNodes as $cellNode) {
-                if ($cellNode instanceof DOMElement && in_array(strtolower($cellNode->tagName), ['td', 'th'], true)) {
-                    $cellMarkdown = static::isHidden($cellNode) ? '' : static::convertChildren($cellNode, $baseUrl, 0, $nestingDepth + 2);
-                    $cellTexts[] = str_replace('|', '\\|', static::collapseInline($cellMarkdown));
+                if (!$cellNode instanceof DOMElement || !in_array(strtolower($cellNode->tagName), ['td', 'th'], true)) {
+                    continue;
                 }
+                if (count($cellTexts) >= static::MAX_TABLE_COLUMNS || $htmlMarkdownOutputBudget->isExhausted()) {
+                    $htmlMarkdownOutputBudget->isTruncated = true;
+                    break;
+                }
+                $cellMarkdown = static::isHidden($cellNode) ? '' : static::convertChildren($cellNode, $baseUrl, 0, $nestingDepth + 2, $htmlMarkdownOutputBudget);
+                $cellTexts[] = str_replace('|', '\\|', static::collapseInline($cellMarkdown));
             }
             if ($cellTexts !== [] && implode('', $cellTexts) !== '') {
                 $tableRows[] = $cellTexts;
@@ -390,9 +465,15 @@ class HtmlMarkdownConverter
         if ($tableRows === []) {
             return '';
         }
+        // at most MAX_TABLE_COLUMNS: the padding of a row is bounded before it is built, and charged line by line
         $columnCount = max(array_map('count', $tableRows));
         $lines = [];
         foreach ($tableRows as $rowIndex => $cellTexts) {
+            $paddedCellCount = $columnCount - count($cellTexts);
+            $htmlMarkdownOutputBudget->chargeCharacters(3 * $columnCount + 1 + 3 * $paddedCellCount + ($rowIndex === 0 ? 6 * $columnCount + 1 : 0));
+            if ($rowIndex > 0 && $htmlMarkdownOutputBudget->isExhausted()) {
+                break;
+            }
             $lines[] = '| ' . implode(' | ', array_pad($cellTexts, $columnCount, '')) . ' |';
             if ($rowIndex === 0) {
                 $lines[] = '|' . str_repeat(' --- |', $columnCount);

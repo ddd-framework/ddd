@@ -34,6 +34,12 @@ Notes on what applications must do after an upgrade. Every release is described 
   (main region, links absolute http(s) only, scripts / navigation / hidden elements dropped, HTML, markdown and depth
   caps, charset from the server or `<meta charset>`); `convertPlainTextToMarkdown()` for `text/plain`. Host steps:
   none; a package with its own HTML-to-markdown walk switches to it.
+- fix(untrusted, security): `HtmlMarkdownConverter` enforces its markdown cap while it builds the markdown
+  (`HtmlMarkdownOutputBudget`: text, link targets, indentation and table padding are charged, the walk stops once the
+  cap is spent) and keeps at most `MAX_TABLE_COLUMNS` (64) columns and `MAX_TABLE_ROWS` (1000) rows of a table.
+  Before, a table padded every row to its widest row and the whole markdown was built before the cut: 116 KB of HTML
+  (one 4000-cell row, 4000 one-cell rows) exhausted 96 MB with a cap of 100 characters; short relative links under a
+  long base URL amplified the same way. Host steps: none.
 - feat(database): `EntityManagerFactory::requireActiveScopeForProcess()` requires an active scope for every database
   access of the rest of the process, whatever `Base.Database.requireActiveScope` says (a multi-tenant process decides
   at boot, e.g. when its tenant file is present); one way, nothing switches it off. `isActiveScopeRequired()` answers

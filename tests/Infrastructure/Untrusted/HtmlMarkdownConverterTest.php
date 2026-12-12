@@ -141,6 +141,55 @@ class HtmlMarkdownConverterTest extends TestCase
         $this->assertStringNotContainsString('END', $htmlCut->markdown);
     }
 
+    public function testAWideTableAndManyRowsStayWithinTheMarkdownCap(): void
+    {
+        // one row of 4000 cells pads every following row to 4000 cells: quadratic before the cap was built in
+        $html = '<body><table><tr>' . str_repeat('<td>x</td>', 4000) . '</tr>' . str_repeat('<tr><td>y</td></tr>', 4000) . '</table></body>';
+
+        memory_reset_peak_usage();
+        $memoryBefore = memory_get_usage();
+        $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/', maxMarkdownCharacters: 100);
+        $peakGrowthBytes = memory_get_peak_usage() - $memoryBefore;
+
+        $this->assertTrue($htmlMarkdown->isTruncated);
+        $this->assertLessThanOrEqual(100, mb_strlen($htmlMarkdown->markdown));
+        $this->assertLessThan(24 * 1024 * 1024, $peakGrowthBytes, 'the markdown is never built beyond its cap');
+    }
+
+    public function testATableKeepsAtMostItsColumnAndRowLimits(): void
+    {
+        $columnCount = HtmlMarkdownConverter::MAX_TABLE_COLUMNS + 10;
+        $rowCount = HtmlMarkdownConverter::MAX_TABLE_ROWS + 10;
+        $html = '<body><table>' . str_repeat('<tr>' . str_repeat('<td>c</td>', $columnCount) . '</tr>', $rowCount) . '</table></body>';
+
+        $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/', maxMarkdownCharacters: 10000000);
+
+        $this->assertTrue($htmlMarkdown->isTruncated);
+        $tableLines = explode("\n", $htmlMarkdown->markdown);
+        $this->assertCount(HtmlMarkdownConverter::MAX_TABLE_ROWS + 1, $tableLines, 'the rows and the separator line');
+        $this->assertSame(HtmlMarkdownConverter::MAX_TABLE_COLUMNS, substr_count($tableLines[0], '| c'));
+    }
+
+    public function testShortRelativeLinksAndDeepListsStayWithinTheMarkdownCap(): void
+    {
+        $longBaseUrl = 'https://example.com/' . str_repeat('segment/', 200);
+        $linksHtml = '<body><p>' . str_repeat('<a href="a">x</a>', 20000) . '</p></body>';
+        memory_reset_peak_usage();
+        $memoryBefore = memory_get_usage();
+        $linksMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($linksHtml, $longBaseUrl, maxMarkdownCharacters: 5000);
+        $this->assertLessThan(24 * 1024 * 1024, memory_get_peak_usage() - $memoryBefore, 'a 17-byte link is not 1600 characters of markdown 20000 times');
+        $this->assertTrue($linksMarkdown->isTruncated);
+        $this->assertLessThanOrEqual(5000, mb_strlen($linksMarkdown->markdown));
+
+        $depth = 40;
+        $listsHtml = '<body>' . str_repeat('<ul><li>', $depth) . str_repeat('<br>z', 20000) . str_repeat('</li></ul>', $depth) . '</body>';
+        memory_reset_peak_usage();
+        $memoryBefore = memory_get_usage();
+        $listsMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($listsHtml, 'https://example.com/', maxMarkdownCharacters: 5000);
+        $this->assertLessThanOrEqual(5000, mb_strlen($listsMarkdown->markdown));
+        $this->assertLessThan(24 * 1024 * 1024, memory_get_peak_usage() - $memoryBefore);
+    }
+
     public function testTheCharsetIsHonoured(): void
     {
         $latin1Html = "<html><head><title>Gr\xFC\xDFe</title></head><body><p>K\xE4se</p></body></html>";
