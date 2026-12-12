@@ -22,8 +22,9 @@ use Throwable;
  * and an application entry of the same name replaces them. A driver reads its own keys with {@see self::getOption()}.
  *
  * A store is configured when it has a registered driver and the driver's settings are usable
- * ({@see self::getNotConfiguredReason()}): an s3 store needs both keys, or `'credentials' => 'ambient'` to use the
- * credential chain of the host on purpose. A store that is not
+ * ({@see self::getNotConfiguredReason()}): an s3 store needs a bucket and both keys, or `'credentials' => 'ambient'`
+ * to use the credential chain of the host on purpose; a filesystem store needs its directory (`_DIR` or `path`). A
+ * store that is not
  * configured gets null from {@see \DDD\Infrastructure\Services\ObjectStorageService} and its consumers degrade; a
  * driver name that is not registered is an error.
  */
@@ -270,6 +271,20 @@ class ObjectStorageSettings extends ValueObject
                 $this->driver,
                 $this->driverClass,
                 ObjectStorageDriver::class
+            );
+        }
+        if (is_a($this->driverClass, FilesystemObjectStorage::class, true) && ($this->path === null || trim($this->path) === '')) {
+            return sprintf(
+                'Object storage "%s": the filesystem driver has no directory: set %s (or `path` in the store\'s config)',
+                $this->name,
+                static::getEnvName($this->name, self::SETTING_PATH)
+            );
+        }
+        if (is_a($this->driverClass, S3CompatibleObjectStorage::class, true) && ($this->bucket === null || trim($this->bucket) === '')) {
+            return sprintf(
+                'Object storage "%s": the s3 driver has no bucket: set %s (or `bucket` in the store\'s config)',
+                $this->name,
+                static::getEnvName($this->name, self::SETTING_BUCKET)
             );
         }
         if (is_a($this->driverClass, S3CompatibleObjectStorage::class, true) && !$this->usesAmbientCredentials()

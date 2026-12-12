@@ -2,6 +2,14 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- fix(storage): a `filesystem` store without its directory (`PLATFORM_STORAGE_<NAME>_DIR` or `path`) and an `s3` store
+  without a bucket (`PLATFORM_STORAGE_<NAME>_BUCKET` or `bucket`) are no longer configured:
+  `ObjectStorageSettings::getNotConfiguredReason()` names the missing variable, `ObjectStorageService` answers null
+  (and logs the reason once) instead of throwing at first use. `credentials: ambient` is unchanged. Host steps: none; a
+  consumer that relied on the throw now gets null like for any store that is not configured.
+
 ## 4.1.0
 
 - feat(database): database scopes for processes that serve several databases (one per tenant).

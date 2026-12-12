@@ -171,6 +171,41 @@ class ObjectStorageDriversTest extends TestCase
         self::assertStringStartsWith('warning Object storage "media": the s3 driver has no credentials', $objectStorageService->recordingLogger->loggedLines[0]);
     }
 
+    public function testFilesystemWithoutDirectoryIsNotConfiguredAndSaysWhy(): void
+    {
+        FixtureConfigObjectStorageSettings::$committedObjectStorageConfig = [
+            'stores' => ['uploads' => ['driver' => 'filesystem']],
+        ];
+        $objectStorageService = new FixtureConfigObjectStorageService();
+
+        self::assertFalse($objectStorageService->isObjectStorageConfigured('uploads'));
+        $notConfiguredReason = (string)$objectStorageService->getObjectStorageNotConfiguredReason('uploads');
+        self::assertStringContainsString('the filesystem driver has no directory', $notConfiguredReason);
+        self::assertStringContainsString('PLATFORM_STORAGE_UPLOADS_DIR', $notConfiguredReason);
+        self::assertNull($objectStorageService->getObjectStorage('uploads'), 'null, not a throw at first use');
+        self::assertNull($objectStorageService->getBasicObjectStorage('uploads'));
+        self::assertCount(1, $objectStorageService->recordingLogger->loggedLines);
+
+        $rootDirectory = sys_get_temp_dir() . '/ddd-object-storage-dir-' . bin2hex(random_bytes(4));
+        $this->setEnv('uploads', ObjectStorageSettings::SETTING_PATH, $rootDirectory);
+        self::assertTrue((new FixtureConfigObjectStorageService())->isObjectStorageConfigured('uploads'), 'the directory from the environment configures it');
+    }
+
+    public function testS3WithoutBucketIsNotConfiguredAndSaysWhy(): void
+    {
+        FixtureConfigObjectStorageSettings::$committedObjectStorageConfig = [
+            'stores' => ['media' => ['driver' => 's3', 'credentials' => 'ambient']],
+        ];
+        $objectStorageService = new FixtureConfigObjectStorageService();
+
+        self::assertFalse($objectStorageService->isObjectStorageConfigured('media'));
+        self::assertStringContainsString('PLATFORM_STORAGE_MEDIA_BUCKET', (string)$objectStorageService->getObjectStorageNotConfiguredReason('media'));
+        self::assertNull($objectStorageService->getObjectStorage('media'));
+
+        $this->setEnv('media', ObjectStorageSettings::SETTING_BUCKET, 'host-bucket');
+        self::assertTrue((new FixtureConfigObjectStorageService())->isObjectStorageConfigured('media'), 'ambient credentials and a bucket suffice');
+    }
+
     public function testS3WithKeysIsConfigured(): void
     {
         FixtureConfigObjectStorageSettings::$committedObjectStorageConfig = [

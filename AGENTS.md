@@ -809,7 +809,8 @@ $pictureStorage = $objectStorageService->getBasicObjectStorage('pictures');    /
 // drivers s3 (any S3-compatible service, needs async-aws/s3) and filesystem; an app driver is a class implementing
 // ObjectStorageDriver (static fromSettings()) registered in 'drivers' => ['<name>' => Class::class] — config, no
 // service subclass; its own keys via $settings->getOption('gatewayUrl'). s3 without both keys = not configured unless
-// 'credentials' => 'ambient' (host credential chain on purpose). Details: ddd-service-specialist › Object Storage.
+// 'credentials' => 'ambient' (host credential chain on purpose); s3 without a bucket, filesystem without _DIR = not
+// configured. Details: ddd-service-specialist › Object Storage.
 // Through the backend only (no presigned URL for clients): StreamingObjectStorage (readObjectChunks with a byte range,
 // putObjectFromStream, uploadPartFromStream, listMultipartUploads) + ObjectStorageStreamResponseDto (Range/206, ETag/304).
 ```

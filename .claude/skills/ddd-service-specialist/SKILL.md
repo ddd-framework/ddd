@@ -1072,6 +1072,9 @@ A store per tenant, from settings the caller holds (not cached under a name):
   host's credentials (IAM role, web identity, profile) declares it: `'credentials' => 'ambient'`. Hetzner: endpoint
   `https://<location>.your-objectstorage.com`, region = location; R2: region `auto`; MinIO / SeaweedFS: `pathStyle: true`;
   AWS: no endpoint.
+- **Required platform values:** an s3 store without a bucket (`PLATFORM_STORAGE_<NAME>_BUCKET` or `bucket`) and a
+  filesystem store without a directory (`PLATFORM_STORAGE_<NAME>_DIR` or `path`) are NOT configured either: null and
+  a reason naming the variable, never a throw at first use.
 - **Consumers:** the issues log reads source maps from the store `sourcemaps` (`ddd-issues-log-specialist`); uploads,
   exports and PDFs get a store each or share one with key prefixes.
 - **Tests:** `tests/Infrastructure/ObjectStorage/ObjectStorageContractTestCase` — one subclass per adapter; the S3 run
