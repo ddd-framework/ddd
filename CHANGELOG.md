@@ -13,6 +13,10 @@ Notes on what applications must do after an upgrade. Every release is described 
   value null (the skill `ddd-standards` said "null removes"). A map whose keys differ per stage (e.g.
   `Common.Issues.queryEnvironments`) is built whole in each stage file or replaced whole in the application's own base
   file.
+- docs(issues, workers): several hosts of one stage on one database — each host lists only its own environment in
+  `Common.Issues.queryEnvironments` (a run walks every configured environment), and exactly one host enables
+  `Common.Workers.enabled`; a stage file may derive either value from a platform value such as
+  `PLATFORM_LOGGING_WORKSPACE`. No behaviour change.
 
 ## 4.1.0
 

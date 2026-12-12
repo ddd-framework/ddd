@@ -540,6 +540,26 @@ the **explosion guard** (counted and messaged per environment). An environment w
 and the run goes on with the others. One hash in two environments is two groups: resolving it in prod leaves testing
 open.
 
+**Several hosts of one stage on one database** (e.g. two dev workspaces with `APP_STAGE=dev` on a shared database):
+a setting cannot differ per host (config files are per stage), and the registry tables and job states are shared.
+Each run of `IssuesRegistryJobService::run()` walks EVERY configured environment, so a host whose `queryEnvironments`
+lists all environments syncs, counts and alerts the others' events too; the database lock `ddd_issues_registry_job`
+is shared, so a run that finds another host's run holding it is skipped (`another run holds the lock`). Rule: each
+host lists only its own environment. The stage file builds the map from a platform value the host already has —
+no new env variable for the setting:
+
+```php
+// config/app/@stages/dev/Common/Issues.php
+use DDD\Infrastructure\Libs\Config;
+
+$workspace = (string)(Config::getEnv('PLATFORM_LOGGING_WORKSPACE') ?: 'dev');
+return ['queryEnvironments' => [$workspace => sprintf('{project="shop", workspace="%s"}', $workspace)]];
+```
+
+Build the map in the stage file only, not in the base file: a stage file merges over a base map and cannot remove
+its keys (`ddd-standards` › `references/settings-and-secrets.md` › "The stage layer"). Without `queryEnvironments`
+all hosts of the stage share the one environment named after `APP_STAGE` with the same `querySelector`.
+
 From a release before environments: with one environment the job adopts the `default` job state (no new seed period)
 and the groups and issues without environment. With several, rows without environment stay as they are.
 

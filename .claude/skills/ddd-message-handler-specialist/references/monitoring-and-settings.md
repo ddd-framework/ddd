@@ -53,7 +53,17 @@ Off by default. Console commands: [console-for-agents.md](console-for-agents.md)
 
 **One monitoring per database.** An environment that shares its database with another one (a test stage on the
 production database) keeps the monitoring off: its workers and samples would mix into the other environment's
-numbers.
+numbers. The same holds for several hosts of one stage on one database (e.g. dev workspaces): `enabled` is a setting
+and cannot differ per host, so with it on every host's workers write the same `Worker*` tables — statistics and
+samples are keyed by transport name, not by host, and the hosts' numbers add up. Exactly one host enables the
+monitoring; its stage file derives the flag from a platform value the host already has (no new env variable):
+
+```php
+// config/app/@stages/dev/Common/Workers.php
+use DDD\Infrastructure\Libs\Config;
+
+return ['enabled' => Config::getEnv('PLATFORM_LOGGING_WORKSPACE') === 'alpha'];
+```
 
 No handler changes: a middleware on every bus measures each consumed message, an event subscriber follows the worker.
 Opt out for a whole app (nothing is registered): container parameter `ddd.messenger.worker_monitoring: false`.

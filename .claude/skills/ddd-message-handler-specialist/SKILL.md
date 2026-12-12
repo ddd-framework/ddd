@@ -38,7 +38,8 @@ write or run anything.
 - **A worker that switches database scopes** (one database per tenant) gets a fail-closed reset on every switch
   (`WorkerStateReset`; a failed part stops the job), and runs without the worker monitoring.
 - **The monitoring is off by default** (`Common.Workers` `enabled`) and needs its four tables and
-  the sampler every minute.
+  the sampler every minute. One monitoring per database: of several hosts sharing one database, exactly one enables
+  it (`references/monitoring-and-settings.md`).
 - Never `private`; services from the container, never cached in a property.
 
 ## Task or symptom → reference
