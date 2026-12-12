@@ -7,6 +7,7 @@ namespace DDD\Tests\Infrastructure\Untrusted;
 use DDD\Infrastructure\Untrusted\HtmlMarkdownConverter;
 use DDD\Tests\Infrastructure\Untrusted\Fixtures\ConverterMarkdownChecker;
 use DDD\Tests\Infrastructure\Untrusted\Fixtures\FailingRegularExpressionHtmlMarkdownConverter;
+use DDD\Tests\Infrastructure\Untrusted\Fixtures\OverNestingHtmlMarkdownConverter;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -296,11 +297,120 @@ class HtmlMarkdownConverterHostileInputTest extends TestCase
         foreach ($htmlPages as $pageName => $html) {
             $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/');
             $this->assertStringStartsWith('before', $htmlMarkdown->markdown, $pageName);
+            // `</b>` never closes the `<div>` above it (as in browsers): `after` may stay inside the bold elements
             $this->assertStringContainsString('deep text', $htmlMarkdown->markdown, $pageName);
-            $this->assertStringEndsWith('after', $htmlMarkdown->markdown, $pageName);
+            $this->assertStringEndsWith('after', rtrim($htmlMarkdown->markdown, '*'), $pageName);
+            $this->assertFalse($htmlMarkdown->isTruncated, $pageName);
         }
         $unclosedListItems = HtmlMarkdownConverter::convertHtmlToMarkdown('<body><ul>' . str_repeat('<li>item', 400) . '</ul>', 'https://example.com/');
         $this->assertSame(400, substr_count($unclosedListItems->markdown, '- item'));
+    }
+
+    /**
+     * @return string[][] pages with a stray or crossed end tag the parser and browsers ignore: [page with it, same page
+     *                    without the stray end tag]
+     */
+    public static function provideStrayEndTagPages(): array
+    {
+        $paragraph = static fn(string $word): string => '<p>' . trim(str_repeat($word . ' ', 12)) . '.</p>';
+        return [
+            'unclosed anchor wrapper, stray </a> in main' => [
+                '<body><a name="top"><div id="wrap"><main><h1>Article</h1>' . $paragraph('alpha') . $paragraph('beta') . $paragraph('gamma')
+                . '<p>See <a href="/x">this</a></a> page.</p>' . $paragraph('delta') . $paragraph('epsilon') . $paragraph('zeta') . '</main></div></body>',
+                '<body><a name="top"><div id="wrap"><main><h1>Article</h1>' . $paragraph('alpha') . $paragraph('beta') . $paragraph('gamma')
+                . '<p>See <a href="/x">this</a> page.</p>' . $paragraph('delta') . $paragraph('epsilon') . $paragraph('zeta') . '</main></div></body>',
+            ],
+            'unclosed span wrapper, stray </span> in article' => [
+                '<body><span class="page"><div id="wrap"><article><h1>Article</h1>' . $paragraph('alpha') . $paragraph('beta') . $paragraph('gamma')
+                . '<p><span>note</span></span> text</p>' . $paragraph('delta') . $paragraph('epsilon') . '</article></div></body>',
+                '<body><span class="page"><div id="wrap"><article><h1>Article</h1>' . $paragraph('alpha') . $paragraph('beta') . $paragraph('gamma')
+                . '<p><span>note</span> text</p>' . $paragraph('delta') . $paragraph('epsilon') . '</article></div></body>',
+            ],
+            'paragraph end tag inside a cell' => [
+                '<body><p>intro<table><tr><td>a</p></td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>',
+                '<body><p>intro<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>',
+            ],
+            'font and center table layout, stray </font>' => [
+                '<body><font face="x"><center><table><tr><td>menu</td><td><table><tr><th>Name</th><th>Price</th></tr><tr><td>A <font color=red>new</font></font></td>'
+                . '<td>1</td></tr><tr><td>B</td><td>2</td></tr><tr><td>C</td><td>3</td></tr></table></td></tr></table></center></body>',
+                '<body><font face="x"><center><table><tr><td>menu</td><td><table><tr><th>Name</th><th>Price</th></tr><tr><td>A <font color=red>new</font></td>'
+                . '<td>1</td></tr><tr><td>B</td><td>2</td></tr><tr><td>C</td><td>3</td></tr></table></td></tr></table></center></body>',
+            ],
+        ];
+    }
+
+    /**
+     * @dataProvider provideStrayEndTagPages
+     */
+    public function testAnEndTagNeverClosesAnElementOfHigherEndPriority(string $htmlWithStrayEndTag, string $htmlWithoutStrayEndTag): void
+    {
+        $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($htmlWithStrayEndTag, 'https://example.com/');
+        $this->assertSame(HtmlMarkdownConverter::convertHtmlToMarkdown($htmlWithoutStrayEndTag, 'https://example.com/')->markdown, $htmlMarkdown->markdown);
+        $this->assertFalse($htmlMarkdown->isTruncated);
+    }
+
+    public function testEndTagsBlockedAtTheNestingCapStayLinear(): void
+    {
+        $html = '<x-a><div>' . str_repeat('<span>', HtmlMarkdownConverter::MAX_PARSER_NESTING_DEPTH - 2) . str_repeat('</x-a>', 99700) . 'end';
+        $startTime = microtime(true);
+        $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/');
+        $this->assertLessThan(1.0, microtime(true) - $startTime);
+        $this->assertStringContainsString('end', $htmlMarkdown->markdown);
+    }
+
+    public function testDocumentElementsInsideOpenElementsCannotDefeatTheNestingCap(): void
+    {
+        $htmlPages = [
+            'body below sections' => '<title>t</title>' . str_repeat('<section>', 60) . '<body><p>start</p>' . str_repeat('</section>', 60)
+                . str_repeat('<div>', 200) . 'deep text',
+            'body after its end tag' => '<body><p>start</p></body>' . str_repeat('<section>', 60) . '<body>' . str_repeat('</section>', 60)
+                . str_repeat('<div>', 200) . 'deep text',
+            'frameset with content' => '<frameset><p>start</p>' . str_repeat('<section>', 60) . str_repeat('</section>', 60)
+                . str_repeat('<div>', 200) . 'deep text',
+        ];
+        foreach ($htmlPages as $pageName => $html) {
+            $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/');
+            $this->assertStringStartsWith('start', $htmlMarkdown->markdown, $pageName);
+            $this->assertStringEndsWith('deep text', $htmlMarkdown->markdown, $pageName);
+        }
+        $this->assertSame(
+            "before\n\nafter",
+            HtmlMarkdownConverter::convertHtmlToMarkdown('<html><body><p>before</p></body></html><p>after', 'https://example.com/')->markdown
+        );
+    }
+
+    public function testAPageTheParserDidNotReadToItsEndIsMarkedTruncated(): void
+    {
+        $htmlMarkdown = OverNestingHtmlMarkdownConverter::convertHtmlToMarkdown('<p>ignored</p>', 'https://example.com/');
+        $this->assertStringStartsWith('start', $htmlMarkdown->markdown);
+        $this->assertTrue($htmlMarkdown->isTruncated);
+        $this->assertFalse(HtmlMarkdownConverter::convertHtmlToMarkdown('<p>complete</p>', 'https://example.com/')->isTruncated);
+    }
+
+    public function testTagsLeftOutPastTheNestingCapKeepTheTextApart(): void
+    {
+        $html = '<body>' . str_repeat('<div>', HtmlMarkdownConverter::MAX_PARSER_NESTING_DEPTH + 5) . '<p>deep text</p><p>tail</p>';
+        $this->assertSame('deep text tail', HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/')->markdown);
+    }
+
+    public function testAPageWithoutBodyTagKeepsItsContent(): void
+    {
+        $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown(
+            '<!DOCTYPE html><title>T</title><main><h1>Head</h1><p>Hello world</p></main>',
+            'https://example.com/'
+        );
+        $this->assertSame('T', $htmlMarkdown->title);
+        $this->assertSame("# Head\n\nHello world", $htmlMarkdown->markdown);
+    }
+
+    public function testTextAfterEmptyHtml5ElementsIsKept(): void
+    {
+        $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown(
+            '<body><div>before <embed src="x.swf"> after embed</div><p>a<wbr>b</p>'
+            . '<video><source src="v.mp4"><track src="t.vtt"></video><p>after media</p>',
+            'https://example.com/'
+        );
+        $this->assertSame("before after embed\n\nab\n\nafter media", $htmlMarkdown->markdown);
     }
 
     public function testGfmAutolinksSwallowNoEscapeAndReachNoOtherScheme(): void

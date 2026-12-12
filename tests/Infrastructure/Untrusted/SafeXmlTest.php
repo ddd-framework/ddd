@@ -85,8 +85,20 @@ class SafeXmlTest extends TestCase
     {
         $domDocument = SafeXml::loadHtml("<body><p>bad \xC3 byte</p><p>Käse</p>");
 
-        $this->assertSame("bad ? byte", $domDocument->getElementsByTagName('p')->item(0)?->textContent);
+        $this->assertSame("bad \u{FFFD} byte", $domDocument->getElementsByTagName('p')->item(0)?->textContent);
         $this->assertSame('Käse', $domDocument->getElementsByTagName('p')->item(1)?->textContent);
+    }
+
+    public function testTheReplacementLeavesTheCallersSubstituteCharacter(): void
+    {
+        $previousSubstituteCharacter = mb_substitute_character();
+        mb_substitute_character('none');
+        try {
+            $this->assertSame("a\u{FFFD}b", SafeXml::loadHtml("<body><p>a\xFFb</p>")->getElementsByTagName('p')->item(0)?->textContent);
+            $this->assertSame('none', mb_substitute_character());
+        } finally {
+            mb_substitute_character($previousSubstituteCharacter);
+        }
     }
 
     public function testXmlKeepsItsGuarantees(): void

@@ -169,6 +169,17 @@ Notes on what applications must do after an upgrade. Every release is described 
   The meta refresh scan of `GuardedHttpFetchService` converts the page from the answer's charset, else its `<meta
   charset>` (text encodings only), and requests a non-ASCII target percent-encoded: a Windows-1251 page refreshing to
   `/страница` was followed as mojibake. Host steps: none.
+- fix(untrusted): the nesting `HtmlMarkdownConverter` hands to the parser follows libxml and browsers again. An end
+  tag is dropped when an element of higher end priority is open above its own (`div` 150, `td` / `th` 160, `tr` 170,
+  `thead` / `tbody` / `tfoot` 180, `table` 190, others 100): a stray `</a>` or `</span>` closed the surrounding
+  `<main>` or table and lost the rest of the article silently. `<html>`, `<head>`, `<body>` are written only while no
+  element is open and their end tags never (content after `</body>` stays in the body), `<frameset>` never
+  (`HtmlMarkdownConverter::DROPPED_ELEMENTS`): an open `body` deep in libxml's stack let a page past the nesting cap.
+  A page without `<body>` gets one before its first content tag (`<title>T</title><main>…` converted to nothing);
+  `embed`, `source`, `track`, `wbr`, `keygen` are written empty (text after `<embed>` was swallowed); a block tag left
+  out past the nesting cap leaves a line end (`deep texttail`). A page the parser did not read to its end (an end
+  marker missing from the DOM) is marked `isTruncated`. `SafeXml::loadHtml()` replaces invalid UTF-8 by U+FFFD (was
+  `?`, the default substitute character; the caller's setting is restored). Host steps: none.
 - fix(database): the direct connection of `PostgresLockService` carries `ScopeConnectGuardMiddleware` like the scope's
   pooled connection: while an active scope is required it never connects for a scope key that is not the active one.
   The middleware's documentation states its limit: only a connect is refused; a connection still connected across a

@@ -40,7 +40,7 @@ dimensions).
 | decode an image | `RasterImageDecoder::readBlob($bytes)` / `readFirstFrameOfFile($path)`; `probe($bytes)` → `RasterImageInfo` (width, height, mimeType from the bytes); `detectFormat()` / `isAllowed()`; encode with `setOutputFormat($imagick, 'jpg')` (upper-case coder name) | `new Imagick()` + `readImageBlob()` (the magic bytes pick the coder: PostScript runs Ghostscript) |
 | fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds, $followMetaRefresh, $crossOriginRequestHeaderNames)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `charset`, `refusalReason`); several at once: `fetchMultiple($urls, …, $maxConcurrency)` → `GuardedHttpFetchResults`; the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
 | a fetched HTML page as text for a model | `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown` (`title`, `markdown`, `isTruncated`); `convertPlainTextToMarkdown()`; below | an own DOM walk, a third-party HTML parser, `strip_tags()` |
-| parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` (reads UTF-8 whatever the page declares, `SafeXml::HTML_PARSE_IGNORE_ENCODING`: convert first with `HtmlMarkdownConverter::convertToUtf8()`; invalid UTF-8 is replaced, never read as Latin-1) / `createReader()`; no libxml error is collected or reported (`SafeXml::LIBXML_SILENT_FLAGS`, internal error list off during the parse) | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()`, `libxml_use_internal_errors(true)` around a parse of foreign bytes (every error kept in memory) |
+| parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` (reads UTF-8 whatever the page declares, `SafeXml::HTML_PARSE_IGNORE_ENCODING`: convert first with `HtmlMarkdownConverter::convertToUtf8()`; invalid UTF-8 is replaced by U+FFFD, never read as Latin-1) / `createReader()`; no libxml error is collected or reported (`SafeXml::LIBXML_SILENT_FLAGS`, internal error list off during the parse) | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()`, `libxml_use_internal_errors(true)` around a parse of foreign bytes (every error kept in memory) |
 | a path from a request | `ContainedPath::resolveExistingFile($root, $relative, ['svg'])` / `resolveNewFile()` | `file_get_contents($root . $requestDto->path)` |
 | run a converter / scanner | `IsolatedProcess::create($binary, $arguments, $workingDirectory, $timeout)` + `createWorkingDirectory()` / `removeWorkingDirectory()` | `exec()`, `shell_exec()`, `Process::fromShellCommandline()`, foreign names on a command line |
 | run a converter without network, other processes or host files (Linux) | `IsolatedProcess::createSandboxed($binary, $arguments, $workingDirectory, $isolatedSandboxSettings)` → `IsolatedSandboxProcess` (bubblewrap; below) | a converter of a shared worker on the host's network |
@@ -153,10 +153,15 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   count is exactly what the parser sees, whatever its own lexing (before, `<!-- <x a=" -->` hid every later attribute
   from the count: 208 s, 203 MB). A tag or attribute name longer than `HtmlMarkdownConverter::MAX_MARKUP_NAME_BYTES`
   (64) drops the tag or the attribute (libxml reads 100 characters of a name and parses the rest as further, uncounted
-  attributes). The nesting the parser gets is balanced (an end tag closes the elements above its own, an unclosed list
-  item, cell, row or paragraph is closed by its next sibling, `HtmlMarkdownConverter::VOID_ELEMENTS` stay empty), and
-  past `HtmlMarkdownConverter::MAX_PARSER_NESTING_DEPTH` (200) open elements start tags are left out with their text
-  kept: libxml ends the whole page silently at 256. Entities are never expanded (`&secret;` stays text).
+  attributes). The nesting the parser gets is balanced as libxml and browsers read it (an end tag closes the elements
+  above its own, unless one of them has a higher end priority — `div`, cells, rows, table sections, `table` —: a stray
+  `</a>` never closes a `<main>` or a table; an unclosed list item, cell, row or paragraph is closed by its next
+  sibling; `HtmlMarkdownConverter::VOID_ELEMENTS` stay empty, `embed`, `source`, `track`, `wbr` are written empty;
+  `<html>`, `<head>`, `<body>` only while no element is open, their end tags and `<frameset>` never; a page without
+  `<body>` gets one before its first content tag), and past `HtmlMarkdownConverter::MAX_PARSER_NESTING_DEPTH` (200)
+  open elements start tags are left out with their text kept (a block tag leaves a line end): libxml ends the whole
+  page silently at 256. A page the parser did not read to its end (an end marker appended to its HTML is missing) is
+  marked `isTruncated`. Entities are never expanded (`&secret;` stays text).
 - Charset: the given one (the server's), else a `<meta charset>` in the first
   `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES` (`HtmlMarkdownConverter::findDeclaredCharsetOfHtml()`, a forward scan),
   else UTF-8; the parser then reads the converted UTF-8 and ignores every declaration (`<meta>` dropped,

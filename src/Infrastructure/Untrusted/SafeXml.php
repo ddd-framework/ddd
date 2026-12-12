@@ -82,7 +82,14 @@ class SafeXml
         if (strlen($html) > $maxBytes) {
             throw new UntrustedContentException(sprintf('The HTML document is larger than %d bytes.', $maxBytes));
         }
-        $html = mb_scrub($html, 'UTF-8');
+        // mb_scrub() writes the substitute character, `?` by default: U+FFFD while it runs, the caller's setting after
+        $previousSubstituteCharacter = mb_substitute_character();
+        mb_substitute_character(0xFFFD);
+        try {
+            $html = mb_scrub($html, 'UTF-8');
+        } finally {
+            mb_substitute_character($previousSubstituteCharacter);
+        }
         $domDocument = new DOMDocument();
         static::runWithoutCollectingErrors(
             static fn(): bool => $domDocument->loadHTML(

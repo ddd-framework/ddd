@@ -96,8 +96,44 @@ class HtmlMarkdownConverter
     /** @var int Innermost open elements searched for an implied end (bounds the work per tag) */
     protected const int IMPLIED_END_SEARCH_DEPTH = 16;
 
-    /** @var string[] Elements the parser keeps once (a second start tag adds nothing): not counted as nesting */
+    /**
+     * @var string[] Elements the parser keeps once (a second start tag adds nothing): not counted as nesting, written
+     *               only while no element is open (below an open `body` the parser ignores every end tag, so it would
+     *               keep elements open that the balancer closed)
+     */
     protected const array DOCUMENT_ELEMENTS = ['html', 'head', 'body'];
+
+    /**
+     * @var string[] Elements written before the first `<body>` without implying it; the first start tag of any other
+     *               element gets a `<body>` written before it when the page has none (the parser would keep an element
+     *               it does not know, `<main>`, inside `<head>`)
+     */
+    protected const array HEAD_ELEMENTS = ['html', 'head', 'title', 'base', 'link', 'basefont'];
+
+    /**
+     * @var string[] Elements without content in HTML5 that the parser does not know as void: written as a start and an
+     *               end tag, never kept open, their end tags dropped (the parser would keep `<embed>` open and take
+     *               the text after it as its content)
+     */
+    protected const array EMPTY_WRITTEN_ELEMENTS = ['embed', 'source', 'track', 'wbr', 'keygen'];
+
+    /**
+     * @var array<string, int> End priorities of the parser (and of browsers): an end tag is ignored when an element
+     *                         open above its own has a higher priority (a stray `</a>` never closes a `div` or a cell);
+     *                         an element not listed has DEFAULT_END_TAG_PRIORITY
+     */
+    protected const array END_TAG_PRIORITIES = [
+        'div' => 150, 'td' => 160, 'th' => 160, 'tr' => 170, 'thead' => 180, 'tbody' => 180, 'tfoot' => 180, 'table' => 190,
+    ];
+
+    /** @var int End priority of an element not in END_TAG_PRIORITIES */
+    protected const int DEFAULT_END_TAG_PRIORITY = 100;
+
+    /**
+     * @var string Name of the element appended to the parser's HTML to see whether the parser read the page to its
+     *             end (a name with `_`, which no tag of the page can carry: the rewrite drops such names)
+     */
+    protected const string END_OF_PAGE_MARKER_ELEMENT = 'ddd_end_of_page';
 
     /** @var int Characters of markdown at most; longer markdown is cut */
     public const int DEFAULT_MAX_MARKDOWN_CHARACTERS = 100000;
@@ -124,10 +160,11 @@ class HtmlMarkdownConverter
     public const array DROPPED_RAW_TEXT_ELEMENTS = ['script', 'style', 'textarea', 'iframe', 'noembed', 'noframes'];
 
     /**
-     * @var string[] Elements whose tag never reaches the parser: a `<meta>` could make it switch the charset, and the
-     *               converter reads nothing of it
+     * @var string[] Elements whose tag never reaches the parser (their content does): a `<meta>` could make it switch
+     *               the charset, and the converter reads nothing of it; a `<frameset>` makes the parser keep elements
+     *               open that the balancer closed
      */
-    public const array DROPPED_ELEMENTS = ['meta'];
+    public const array DROPPED_ELEMENTS = ['meta', 'frameset'];
 
     /**
      * @var string The entity the converter writes after an `@` in text: a zero-width space, so no GFM renderer makes an
@@ -258,8 +295,13 @@ class HtmlMarkdownConverter
         }
         $html = static::convertToUtf8($html, $charset ?? static::findDeclaredCharsetOfHtml($html));
         // the parser gets tags and text only, within the markup caps; no `<meta>` that could switch its charset
-        $parserHtml = static::rewriteHtmlForParser($html, $htmlMarkdown);
+        $parserHtml = static::rewriteHtmlForParser($html, $htmlMarkdown)
+            . '<' . static::END_OF_PAGE_MARKER_ELEMENT . '></' . static::END_OF_PAGE_MARKER_ELEMENT . '>';
         $domDocument = SafeXml::loadHtml($parserHtml, max($maxHtmlBytes, strlen($parserHtml)));
+        // a parser that stopped early (nesting it ends the page at) has no marker: the page is not complete
+        if (!static::removeEndOfPageMarker($domDocument)) {
+            $htmlMarkdown->isTruncated = true;
+        }
         $htmlMarkdown->title = static::findTitle($domDocument);
         $linkBaseUrl = static::findLinkBaseUrl($domDocument, $baseUrl);
         $contentRoot = static::findContentRoot($domDocument);
@@ -573,11 +615,15 @@ class HtmlMarkdownConverter
      *   the rest text;
      * - a tag name or attribute name longer than MAX_MARKUP_NAME_BYTES drops the tag or the attribute (the parser would
      *   read the rest of a long name as further attributes);
-     * - the nesting is balanced: an end tag closes the open elements above its element (each written as an end tag),
-     *   an end tag of no open element is written as it was (the parser ignores it or writes an empty element), a
-     *   start tag of IMPLIED_END_TAGS closes an unclosed sibling; past MAX_PARSER_NESTING_DEPTH open elements a start
-     *   tag is left out with its end tag, its text stays (the parser keeps at most what is written open, and stops the
-     *   whole page at 256);
+     * - the nesting is balanced: an end tag closes the open elements above its element (each written as an end tag)
+     *   unless one of them has a higher END_TAG_PRIORITIES (then the end tag is dropped, as the parser and browsers
+     *   ignore it), an end tag of no open element is written as it was (the parser ignores it or writes an empty
+     *   element), a start tag of IMPLIED_END_TAGS closes an unclosed sibling, EMPTY_WRITTEN_ELEMENTS are written
+     *   closed; past MAX_PARSER_NESTING_DEPTH open elements a start tag is left out with its end tag, its text stays
+     *   (a block tag leaves a line end, so the text around it stays apart) — the parser keeps at most what is written
+     *   open, and stops the whole page at 256;
+     * - DOCUMENT_ELEMENTS are written only while no element is open and their end tags never, `<frameset>` never; a
+     *   `<body>` is written before the first start tag outside HEAD_ELEMENTS when the page has none before it;
      * - the HTML is cut before markup past MAX_HTML_TAGS, a tag with more than MAX_TAG_ATTRIBUTES attributes or past
      *   MAX_HTML_ATTRIBUTES attributes in all ($htmlMarkdown is then marked truncated).
      *
@@ -601,6 +647,7 @@ class HtmlMarkdownConverter
         $openElementCounts = [];
         /** @var array<string, int> $leftOutElementCounts start tags left out past the nesting cap whose end tag is due */
         $leftOutElementCounts = [];
+        $isBodyWritten = false;
         while ($offset < $htmlLength) {
             $markupStart = strpos($html, '<', $offset);
             if ($markupStart === false) {
@@ -700,9 +747,25 @@ class HtmlMarkdownConverter
             if ($isEndTag) {
                 if (($leftOutElementCounts[$tagName] ?? 0) > 0) {
                     $leftOutElementCounts[$tagName]--;
+                    if (!in_array($tagName, static::INLINE_ELEMENTS, true)) {
+                        $parserHtml .= "\n";
+                    }
+                    continue;
+                }
+                // `</body>` and `</html>` end nothing: a browser keeps the content after them in the body, the parser
+                // would put it beside the body
+                if (in_array($tagName, static::EMPTY_WRITTEN_ELEMENTS, true) || in_array($tagName, static::DOCUMENT_ELEMENTS, true)) {
                     continue;
                 }
                 if (($openElementCounts[$tagName] ?? 0) > 0) {
+                    // an element of higher end priority above its own ignores the end tag (the walk is bounded by
+                    // MAX_PARSER_NESTING_DEPTH)
+                    $endTagPriority = static::END_TAG_PRIORITIES[$tagName] ?? static::DEFAULT_END_TAG_PRIORITY;
+                    for ($openIndex = count($openElementNames) - 1; $openElementNames[$openIndex] !== $tagName; $openIndex--) {
+                        if ((static::END_TAG_PRIORITIES[$openElementNames[$openIndex]] ?? static::DEFAULT_END_TAG_PRIORITY) > $endTagPriority) {
+                            continue 2;
+                        }
+                    }
                     // close the elements above it too (each pop is paid for by its push: linear)
                     do {
                         $closedElementName = array_pop($openElementNames);
@@ -733,8 +796,19 @@ class HtmlMarkdownConverter
                 break;
             }
             if (in_array($tagName, static::DOCUMENT_ELEMENTS, true)) {
-                $parserHtml .= '<' . $tagName . $attributesHtml . '>';
+                if ($openElementNames === []) {
+                    $parserHtml .= '<' . $tagName . $attributesHtml . '>';
+                }
+                if ($tagName === 'body') {
+                    $isBodyWritten = true;
+                }
                 continue;
+            }
+            if (!$isBodyWritten && !in_array($tagName, static::HEAD_ELEMENTS, true)) {
+                $isBodyWritten = true;
+                if ($openElementNames === []) {
+                    $parserHtml .= '<body>';
+                }
             }
             if (isset(static::IMPLIED_END_TAGS[$tagName])) {
                 [$closedElementNames, $boundaryElementNames] = static::IMPLIED_END_TAGS[$tagName];
@@ -753,9 +827,16 @@ class HtmlMarkdownConverter
                     }
                 }
             }
+            if (in_array($tagName, static::EMPTY_WRITTEN_ELEMENTS, true)) {
+                $parserHtml .= '<' . $tagName . $attributesHtml . '></' . $tagName . '>';
+                continue;
+            }
             $isVoidElement = in_array($tagName, static::VOID_ELEMENTS, true);
             if (!$isVoidElement && count($openElementNames) >= static::MAX_PARSER_NESTING_DEPTH) {
                 $leftOutElementCounts[$tagName] = ($leftOutElementCounts[$tagName] ?? 0) + 1;
+                if (!in_array($tagName, static::INLINE_ELEMENTS, true)) {
+                    $parserHtml .= "\n";
+                }
                 continue;
             }
             $parserHtml .= '<' . $tagName . $attributesHtml . '>';
@@ -765,6 +846,19 @@ class HtmlMarkdownConverter
             }
         }
         return $parserHtml;
+    }
+
+    /**
+     * Removes the END_OF_PAGE_MARKER_ELEMENT from the parsed page; true when the parser kept it (it read the page to
+     * its end).
+     */
+    protected static function removeEndOfPageMarker(DOMDocument $domDocument): bool
+    {
+        $markerElements = iterator_to_array($domDocument->getElementsByTagName(static::END_OF_PAGE_MARKER_ELEMENT), false);
+        foreach ($markerElements as $markerElement) {
+            $markerElement->parentNode?->removeChild($markerElement);
+        }
+        return count($markerElements) === 1;
     }
 
     /**
