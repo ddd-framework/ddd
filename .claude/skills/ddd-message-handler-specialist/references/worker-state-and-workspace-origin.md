@@ -69,6 +69,12 @@ active scope key differs from the one the process state belongs to, the middlewa
 - after success the scope key is noted (`getScopeKeyOfWorkerState()`, `noteScopeOfWorkerState()`); further jobs of the
   same scope take the normal fail-soft path (`isScopeChangedSinceLastReset()` false).
 
+Independently of the middleware, `setActiveScope()` to another scope resets every instantiated service implementing
+`ScopeBoundServiceStateInterface` (issues context values, stores set with `setObjectStorage()`, the OAuth
+configuration of `OauthHttpClientService`, which then throws `OauthConfigurationDroppedException` until
+`setOauthConfig()`): a receiver or handler sets the tenant's values AFTER the switch. A scope may also carry a statement
+timeout (`statementTimeoutSeconds`). Both: skill `ddd-service-specialist` › `references/database-scopes.md`.
+
 New static or service state that could carry one tenant's data to the next is caught by a test:
 `DDD\Testing\Isolation\ProcessStateInventoryTestCase` (one subclass per package suite) fails on every unclassified
 static property, function-local `static` and service property (skill `ddd-service-specialist` ›

@@ -169,7 +169,11 @@ database, calls `EntityManagerFactory::setActiveScope($scope, $generation)` betw
 boot, never switched off again; it closes the entity managers opened before it) makes an access without a scope fail,
 and a connection of another scope never reconnects (`ScopeConnectGuardMiddleware`).
 Process caches are keyed by and cleared on the scope, the worker reset between scopes fails closed (`WorkerStateReset`),
-the worker monitoring is refused there. A process that never switches is unchanged. Skill `ddd-service-specialist` ›
+the worker monitoring is refused there. A change to another scope resets every instantiated service implementing
+`ScopeBoundServiceStateInterface` (issues context values, stores set with `setObjectStorage()`, the OAuth configuration,
+which fails closed): set them AFTER `setActiveScope()`. A scope may carry a statement timeout
+(`Base.Database.scopes.<SCOPE>.statementTimeoutSeconds` or the provider's value; direct or session-pooled connections,
+not MySQL). A process that never switches is unchanged. Skill `ddd-service-specialist` ›
 `references/database-scopes.md`.
 
 ---
@@ -552,7 +556,7 @@ Without the gate, a caller asking for "lite Entity without `setting`" pays an N-
 | DDDBundle | `src/DDDBundle.php` |
 | DDDKernel | `src/Symfony/Kernels/DDDKernel.php` |
 | Untrusted-input helpers | `src/Infrastructure/Untrusted/`, `src/Infrastructure/Services/GuardedHttpFetchService.php`, `src/Infrastructure/Http/UrlReferenceResolver.php` |
-| Database scopes | `src/Domain/Base/Repo/DB/Doctrine/EntityManagerFactory.php`, `src/Domain/Base/Repo/DB/Doctrine/Scopes/`, `src/Domain/Base/Repo/DB/Dialect/Postgres/PdoPgSqlDriver.php`, `src/Symfony/Messenger/WorkerStateReset.php` |
+| Database scopes | `src/Domain/Base/Repo/DB/Doctrine/EntityManagerFactory.php`, `src/Domain/Base/Repo/DB/Doctrine/Scopes/`, `src/Domain/Base/Repo/DB/Dialect/Postgres/PdoPgSqlDriver.php`, `src/Symfony/Messenger/WorkerStateReset.php`, `src/Infrastructure/Services/ScopeBoundServiceStatesResetter.php`, `src/Symfony/CompilerPasses/ScopeBoundServiceStatesResetterPass.php` |
 | Process-state inventory (tests) | `src/Testing/Isolation/`, `config/process-state-classification.php` |
 | Sink scan, behaviour tests | `src/Testing/UntrustedInput/`, `config/untrusted-sinks-allowlist.php` |
 | Unit tests | `tests/` (`vendor/bin/phpunit`) |

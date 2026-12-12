@@ -1,6 +1,6 @@
 ---
 name: ddd-service-specialist
-description: "Services, logic, QueryBuilder, rights in mgamadeus/ddd — vector/semantic search, Translatable fulltext, concurrency-safe atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() caller-side vs in-service, createQueryBuilder(true), update/delete overrides, junctions, async, throwErrors, database scopes (several databases per process), utilities (Config, Cache locks, Encrypt, JWT signed links, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, EXIF/XMP kept, OAuth refresh refused vs failed). Use when creating services, raw SQL for both databases, a worker serves several tenant databases, changing a JSON column atomically, implementing rights, vector or fulltext search, storing files or adding a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
+description: "Services, logic, QueryBuilder, rights in mgamadeus/ddd — vector search, Translatable fulltext, atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() placement, update/delete overrides, junctions, async, throwErrors, database scopes (several databases per process, statement timeout, state reset on a switch), utilities (Config, Cache locks, Encrypt, JWT signed links, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, OAuth refresh refused vs failed). Use when creating services, raw SQL for both databases, a worker serves several tenant databases or needs a statement timeout per tenant, an OAuth client throws after a scope switch, implementing rights, vector or fulltext search, storing files or a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
 metadata:
   author: mgamadeus
   version: "1.4.2"
@@ -376,7 +376,8 @@ A worker that serves several tenants, each with its own database, switches the a
 `EntityManagerFactory::requireActiveScopeForProcess()`, one way; it closes the entity managers opened before it) makes a
 forgotten switch fail (`NoActiveDatabaseScopeException`), and a kept connection of another scope never reconnects. A process that never switches is unchanged. Active scope, provider, generations,
 `closeScope()`, the scope-keyed process caches, PostgreSQL connect / keepalive timeouts (`PdoPgSqlDriver`), a statement timeout per scope (`statementTimeoutSeconds`), per-tenant
-object storage and issues context, the process-state inventory test:
+object storage and issues context, the reset of scope-bound service state on a switch (`ScopeBoundServiceStateInterface`:
+set context values, stores and the OAuth configuration AFTER `setActiveScope()`), the process-state inventory test:
 [references/database-scopes.md](references/database-scopes.md).
 
 ### Multi-writer guarantees (when a single CAS isn't enough)

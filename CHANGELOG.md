@@ -4,6 +4,23 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+**Behaviour changes an application checks** (no API is removed; existing calls keep their signature):
+
+- A change of the active database scope to another scope (not a new generation of the same scope) resets the
+  scope-bound state of Core's services. A process that switches scopes calls `IssuesLogService::setContextValue()`,
+  `ObjectStorageService::setObjectStorage()` / `setBasicObjectStorage()` and `OauthHttpClientService::setOauthConfig()`
+  AFTER `EntityManagerFactory::setActiveScope()`: a value set before the switch is gone, and the OAuth client throws
+  `OauthConfigurationDroppedException` until `setOauthConfig()` runs again. A process that never switches is unchanged.
+- A module or application suite whose `ProcessStateInventoryTestCase` has a container now inventories its controllers
+  (built without a current request; before, `HttpController` failed to build and they were skipped): classify the new
+  findings in the package's `config/process-state-classification.php`.
+- Core's classification now covers the properties of Core's `Services` classes, and classifies
+  `IssuesLogService->$contextValuesByName`, `ObjectStorageService->$objectStoragesByName`,
+  `TranslatableService->$activeLocalesSet` and `OauthHttpClientService->$client` as `resetOnScopeChange`. A package
+  that classified one of these four properties itself (e.g. as `tenantNeutral`) deletes its entry: the same identifier
+  in another category throws (`ProcessStateClassification::fromFiles()`) and fails its inventory suite. Entries of
+  Core's other service properties may stay when their category matches, or be deleted.
+
 - feat(database): a statement timeout per database scope, for direct or session-pooled connections.
   `DatabaseScopeConnectionValues::$statementTimeoutSeconds` (else the setting
   `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`) is set on every connect of the scope: PostgreSQL
@@ -15,7 +32,8 @@ Notes on what applications must do after an upgrade. Every release is described 
   pooler set `ALTER ROLE … SET statement_timeout` instead. Check: the limit covers lock waits (MariaDB `GET_LOCK` gives up after
   it with `LockTimeoutException`) and long work of the scope.
 - feat(testing): Core's `config/process-state-classification.php` classifies the properties of the classes in Core's
-  `Services` namespaces (28 entries covering 74 properties declared by 25 classes; seven are class wildcards `->$*`).
+  `Services` namespaces (31 new entries for 24 classes, seven of them class wildcards `->$*`; with the two entries 4.2.0
+  had, all 77 properties those classes declare are classified).
   Core's other container services (listeners, subscribers, authenticators, Messenger middleware, commands) stay for the
   application's suite to classify. Core's suite inventories them without a kernel through the new
   `ProcessStateInventoryTestCase::getServiceClassNamesForInventory()` /

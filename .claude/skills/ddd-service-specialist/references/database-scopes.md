@@ -229,8 +229,8 @@ $connectionValues->statementTimeoutSeconds = 0;    // no timeout for this tenant
   store from settings the caller holds (`ObjectStorageSettings::withRegisteredDriverClass()` resolves the driver class),
   not cached under a name; unusable settings throw `InternalErrorException` with the reason.
 - **Issues context:** `IssuesLogService::setContextValue('tenant', $tenantId)` adds a value to every following issue
-  event until it is set to null or the active scope key changes (`IssuesLogService::getContextValues()`); a call's own
-  context wins. Set it after `setActiveScope()`.
+  event until it is set to null or the active scope changes to another scope (a new generation of the same scope keeps
+  it; `IssuesLogService::getContextValues()`); a call's own context wins. Set it after `setActiveScope()`.
 - **Schema introspection:** `DatabaseSchemaIntrospectionService` (and the PostgreSQL one) drop their memo when the
   active scope key changes (`DatabaseSchemaIntrospectionService::invalidateCacheWhenActiveScopeChanged()`).
 - **Worker reset between scopes:** `WorkerStateReset::resetForScopeChange()` (skill `ddd-message-handler-specialist`)
@@ -282,6 +282,10 @@ class ProcessStateInventoryTest extends \DDD\Testing\Isolation\ProcessStateInven
 - The classification is `config/process-state-classification.php` of the package (Core's own file is always read too):
   categories `resetOnScopeChange`, `keyedByScope`, `tenantNeutral`, `forbiddenInMultiTenant`, each entry
   `identifier => reason` (`ProcessStateClassification`). Identifiers: `Class::$property`, `Class::method()::$variable`,
-  `Class->$property` (service), wildcards `Class::$*`, `Class::*()::$*`, `Class->$*`.
+  `Class->$property` (service), wildcards `Class::$*`, `Class::*()::$*`, `Class->$*`. A package's file may repeat an
+  entry of Core's file in the same category; the same identifier in another category is a contradiction:
+  `ProcessStateClassification::fromFiles()` throws `InvalidArgumentException` and the suite fails. So when Core
+  classifies a property (its service properties since 4.3.0, the four reset properties as `resetOnScopeChange`), a
+  package that had classified it differently deletes its entry.
 - It also fails on a `'DEFAULT'` string literal outside `EntityManagerFactory` (name no scope, or the constant) and on
   entries of the package that no longer match.
