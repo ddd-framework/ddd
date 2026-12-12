@@ -2,6 +2,27 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- fix(entities): the ChangeHistory column `updated` is written on every write of the framework, on MariaDB and
+  PostgreSQL: a new row (`update()`, `insert()`, a new row of `batchUpdate()`) gets `updated` = the time of the write
+  (before: NULL until the row's first full update), and `updatePartialIgnoringRights()` writes `updated` with the named
+  columns (before: never; `created` stays untouched). The generated tables carry no `ON UPDATE CURRENT_TIMESTAMP` and
+  no trigger, so on PostgreSQL a row inserted and afterwards only written partially or by raw SQL kept `updated` NULL
+  for good, and `orderBy=updated desc` was arbitrary; MariaDB tables created with `ON UPDATE CURRENT_TIMESTAMP` hid it.
+  Raw SQL and DQL updates of an application are not covered: they set `updated` themselves
+  (`… = ` . `EntityManagerFactory::getDialect()->now()`).
+- feat(db): `app:db:fill-missing-updated-from-created [--dry-run] [--table=…] [--batch-size=5000]` sets
+  `updated = created` on the rows written before this release (`updated` NULL, `created` set) of every table of a DB
+  entity with ChangeHistory, excluded tables left out; MariaDB and PostgreSQL, idempotent, in id windows (one UPDATE
+  per window), a table or column the database does not have is skipped. Service:
+  `ChangeHistoryUpdatedTimeBackfillService` (`fillMissingUpdatedFromCreated()`, `fillMissingUpdatedFromCreatedInTables()`,
+  `getSqlTableNamesWithChangeHistory()`), results `UpdatedTimeBackfillTableResults`.
+  **Applications:** nothing is required. Run the command once per database (after `--dry-run`) to give old rows an
+  `updated`. Until then rows without `updated` sort after all others for `orderBy=updated desc` (QueryOptions and DQL
+  sort NULL as the smallest value on both engines) and in no defined order among themselves: order lists by
+  `updated desc, id desc`. Own raw SQL on PostgreSQL sorts NULL first for `DESC` unless it says `NULLS LAST`.
+
 ## 4.3.3
 
 - fix(untrusted): `app:untrusted-input:check-runtime` and `UntrustedInputRuntimeCheckService::checkRuntime()` run

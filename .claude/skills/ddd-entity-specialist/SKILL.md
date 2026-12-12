@@ -1309,8 +1309,16 @@ class Product extends Entity
 
 Access methods: `$entity->getCreatedTime()`, `$entity->getModifiedTime()`, `$entity->getLastEditTime()`
 
-**What a write does with the two columns (MariaDB and PostgreSQL, single and batch upsert):**
-- `updated` is the time of the write, every time.
+**What a write does with the two columns (MariaDB and PostgreSQL, single and batch upsert, partial write):**
+- `updated` is the time of the write, every time: a new row (`update()`, `insert()`, a new row of `batchUpdate()`), an
+  update, and `updatePartialIgnoringRights()` (which adds `updated` to the named columns, never `created`). PHP writes
+  it; the generated tables have no `ON UPDATE CURRENT_TIMESTAMP` and no trigger. Raw SQL and DQL updates are not
+  covered: set it there yourself (`` `updated` = `` . `EntityManagerFactory::getDialect()->now()`).
+- Rows written by earlier releases may have `updated` NULL (a row inserted and never fully updated; on MariaDB tables
+  created with `ON UPDATE CURRENT_TIMESTAMP` the database filled it). `app:db:fill-missing-updated-from-created`
+  (`--dry-run` first) sets `updated = created` on them, idempotent, both engines
+  (`ChangeHistoryUpdatedTimeBackfillService`, skill `ddd-cli-command-specialist`). A NULL sorts last for
+  `orderBy=updated desc` on both engines; order lists by `updated desc, id desc` for a stable order.
 - `created` is the time of the write for a NEW row (also one inserted with an explicit id). An EXISTING row keeps its
   stored `created` whatever the update carries — an edit form that sends the entity without `changeHistory` does not
   reset it (`COALESCE(stored, new)`; a NULL one is filled).

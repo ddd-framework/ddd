@@ -28,7 +28,7 @@ Symfony console commands within the DDD Core framework (`mgamadeus/ddd`).
 ```
 src/Symfony/Commands/
 +-- Base/
-|   +-- Database/ShowEntitySql.php, ListEntities.php, RunReadOnlyQuery.php (app:db:read)
+|   +-- Database/ShowEntitySql.php, ListEntities.php, RunReadOnlyQuery.php (app:db:read), FillMissingUpdatedFromCreated.php
 |   +-- DoctrineModels/CreateDoctrineModels.php
 |   +-- Messages/ProcessCLIMessage.php
 +-- Common/
@@ -523,6 +523,7 @@ php bin/console app:db:read "SHOW COLUMNS FROM user_subscriptions" --format=tabl
 
 | Command | Arguments | Purpose |
 |---------|-----------|---------|
+| `app:db:fill-missing-updated-from-created [--dry-run] [--table=<name> …] [--batch-size=5000]` | — | Sets `updated = created` on rows whose ChangeHistory `updated` is NULL and `created` set (rows inserted by releases that wrote `updated` only on an update) in every table of a DB entity with ChangeHistory, excluded tables left out. MariaDB and PostgreSQL, idempotent, one UPDATE per id window; a table or column the database lacks is skipped. `--dry-run` counts only. Service: `ChangeHistoryUpdatedTimeBackfillService` (`fillMissingUpdatedFromCreated()` over the entity tables, `fillMissingUpdatedFromCreatedInTables()` over named tables) returns `UpdatedTimeBackfillTableResults`, one `UpdatedTimeBackfillTableResult` per table (`rowsMissingUpdated`, `rowsFilled`, `skippedReason`). |
 | `app:generate-doctrine-models-for-entities` | — | Generates `DB*Model.php` Doctrine model classes from entity attributes (wired into the apps' composer `post-update-cmd`) |
 | `app:process-cli-message <message> [--useTempFile]` | `message` (required), `--useTempFile` (flag) | Decodes an `AppMessage` and invokes its handler (cross-workspace / CLI message handling) |
 | `app:crons:execute` | — | The tick: runs every Cron row whose `nextExecutionScheduledAt` has passed, each in a child process via `Cron::execute()`, and records a `CronExecution`. Rows live in the `Cron` / `CronExecution` entities. A command that exceeds the timeout (360 s) or cannot start is closed as `FAILED` with its stdout, stderr and a `[cron executor] …` reason, and the Cron still moves to its next slot; one failing Cron never stops the others of the tick. |
