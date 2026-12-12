@@ -8,7 +8,9 @@ use DDD\Domain\Base\Repo\DB\Dialect\DatabaseConfigurationException;
 use DDD\Domain\Base\Repo\DB\Dialect\Postgres\PdoPgSqlDriver;
 use DDD\Domain\Base\Repo\DB\Dialect\SqlDialect;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeConnectGuardMiddleware;
 use DDD\Infrastructure\Libs\Config;
+use Doctrine\DBAL\Configuration;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 
@@ -32,6 +34,9 @@ use Doctrine\DBAL\DriverManager;
  * open a direct, non-pooled connection for its entire lifetime just because it took a lock once (open question Q1
  * of the architecture plan: whether the `-rw` service tolerates this connection churn without a session-mode pool
  * in front of it — unverified by this build step, see this task's open questions).
+ *
+ * The direct connection carries the same {@see ScopeConnectGuardMiddleware} as the scope's pooled one: while an active
+ * scope is required, it never connects for a scope key that is not the active one.
  */
 class PostgresLockService extends AbstractLockService
 {
@@ -152,7 +157,10 @@ class PostgresLockService extends AbstractLockService
         }
         $params = $this->dialect->connectionParams($params);
 
-        $connection = DriverManager::getConnection($params);
+        // like the scope's pooled connection: no connect for a scope key that is not the required active one
+        $configuration = new Configuration();
+        $configuration->setMiddlewares([new ScopeConnectGuardMiddleware(EntityManagerFactory::buildScopeKey($this->scope, $this->generation))]);
+        $connection = DriverManager::getConnection($params, $configuration);
         $this->backendPid = (int)$connection->fetchOne('SELECT pg_backend_pid()');
         return $this->directConnection = $connection;
     }

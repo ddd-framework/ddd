@@ -81,7 +81,11 @@ a DBAL driver middleware (`ScopeConnectGuardMiddleware`, driver `ScopeConnectGua
 lazy reconnect of a raw DBAL connection somebody kept after it was closed, asks
 `EntityManagerFactory::assertScopeKeyMayConnect()`. While an active scope is required, a connection of another scope
 key — `DEFAULT`, another tenant, an old generation — throws `NoActiveDatabaseScopeException` instead of reaching its
-database; switching back to its scope makes it usable again. Without the requirement nothing changes.
+database; switching back to its scope makes it usable again. Without the requirement nothing changes. Only a connect
+is refused: a connection still connected when the scope changes keeps answering for its own scope, so the scope switch
+closes the factory's connections (`EntityManagerFactory::closeAllConnectionsForScopeChange()`) and a connection kept
+beyond that is refused once it would reconnect. The direct connection of `PostgresLockService` carries the same
+middleware.
 
 **Call it at boot, before the first job.** It empties the scope-bound process caches
 (`EntityManagerFactory::clearScopeBoundProcessCaches()`: the entity registries, the signed-in accounts, so rights

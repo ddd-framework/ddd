@@ -146,6 +146,10 @@ Notes on what applications must do after an upgrade. Every release is described 
   The meta refresh scan of `GuardedHttpFetchService` converts the page from the answer's charset, else its `<meta
   charset>` (text encodings only), and requests a non-ASCII target percent-encoded: a Windows-1251 page refreshing to
   `/страница` was followed as mojibake. Host steps: none.
+- fix(database): the direct connection of `PostgresLockService` carries `ScopeConnectGuardMiddleware` like the scope's
+  pooled connection: while an active scope is required it never connects for a scope key that is not the active one.
+  The middleware's documentation states its limit: only a connect is refused; a connection still connected across a
+  scope change keeps answering for its own scope. Host steps: none.
 
 ## 4.1.1
 

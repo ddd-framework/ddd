@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace DDD\Tests\Domain\Base\Repo\DB\Doctrine;
 
 use DDD\Domain\Base\Repo\DB\Dialect\DatabaseConfigurationException;
+use DDD\Domain\Base\Repo\DB\Dialect\Locks\PostgresLockService;
 use DDD\Domain\Base\Repo\DB\Dialect\Postgres\PdoPgSqlDriver;
+use DDD\Domain\Base\Repo\DB\Dialect\PostgresDialect;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityManager;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
@@ -239,6 +241,27 @@ class EntityManagerFactoryActiveScopeTest extends TestCase
         EntityManagerFactory::setActiveScope('TENANT_B', 'g2');
         $this->expectException(NoActiveDatabaseScopeException::class);
         $guardedDriver->connect([]);
+    }
+
+    public function testTheDirectLockConnectionConnectsOnlyForTheRequiredActiveScopeKey(): void
+    {
+        $connectionValues = new DatabaseScopeConnectionValues();
+        $connectionValues->host = '127.0.0.1';
+        $connectionValues->directHost = '127.0.0.1';
+        $connectionValues->directPort = 1;
+        $connectionValues->database = 'tenant_b';
+        $connectionValues->user = 'tenant_b_app';
+        $connectionValues->driver = 'pdo_pgsql';
+        $connectionValues->connectTimeoutSeconds = 1;
+        EntityManagerFactory::setScopeConnectionProvider(new FixedScopeConnectionProvider(['TENANT_B@g1' => $connectionValues]));
+        Config::overrideSettingForTest(EntityManagerFactory::REQUIRE_ACTIVE_SCOPE_SETTING, true);
+        EntityManagerFactory::setActiveScope('TENANT_A');
+
+        $postgresLockService = new PostgresLockService('TENANT_B', new PostgresDialect(), 'g1');
+
+        // refused before any network: the guard runs ahead of the driver's connect
+        $this->expectException(NoActiveDatabaseScopeException::class);
+        $postgresLockService->acquire('import', 0);
     }
 
     protected function createEntityManagerExpectingClose(bool $isClosed): DoctrineEntityManager
