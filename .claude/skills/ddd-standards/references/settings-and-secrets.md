@@ -113,8 +113,18 @@ protected function tearDown(): void
   module file the application did not replace. A module may ship `@stages/prod/…` defaults; the application's stage
   file overrides them.
 - **A stage file without a base file** at its path is merged over nothing (the value is the stage file's).
-- **A null in a stage file removes the committed value** for that stage: `['timeoutSeconds' => null]` takes the
-  application's `timeoutSeconds` away, and `getSetting()` answers the package default; `get()` answers null.
+- **A null in a stage file keeps the key, with the value null** (`mergeConfigValuesKeyByKey()` never deletes a key).
+  For a leaf read on its own path that acts as "unset": `['timeoutSeconds' => null]` makes
+  `getSetting('….timeoutSeconds')` answer the package default and `get()` null. A code that reads the surrounding map
+  sees the key with null.
+- **A stage file can add or replace keys of a base map, never remove one.** Over a base
+  `'queryEnvironments' => ['prod' => '…', 'testing' => '…']`, a stage file `['queryEnvironments' => ['prod' => '…']]`
+  still yields both entries, and `['queryEnvironments' => ['testing' => null]]` yields `'testing' => null` — a reader
+  that walks the map then fails (`IssuesQueryEnvironments`: "environment \"testing\" needs a non-empty selector").
+  Ways out: (1) the base file does not hold the map; each stage file builds it whole (stage files of different stages
+  never merge with each other), or (2) the map lives in the application's own base file and no stage file touches it
+  (that file replaces a package file at the same path whole). A list is different: a list in a stage file replaces the
+  base list (`[]` empties it).
 - **Caching:** the config tree of a process holds the merged values; `Config::setStage()` / `resetStage()` drop it, and
   the tier caches of `getSetting()` are keyed by the stage.
 

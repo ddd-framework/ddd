@@ -9,6 +9,10 @@ Notes on what applications must do after an upgrade. Every release is described 
   `ObjectStorageSettings::getNotConfiguredReason()` names the missing variable, `ObjectStorageService` answers null
   (and logs the reason once) instead of throwing at first use. `credentials: ambient` is unchanged. Host steps: none; a
   consumer that relied on the throw now gets null like for any store that is not configured.
+- docs(config): a stage file adds or replaces keys of a base map but never removes one; a null keeps the key with the
+  value null (the skill `ddd-standards` said "null removes"). A map whose keys differ per stage (e.g.
+  `Common.Issues.queryEnvironments`) is built whole in each stage file or replaced whole in the application's own base
+  file.
 
 ## 4.1.0
 

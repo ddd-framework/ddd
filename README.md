@@ -761,7 +761,9 @@ repository. The environment holds secrets and platform values (hosts, ports, URL
   `Config::resetSettingOverridesForTest()`.
 - **Stage files:** `config/app/@stages/<APP_STAGE>/<same path>.php` is merged key by key (recursively; a list replaces)
   over the file at the same path — in the application, a module or the framework. `APP_STAGE` must be one safe path
-  segment (`[A-Za-z0-9][A-Za-z0-9_-]{0,63}`); an invalid one switches the stage layer off.
+  segment (`[A-Za-z0-9][A-Za-z0-9_-]{0,63}`); an invalid one switches the stage layer off. A stage file adds or
+  replaces keys of a base map, never removes one (a null keeps the key with value null): a map whose keys differ per
+  stage is built whole in each stage file, or replaced whole in the application's own base file.
 
 ```php
 // config/app/Common/Cache.php                 every stage

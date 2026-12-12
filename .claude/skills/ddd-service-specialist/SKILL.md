@@ -780,7 +780,10 @@ The environment is never read for a setting; never add an env variable for one. 
 
 **Stage files:** `<root>/@stages/<APP_STAGE>/<same path>.php` in any config root is merged key by key (recursively; a
 list replaces) over the file that won at that path; stage files of that root and every higher root apply, lowest first
-(`Config::getStage()`, `setStage()` in tests, `isValidStageName()`, `mergeConfigValuesKeyByKey()`).
+(`Config::getStage()`, `setStage()` in tests, `isValidStageName()`, `mergeConfigValuesKeyByKey()`). A stage file adds
+or replaces keys of a base map but never removes one (a null keeps the key with value null): a map that differs per
+stage in its keys is built whole in each stage file, not in the base file (`ddd-standards` ›
+`references/settings-and-secrets.md` › "The stage layer").
 
 A file and a folder of the same name (`Common/Translations.php` beside `Common/Translations/AppTexts.php`) are both
 read: a key the file defines wins, any other key is looked up in the folder (same root, then lower roots). An
