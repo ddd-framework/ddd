@@ -72,9 +72,22 @@ Call it before the worker monitoring or anything else reads the requirement.
 The first call also closes what was opened before it: every entity manager but the active scope key's is closed and
 forgotten with its connection, dialect and named lock connection (as `EntityManagerFactory::closeScope()` does), and
 the process caches are emptied. A `DEFAULT` entity manager opened during boot is never handed out again, and code that
-kept it gets an error on its next use. A raw DBAL connection kept from before reconnects on its next statement (DBAL
-behaviour): never keep a connection across the switch. One of them inside a transaction or holding a named lock
-throws `DatabaseScopeInUseException`; the requirement holds nevertheless.
+kept it gets an error on its next ORM use. One inside a transaction or holding a named lock stays open: the others are
+closed first, then the call throws `DatabaseScopeInUseException` (the requirement holds nevertheless), and a later call
+closes what is left. Entity managers made after the first call (the scopes a worker switches to) are never closed by it.
+
+**Kept connections never reconnect into another scope.** Every connection the factory makes carries its scope key in
+a DBAL driver middleware (`ScopeConnectGuardMiddleware`, driver `ScopeConnectGuardDriver`): each connect, also the
+lazy reconnect of a raw DBAL connection somebody kept after it was closed, asks
+`EntityManagerFactory::assertScopeKeyMayConnect()`. While an active scope is required, a connection of another scope
+key — `DEFAULT`, another tenant, an old generation — throws `NoActiveDatabaseScopeException` instead of reaching its
+database; switching back to its scope makes it usable again. Without the requirement nothing changes.
+
+**Call it at boot, before the first job.** It empties the scope-bound process caches
+(`EntityManagerFactory::clearScopeBoundProcessCaches()`: the entity registries, the signed-in accounts, so rights
+restrictions apply again): called inside a job it signs the job's account out. A process that keeps an entity manager
+of `DEFAULT` for its own data (a tenant directory read through the ORM) loses its ORM writes on it: such a process
+reads its directory without the ORM, or before the call.
 
 ## Connection values from a provider
 

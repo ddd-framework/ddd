@@ -10,7 +10,9 @@ use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityManager;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionValues;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeInUseException;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\NoActiveDatabaseScopeException;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeConnectGuardMiddleware;
 use DDD\Domain\Base\Repo\Virtual\VirtualEntityRegistry;
 use DDD\Domain\Common\Entities\Accounts\Account;
 use DDD\Domain\Common\Services\EncryptionScopesService;
@@ -20,6 +22,8 @@ use DDD\Infrastructure\Traits\Serializer\SerializerRegistry;
 use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\FixedScopeConnectionProvider;
 use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\ScopeConfigReadingEntityManagerFactory;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Driver;
+use Doctrine\DBAL\Driver\Connection as DriverConnection;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
@@ -161,6 +165,80 @@ class EntityManagerFactoryActiveScopeTest extends TestCase
             $requiredForProcessProperty->setValue(null, false);
             $instancesProperty->setValue(null, $instancesBefore);
         }
+    }
+
+    public function testEntityManagersKeptOpenByATransactionAreClosedByALaterCall(): void
+    {
+        $requiredForProcessProperty = new ReflectionProperty(EntityManagerFactory::class, 'activeScopeRequiredForProcess');
+        $instancesProperty = new ReflectionProperty(EntityManagerFactory::class, 'instances');
+        $instancesBefore = $instancesProperty->getValue();
+        try {
+            EntityManagerFactory::setActiveScope('TENANT_A');
+            $transactionStates = [true];
+            $busyConnection = $this->createMock(Connection::class);
+            $busyConnection->method('isTransactionActive')->willReturnCallback(static function () use (&$transactionStates): bool {
+                return $transactionStates[0];
+            });
+            $busyConnection->expects($this->once())->method('close');
+            $busyEntityManager = $this->createMock(DoctrineEntityManager::class);
+            $busyEntityManager->method('getConnection')->willReturn($busyConnection);
+            $busyEntityManager->expects($this->once())->method('close');
+            $instancesProperty->setValue(null, [
+                'TENANT_B' => $busyEntityManager,
+                EntityManagerFactory::SCOPE_DEFAULT => $this->createEntityManagerExpectingClose(true),
+            ]);
+
+            try {
+                EntityManagerFactory::requireActiveScopeForProcess();
+                $this->fail('an entity manager inside a transaction is reported');
+            } catch (DatabaseScopeInUseException $databaseScopeInUseException) {
+                $this->assertStringContainsString('TENANT_B', $databaseScopeInUseException->getMessage());
+            }
+            // the others were closed before the call threw; the requirement holds
+            $this->assertSame(['TENANT_B'], EntityManagerFactory::getInstantiatedScopes());
+            $this->assertTrue(EntityManagerFactory::isActiveScopeRequiredForProcess());
+
+            // a later call (the transaction ended) closes the rest; an entity manager made since stays open
+            $transactionStates = [false];
+            $instancesProperty->setValue(null, [...$instancesProperty->getValue(), 'TENANT_A' => $this->createEntityManagerExpectingClose(false)]);
+            EntityManagerFactory::requireActiveScopeForProcess();
+            $this->assertSame(['TENANT_A'], EntityManagerFactory::getInstantiatedScopes());
+        } finally {
+            $requiredForProcessProperty->setValue(null, false);
+            (new ReflectionProperty(EntityManagerFactory::class, 'scopeKeysToCloseForRequirement'))->setValue(null, []);
+            $instancesProperty->setValue(null, $instancesBefore);
+        }
+    }
+
+    public function testAConnectionConnectsOnlyForTheRequiredActiveScopeKey(): void
+    {
+        $scopeConnectGuardMiddleware = new ScopeConnectGuardMiddleware('TENANT_B');
+        $driverConnection = $this->createMock(DriverConnection::class);
+        $innerDriver = $this->createMock(Driver::class);
+        $innerDriver->expects($this->exactly(2))->method('connect')->willReturn($driverConnection);
+        $guardedDriver = $scopeConnectGuardMiddleware->wrap($innerDriver);
+
+        // without the requirement every connect is allowed, as before
+        $this->assertSame($driverConnection, $guardedDriver->connect([]));
+
+        Config::overrideSettingForTest(EntityManagerFactory::REQUIRE_ACTIVE_SCOPE_SETTING, true);
+        EntityManagerFactory::setActiveScope('TENANT_A');
+        try {
+            $guardedDriver->connect([]);
+            $this->fail('a connection of another scope does not connect while a scope is required');
+        } catch (NoActiveDatabaseScopeException) {
+        }
+        $defaultGuardedDriver = (new ScopeConnectGuardMiddleware(EntityManagerFactory::SCOPE_DEFAULT))->wrap($this->createMock(Driver::class));
+        try {
+            $defaultGuardedDriver->connect([]);
+            $this->fail('a kept DEFAULT connection does not connect while a scope is required');
+        } catch (NoActiveDatabaseScopeException) {
+        }
+        EntityManagerFactory::setActiveScope('TENANT_B');
+        $this->assertSame($driverConnection, $guardedDriver->connect([]));
+        EntityManagerFactory::setActiveScope('TENANT_B', 'g2');
+        $this->expectException(NoActiveDatabaseScopeException::class);
+        $guardedDriver->connect([]);
     }
 
     protected function createEntityManagerExpectingClose(bool $isClosed): DoctrineEntityManager

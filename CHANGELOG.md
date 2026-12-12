@@ -62,9 +62,15 @@ Notes on what applications must do after an upgrade. Every release is described 
   none.
 - fix(database, security): `EntityManagerFactory::requireActiveScopeForProcess()` closes, on its first call, every
   entity manager and connection made before it except the active scope key's (with their dialects, named lock
-  connections and the process caches). Before, it only set the flag: an entity manager of `DEFAULT` opened during boot
-  stayed in the factory, and code that had kept it still reached that database. Host steps: none; a process that calls
-  it while a connection is inside a transaction or holds a named lock now gets `DatabaseScopeInUseException`.
+  connections and the process caches); one inside a transaction or holding a named lock is left open, the others are
+  closed first, the call throws `DatabaseScopeInUseException`, and a later call closes the rest. Every connection of
+  the factory carries a driver middleware (`ScopeConnectGuardMiddleware`) that refuses to connect — also the lazy
+  reconnect of a kept raw DBAL connection — for a scope key that is not the active one while an active scope is
+  required (`EntityManagerFactory::assertScopeKeyMayConnect()`). Before, the call only set the flag: an entity manager
+  of `DEFAULT` opened during boot stayed in the factory, and code that had kept it or its connection still reached
+  that database. Host steps: call it at boot, before the first job (it empties the scope-bound process caches, the
+  signed-in accounts included); a process that keeps a `DEFAULT` entity manager for its own data loses its ORM writes
+  on it.
 - fix(untrusted, security): `GuardedHttpFetchService` sends only harmless headers of the caller from the first
   redirect or meta refresh to another origin on (`GuardedHttpFetchService::isSameOrigin()`): `Accept`,
   `Accept-Language`, `Accept-Encoding`, `User-Agent` (`GuardedHttpFetchService::CROSS_ORIGIN_KEPT_REQUEST_HEADERS`) and

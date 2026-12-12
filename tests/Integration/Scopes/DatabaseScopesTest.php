@@ -187,6 +187,30 @@ class DatabaseScopesTest extends TestCase
         (new DBCounterRow())->find(1);
     }
 
+    public function testAKeptConnectionOfAnotherScopeNeverReconnectsWhileAScopeIsRequired(): void
+    {
+        EntityManagerFactory::setActiveScope(self::TENANT_B);
+        $keptConnectionOfB = EntityManagerFactory::getInstance()->getConnection();
+        $this->assertSame(1, (int)$keptConnectionOfB->fetchOne('SELECT 1'));
+        EntityManagerFactory::setActiveScope(self::TENANT_A);
+        $connectionOfA = EntityManagerFactory::getInstance()->getConnection();
+        Config::overrideSettingForTest(EntityManagerFactory::REQUIRE_ACTIVE_SCOPE_SETTING, true);
+        // a worker's scope change closes every connection; code that kept B's reconnected lazily into B's database
+        $keptConnectionOfB->close();
+        try {
+            $keptConnectionOfB->fetchOne('SELECT 1');
+            $this->fail('a kept connection of another scope does not reconnect while a scope is required');
+        } catch (NoActiveDatabaseScopeException) {
+        }
+        $this->assertFalse($keptConnectionOfB->isConnected());
+
+        // the active scope works as before, and a worker switching back to B uses its connection again
+        $this->assertSame(1, (int)$connectionOfA->fetchOne('SELECT 1'));
+        EntityManagerFactory::setActiveScope(self::TENANT_B);
+        $this->assertSame(1, (int)EntityManagerFactory::getInstance()->getConnection()->fetchOne('SELECT 1'));
+        $this->assertNull((new DBCounterRow())->find(1));
+    }
+
     public function testNamedLocksLiveInTheScopesOwnDatabase(): void
     {
         $lockName = 'ddd_it_scope_lock_' . bin2hex(random_bytes(4));

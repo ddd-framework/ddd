@@ -44,6 +44,7 @@ return [
         'DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::$activeScopeGeneration' => 'the scope selector itself',
         'DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::$scopeConnectionProvider' => 'one provider answers every scope by name',
         'DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::$activeScopeRequiredForProcess' => 'a process-wide guard that only tightens: it refuses access without the active scope, never serves another scope',
+        'DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::$scopeKeysToCloseForRequirement' => 'scope keys of entity managers made before the requirement, only shrinks as they close; no data',
         'DDD\Domain\Base\Repo\DB\Dialect\DialectResolver::$mariaDb' => 'stateless dialect singleton',
         'DDD\Domain\Base\Repo\DB\Dialect\DialectResolver::$postgres' => 'dialect singleton; its lock services are keyed by scope key',
         'DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry::$clearCache' => 'a switch of the process, no data',

@@ -15,6 +15,7 @@ use DDD\Domain\Base\Repo\DB\Dialect\SqlDialect;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionProviderInterface;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionValues;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeInUseException;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeConnectGuardMiddleware;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\NoActiveDatabaseScopeException;
 use DDD\Domain\Base\Repo\Virtual\VirtualEntityRegistry;
 use DDD\Domain\Common\Services\CacheScopeInvalidationsService;
@@ -66,6 +67,12 @@ class EntityManagerFactory
 
     /** @var bool An active scope is required for the rest of the process ({@see self::requireActiveScopeForProcess()}) */
     protected static bool $activeScopeRequiredForProcess = false;
+
+    /**
+     * @var string[] Scope keys of the entity managers made before {@see self::requireActiveScopeForProcess()} that are
+     *               not closed yet (a transaction or a named lock kept them open): a later call closes them
+     */
+    protected static array $scopeKeysToCloseForRequirement = [];
 
     /** @var string The setting that makes an active scope mandatory for every database access */
     public const string REQUIRE_ACTIVE_SCOPE_SETTING = 'Base.Database.requireActiveScope';
@@ -217,43 +224,87 @@ class EntityManagerFactory
      *
      * The first call also closes every entity manager and connection made before it, except the active scope key's
      * ({@see self::closeInstancesOutsideActiveScope()}): an entity manager of `DEFAULT` opened during boot is never
-     * handed out again, and one somebody kept is closed (its next use throws).
+     * handed out again, and one somebody kept is closed (its next ORM use throws); its DBAL connection, kept on its own,
+     * refuses to connect again while its scope key is not the active one ({@see Scopes\ScopeConnectGuardMiddleware}).
+     * One that is inside a transaction or holds a named lock stays open: the others are closed first, then the call
+     * throws, and a later call closes what is left. Entity managers made after the first call are never closed here.
+     *
+     * Call it at boot, before the first job: it empties the process caches of the scope (the entity registries, the
+     * signed-in accounts, rights state; {@see self::clearScopeBoundProcessCaches()}), and a process that kept an entity
+     * manager of `DEFAULT` (e.g. for a tenant directory) loses its ORM writes on it.
      *
      * @return void
-     * @throws DatabaseScopeInUseException An entity manager made before the call is inside a transaction or holds a
-     *     named lock (the requirement holds nevertheless)
+     * @throws DatabaseScopeInUseException An entity manager made before the first call is inside a transaction or holds
+     *     a named lock (the requirement holds nevertheless; the others are closed)
      */
     public static function requireActiveScopeForProcess(): void
     {
-        if (self::$activeScopeRequiredForProcess) {
-            return;
+        if (!self::$activeScopeRequiredForProcess) {
+            self::$activeScopeRequiredForProcess = true;
+            $activeScopeKey = static::getActiveScopeKey();
+            self::$scopeKeysToCloseForRequirement = array_values(array_filter(
+                array_map('strval', array_keys(self::$instances)),
+                static fn(string $scopeKey): bool => $scopeKey !== $activeScopeKey
+            ));
         }
-        self::$activeScopeRequiredForProcess = true;
-        static::closeInstancesOutsideActiveScope();
+        if (self::$scopeKeysToCloseForRequirement !== []) {
+            static::closeInstancesOutsideActiveScope();
+        }
     }
 
     /**
-     * Closes and forgets every entity manager of the process but the active scope key's: its unit of work, its
-     * connection, its dialect and named lock connection ({@see self::closeScope()}), and closes the entity manager
-     * itself, so code that kept it gets an error instead of the database. The process caches are emptied (their rows
-     * came through those connections).
+     * Closes and forgets the entity managers made before {@see self::requireActiveScopeForProcess()} (all but the active
+     * scope key's): their unit of work, connection, dialect and named lock connection ({@see self::closeScope()}), and
+     * closes the entity manager itself, so code that kept it gets an error instead of the database. One inside a
+     * transaction or holding a named lock is left open and remembered for a later call; every other one is closed
+     * first. The process caches are emptied (their rows came through those connections).
      *
      * @return void
-     * @throws DatabaseScopeInUseException One of them is inside a transaction or holds a named lock
+     * @throws DatabaseScopeInUseException Entity managers that stay open (inside a transaction, holding a named lock)
      */
     protected static function closeInstancesOutsideActiveScope(): void
     {
         $activeScopeKey = static::getActiveScopeKey();
-        foreach (self::$instances as $scopeKey => $entityManager) {
-            $scopeKey = (string)$scopeKey;
-            if ($scopeKey === $activeScopeKey) {
+        $scopesInUseMessages = [];
+        $scopeKeysLeftOpen = [];
+        foreach (self::$scopeKeysToCloseForRequirement as $scopeKey) {
+            $entityManager = self::$instances[$scopeKey] ?? null;
+            // closed meanwhile, or switched to since (an entity manager of the active scope key is in use legitimately)
+            if ($entityManager === null || $scopeKey === $activeScopeKey) {
                 continue;
             }
             [$scope, $generation] = array_pad(explode(self::SCOPE_KEY_GENERATION_SEPARATOR, $scopeKey, 2), 2, null);
-            static::closeScope($scope, $generation);
+            try {
+                static::closeScope($scope, $generation);
+            } catch (DatabaseScopeInUseException $databaseScopeInUseException) {
+                $scopesInUseMessages[] = $databaseScopeInUseException->getMessage();
+                $scopeKeysLeftOpen[] = $scopeKey;
+                continue;
+            }
             $entityManager->close();
         }
+        self::$scopeKeysToCloseForRequirement = $scopeKeysLeftOpen;
         static::clearScopeBoundProcessCaches();
+        if ($scopesInUseMessages !== []) {
+            throw new DatabaseScopeInUseException(
+                'Entity managers made before EntityManagerFactory::requireActiveScopeForProcess() stay open until a later '
+                . 'call closes them: ' . implode(' ', $scopesInUseMessages)
+            );
+        }
+    }
+
+    /**
+     * Refuses a connect (also the lazy reconnect of a kept DBAL connection) of a scope key that is not the active one
+     * while an active scope is required ({@see self::isActiveScopeRequired()}); without the requirement every connect
+     * is allowed. Called by {@see Scopes\ScopeConnectGuardMiddleware} on every connect.
+     *
+     * @param string $scopeKey the scope key the connection was made for
+     * @return void
+     * @throws NoActiveDatabaseScopeException
+     */
+    public static function assertScopeKeyMayConnect(string $scopeKey): void
+    {
+        static::assertScopeKeyIsAllowed($scopeKey);
     }
 
     /** Whether {@see self::requireActiveScopeForProcess()} was called in this process (the setting not counted) */
@@ -695,6 +746,8 @@ class EntityManagerFactory
             );
         }
         $dialect->configureOrm($config);
+        // a kept connection of this scope key never reconnects while another scope is the required active one
+        $config->setMiddlewares([...$config->getMiddlewares(), new ScopeConnectGuardMiddleware($scopeKey)]);
         self::$dialects[$scopeKey] = $dialect;
 
         // DQL function and Doctrine type registration moved verbatim into $dialect->configureOrm() above
