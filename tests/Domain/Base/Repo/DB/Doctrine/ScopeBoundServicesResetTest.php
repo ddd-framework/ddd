@@ -73,7 +73,12 @@ class ScopeBoundServicesResetTest extends TestCase
         $defaultContainer = DDDBundle::getContainer();
         (new ReflectionProperty(DDDBundle::class, 'defaultContainer'))->setValue(null, $container);
         try {
+            $this->giveLocales($appTranslatableService);
+            EntityManagerFactory::setActiveScope(EntityManagerFactory::SCOPE_DEFAULT);
+            $this->assertNotNull($appTranslatableService->getActiveLocalesSet(), 'no scope to the default scope: kept');
+
             EntityManagerFactory::setActiveScope('TENANT_RESET_A');
+            $this->assertNull($appTranslatableService->getActiveLocalesSet(), 'the default scope to a tenant: reset');
             $this->giveLocales($appTranslatableService);
 
             EntityManagerFactory::setActiveScope('TENANT_RESET_A', 'g2');

@@ -30,7 +30,8 @@ EntityManagerFactory::setActiveScope(null);                // back to no active 
   `deactivateEntityRightsRestrictions()` of one tenant that never reached its restore never reaches the next tenant (a
   late restore after the switch pops nothing). Each scope key has its own entity manager (unit of work) and dialect.
 - When the active scope changes to another scope (`setActiveScope('tenant-b')`; not a new generation of the same
-  scope, not `requireActiveScopeForProcess()`), every instantiated service implementing
+  scope, not `requireActiveScopeForProcess()`, not the first `setActiveScope()` of the default scope: no scope is the
+  default scope), every instantiated service implementing
   `ScopeBoundServiceStateInterface` is reset (`ScopeBoundServiceStateInterface::resetStateForScopeChange()`, run by
   `ScopeBoundServiceStatesResetter`, which `ScopeBoundServiceStatesResetterPass` fills by interface: Core's, a module's
   and an application's services, an application's override at its own id and private services included;

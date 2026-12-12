@@ -176,8 +176,9 @@ class EntityManagerFactory
         if (static::getActiveScopeKey() !== $previousScopeKey) {
             static::clearScopeBoundProcessCaches();
         }
-        // another scope (tenant), not a new generation of the same one: the scope-bound state of the services goes
-        if ($scope !== $previousScope) {
+        // another scope (tenant), not a new generation of the same one: the scope-bound state of the services goes;
+        // no scope is the default scope, so the first setActiveScope() of the default scope keeps it
+        if (($scope ?? self::SCOPE_DEFAULT) !== ($previousScope ?? self::SCOPE_DEFAULT)) {
             static::resetScopeBoundServicesOfProcess();
         }
     }
