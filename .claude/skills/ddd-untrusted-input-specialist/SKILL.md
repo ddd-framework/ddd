@@ -164,7 +164,11 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   can outgrow its HTML (text, link targets, list and quote indentation, table padding) is charged to an
   `HtmlMarkdownOutputBudget` and the walk stops once it is spent, so a page never costs more memory than its cap
   (`HtmlMarkdownOutputBudget::chargeMarkdown()`, `HtmlMarkdownOutputBudget::chargeCharacters()`,
-  `HtmlMarkdownOutputBudget::isExhausted()`, `HtmlMarkdownOutputBudget::$isTruncated`). Tables keep at most
+  `HtmlMarkdownOutputBudget::isExhausted()`, `HtmlMarkdownOutputBudget::$isTruncated`; text, code and `pre` are read
+  only up to `HtmlMarkdownOutputBudget::findPieceCharacterLimit()`, markup without text is charged too). The cut never
+  splits a construct: no open code span, link, emphasis or dangling backslash (inline code is shortened to fit whole),
+  a cut fenced block is closed within the cap, and a list item that starts with a `pre` gets its fence below the
+  marker (else the code would leave the item and read as markdown). Tables keep at most
   `HtmlMarkdownConverter::MAX_TABLE_COLUMNS` (64) columns and `HtmlMarkdownConverter::MAX_TABLE_ROWS` (1000) rows,
   bounded before any row is padded. Elements deeper than `HtmlMarkdownConverter::MAX_NESTING_DEPTH` contribute their
   visible text only (walked without recursion).

@@ -673,7 +673,7 @@ and per fetch, the Content-Type charset, an opt-in HTML meta refresh followed as
 as RFC 3986 5.2 by `UrlReferenceResolver`, `fetchMultiple()` for several URLs in parallel), `SafeXml`,
 `HtmlMarkdownConverter` (foreign HTML as markdown for a model: main region, absolute http(s) links only, the page's
 text escaped so it never becomes a link or raw HTML, nothing active or hidden, size, table and depth caps, the
-markdown cap held while building; parsed through `SafeXml`),
+markdown cap held while building and never cutting a construct in half; parsed through `SafeXml`),
 `ContainedPath`, `IsolatedProcess`, `ArchiveInspector`, `UntrustedContentResponseDto` (attachment, `nosniff`,
 `CSP: sandbox`), `UnsafeNameCharacters` (refuses a new name with a control, text-direction or invisible character,
 reason code `NAME_UNSAFE_CHARACTERS`, and writes such characters as `<U+202E>` on lines people read),

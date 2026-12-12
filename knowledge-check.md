@@ -13,6 +13,7 @@ Since: v4.1.1
 - feat(untrusted): `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown` (`title`, `markdown`, `baseUrl`, `isTruncated`): foreign HTML as markdown for a model, parsed only through `SafeXml` (main region, links absolute http(s) only, scripts / navigation / hidden elements dropped, HTML, markdown and depth caps, charset from the server or `<meta charset>`); `convertPlainTextToMarkdown()` for `text/plain`. Host steps: none; a package with its own HTML-to-markdown walk switches to it. — `ddd-untrusted-input-specialist` › SKILL.md › helpers table ("a fetched HTML page as text for a model") and "HTML as markdown for a model"; AGENTS.md › Untrusted Input; README › Untrusted Input
 - fix(untrusted, security): `HtmlMarkdownConverter` enforces its markdown cap while it builds the markdown (`HtmlMarkdownOutputBudget`: text, link targets, indentation and table padding are charged, the walk stops once the cap is spent) and keeps at most `MAX_TABLE_COLUMNS` (64) columns and `MAX_TABLE_ROWS` (1000) rows of a table. Before, a table padded every row to its widest row and the whole markdown was built before the cut: 116 KB of HTML (one 4000-cell row, 4000 one-cell rows) exhausted 96 MB with a cap of 100 characters; short relative links under a long base URL amplified the same way. Host steps: none. — `ddd-untrusted-input-specialist` › SKILL.md › "HTML as markdown for a model" › Caps (`HtmlMarkdownOutputBudget` and its members, `HtmlMarkdownConverter::MAX_TABLE_COLUMNS`, `HtmlMarkdownConverter::MAX_TABLE_ROWS`, bounded before padding); README › Untrusted Input
 - fix(untrusted, security): `HtmlMarkdownConverter` escapes the page's text (`HtmlMarkdownConverter::escapeMarkdownText()`, also every line of `convertPlainTextToMarkdown()`) and gives inline code a delimiter longer than any backtick run inside. Before, `<p>[click](javascript:alert(1))</p>` came out as a markdown link, a backtick in `<code>` closed the code span, and `&lt;img onerror&gt;` became raw HTML: the "http(s) links only" guarantee did not hold. Host steps: none; text with markdown characters now carries backslashes. — `ddd-untrusted-input-specialist` › SKILL.md › "HTML as markdown for a model" ("Text stays text": `HtmlMarkdownConverter::escapeMarkdownText()` and what it escapes; inline code delimiter; `convertPlainTextToMarkdown()` escapes every line); README › Untrusted Input
+- fix(untrusted, security): the markdown cap of `HtmlMarkdownConverter` never cuts a construct in half (no open code span, link, emphasis or dangling backslash; a cut fenced block is closed), a list item that starts with a fenced block gets it below its marker, and markup without text (rules, breaks, emphasis markers, block breaks) is charged. Before, a cap inside `<code>[x](javascript:…)</code>` left a live `javascript:` link, so did a `<pre>` opening a list item, and a 1.2 MB `<code>` or 200 000 `<hr>` peaked at 50 to 60 MB with a cap of 100 (now under 5 MB). Host steps: none. — `ddd-untrusted-input-specialist` › SKILL.md › "HTML as markdown for a model" › Caps (pieces read only up to `HtmlMarkdownOutputBudget::findPieceCharacterLimit()`, markup without text charged, the cut never splits a construct, inline code shortened to fit whole, a cut fence closed, a `pre` opening a list item below the marker); README › Untrusted Input
 - feat(database): `EntityManagerFactory::requireActiveScopeForProcess()` requires an active scope for every database access of the rest of the process, whatever `Base.Database.requireActiveScope` says (a multi-tenant process decides at boot, e.g. when its tenant file is present); one way, nothing switches it off. `isActiveScopeRequired()` answers the setting OR the process switch, `isActiveScopeRequiredForProcess()` the switch alone; a `NoActiveDatabaseScopeException` names what required the scope (the setting, the process switch, or both). Host steps: none. — `ddd-service-specialist` › SKILL.md › database scopes paragraph and `references/database-scopes.md` › "Requiring a scope" (incl. what the exception message names); `ddd-message-handler-specialist` › `references/monitoring-and-settings.md` (monitoring refused also after the process switch); AGENTS.md › Database Scopes
 
 ## New symbols
@@ -38,13 +39,14 @@ Since: v4.1.1
 | `HtmlMarkdown` | src/Infrastructure/Untrusted/HtmlMarkdown.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 | `HtmlMarkdownConverter` | src/Infrastructure/Untrusted/HtmlMarkdownConverter.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 | `HtmlMarkdownOutputBudget` | src/Infrastructure/Untrusted/HtmlMarkdownOutputBudget.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `HtmlMarkdownOutputBudget::findPieceCharacterLimit()` | src/Infrastructure/Untrusted/HtmlMarkdownOutputBudget.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 | `UntrustedContentHeaders::findCharsetOfContentType()` | src/Infrastructure/Untrusted/UntrustedContentHeaders.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 | `UrlReferenceResolver` | src/Infrastructure/Http/UrlReferenceResolver.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
 - Checked by: a fresh session that did not build the changes since v4.1.1; refreshed after `6576cd1`, `3e88ade`,
-  `165bce6`, `7b614ed`, `05d5e9b`, `d451370`, `70e6ab1`. Read `git diff v4.1.1..HEAD` (and `2414543..HEAD` in full) and
+  `165bce6`, `7b614ed`, `05d5e9b`, `d451370`, `70e6ab1`, `81f2d4f`. Read `git diff v4.1.1..HEAD` (and `2414543..HEAD` in full) and
   every `## Unreleased` entry, loaded `ddd-composer-update-version`, `ddd-standards`, `ddd-untrusted-input-specialist`.
   Verified against code: `GuardedHttpFetchService::fetch()` / `fetchMultiple()` signatures and defaults (concurrency
   clamped 1 … 16, fibers, results re-ordered by index), `fetchFollowingHops()` (deadline check before each hop and
@@ -58,7 +60,9 @@ Since: v4.1.1
   `HtmlMarkdownConverter` (`escapeMarkdownText()`: backslash, backtick, `*`, brackets, angle brackets, an `&` that
   starts an entity, `_` at a word edge, line-start heading / list / setext markers; inline code and fences longer than
   any backtick run; `HtmlMarkdownOutputBudget` charged for text, link targets, list / quote indentation and table
-  padding, walk stops once exhausted; tables cut at `MAX_TABLE_ROWS` / `MAX_TABLE_COLUMNS` before padding; caps,
+  padding and markup without text, pieces read only up to `findPieceCharacterLimit()`, walk stops once exhausted;
+  the cut backs off to the last balanced position of the last line (`truncateMarkdownAtBalancedBoundary()`), a cut fence is
+  closed within the cap, inline code shortened to fit whole, `moveLeadingFenceOffMarkerLine()` for list items; tables cut at `MAX_TABLE_ROWS` / `MAX_TABLE_COLUMNS` before padding; caps,
   DOCTYPE drop, charset order, main-region choice, `SKIPPED_ELEMENTS`, depth fallback without recursion), `HtmlMarkdown`;
   `EntityManagerFactory::requireActiveScopeForProcess()` / `isActiveScopeRequired()` /
   `isActiveScopeRequiredForProcess()`, `resolveScope()` with the exception message from
@@ -84,6 +88,10 @@ Since: v4.1.1
   variable (the new limits are class constants and parameters; the DNS bound is a host `resolv.conf` option, not a
   Core setting); foreign HTML is parsed through `SafeXml`, foreign URLs only through `GuardedHttpFetchService`; no new
   raw sink (allow-list unchanged, sink scan green). No finding.
+- Refresh after `81f2d4f` (fresh session): read the commit's diff and its `## Unreleased` entry; the skill's Caps
+  paragraph and README › Untrusted Input now say the cut never splits a construct, a cut fence is closed, a `pre`
+  opening a list item goes below the marker and pieces are read up to `findPieceCharacterLimit()`. No symbol renamed or
+  removed, no other doc contradicts it; no new setting, env variable or sink.
 - Open, not a knowledge gap: the total budget cannot interrupt a running name resolution (PHP's resolver is
   synchronous); documented with the host-side bound.
 - Verified by tests in this pass: `vendor/bin/phpunit` (1794 tests, 14 skipped, green), including `GuardedHttpFetchOptionsTest`,
@@ -106,4 +114,5 @@ Since: v4.1.1
 | A redirect answers `Location: ?page=2`; which URL does the guarded fetcher request next, and how do I resolve a relative link myself? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
 | A scraped page contains `[click](javascript:...)` as plain text; can it become a link in the markdown we give the model? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
 | Converting a page with a huge table to markdown runs out of memory although the markdown cap is small. What bounds it? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| The truncated markdown of a scraped page ends inside a code span or code block; can the rest be read as a live link? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
 | A worker throws `NoActiveDatabaseScopeException` although `Base.Database.requireActiveScope` is false. Why? | ddd-service-specialist | ddd-service-specialist |
