@@ -34,8 +34,8 @@ class ObjectStorageService extends Service
     /**
      * The store with the full contract; null when it is not configured.
      *
-     * @throws InternalErrorException The store is configured but incomplete, its driver is unknown or its package is
-     *                                missing, or its driver implements only {@see BasicObjectStorage}
+     * @throws InternalErrorException Its driver is unknown or its package is missing, or its driver implements only
+     *                                {@see BasicObjectStorage}
      */
     public function getObjectStorage(string $storeName): ?ObjectStorage
     {
@@ -56,7 +56,7 @@ class ObjectStorageService extends Service
      * The store for a consumer that only writes, reads, deletes and checks objects; null when it is not configured.
      * Serves every driver, narrow or wide.
      *
-     * @throws InternalErrorException The store is configured but incomplete, its driver is unknown or its package is missing
+     * @throws InternalErrorException Its driver is unknown or its package is missing
      */
     public function getBasicObjectStorage(string $storeName): ?BasicObjectStorage
     {

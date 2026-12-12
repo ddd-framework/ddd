@@ -809,7 +809,8 @@ return [
 - `PLATFORM_STORAGE_<NAME>_URL` / `_REGION` / `_BUCKET` / `_DIR` / `_<OPTION>` set the platform values (endpoint,
   region, bucket, path, driver options) per host, before the committed key; the settings (driver, pathStyle, prefix,
   timeouts, retries, HTTP version, conditionalWrites, credentials) are committed only;
-  `getObjectStorageNotConfiguredReason($name)` says what is missing.
+  an s3 store without a bucket and a filesystem store without `_DIR` / `path` are not configured (null, never a throw
+  at first use); `getObjectStorageNotConfiguredReason($name)` says what is missing.
 
 ### Files and file sources
 

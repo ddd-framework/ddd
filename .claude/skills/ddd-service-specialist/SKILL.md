@@ -1029,8 +1029,8 @@ A store per tenant, from settings the caller holds (not cached under a name):
   `'timeoutSeconds' => 5, 'maxRetries' => 3`. When uploads still stall or many run in parallel, try
   `'httpVersion' => '1.1'` (parallel requests on their own connections instead of one multiplexed HTTP/2 connection).
 - **`ObjectStorageService`:** `getObjectStorage($name): ?ObjectStorage` and `getBasicObjectStorage($name):
-  ?BasicObjectStorage` (null when not configured; throw for an unknown driver, an incomplete store or a missing driver
-  package), `isObjectStorageConfigured($name)`, `getObjectStorageNotConfiguredReason($name): ?string` (names the
+  ?BasicObjectStorage` (null when not configured, a missing bucket, directory or s3 keys included; throw for an
+  unknown driver or a missing driver package), `isObjectStorageConfigured($name)`, `getObjectStorageNotConfiguredReason($name): ?string` (names the
   settings to set), `getObjectStorageNames()` (committed store names), `setObjectStorage()` /
   `setBasicObjectStorage()` for tests. A store that names a driver but is not configured logs its reason once per
   process (warning); a store without a driver stays silent.
