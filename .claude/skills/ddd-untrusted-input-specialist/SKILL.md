@@ -80,8 +80,7 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
 - **Several URLs (`GuardedHttpFetchService::fetchMultiple()`):** the same parameters plus `$maxConcurrency` (default
   `GuardedHttpFetchService::DEFAULT_MAX_CONCURRENCY` 4, at most `GuardedHttpFetchService::MAX_CONCURRENCY` 16); answers
   `GuardedHttpFetchResults` (an `ObjectSet`, one result per URL in the order given, a URL asked twice has two;
-  `findByRequestedUrl()`, `getSuccessfulResults()`). Each URL runs exactly the single-URL fetch in its own fiber on one
-  shared HTTP client: while one waits (`GuardedHttpFetchService::BATCH_STREAM_SLICE_SECONDS`), the others progress. Name resolution
+  `findByRequestedUrl()`, `getSuccessfulResults()`). Each URL runs exactly the single-URL fetch in its own fiber: while one waits (`GuardedHttpFetchService::BATCH_STREAM_SLICE_SECONDS`), the others progress. Name resolution
   (DNS) is still one after another. `$totalTimeoutSeconds` there is the budget of the whole batch: a URL not done
   by then answers `REASON_TIMEOUT`. Only fibers of the batch are suspended; a fetch inside a fiber of someone else (an
   event loop) blocks as before.
@@ -94,7 +93,10 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
   fragment of the page itself is no navigation.
 - **Pinned connect, several addresses:** the checked addresses are tried IPv4 first, resolver order within a family
   (`GuardedHttpFetchService::orderConnectCandidateIps()`), at most `GuardedHttpFetchService::MAX_CONNECT_ATTEMPTS` (3) per hop; each attempt is
-  pinned to its one address (`resolve`). The next address is tried only after a failed connect before any answer:
+  pinned to its one address (`resolve`) and runs on an HTTP client of its own (`createHttpClient()` per attempt, also
+  per redirect hop and per URL of a batch): curl reuses a connection by host name, not by the `resolve` address, and
+  the native and amp clients keep one DNS override map per client, so a shared client could serve a pin with another
+  pin's connection. The next address is tried only after a failed connect before any answer:
   refused, network or host unreachable, or a connect timeout (curl errors 7 and 28 in the connect phase,
   `GuardedHttpFetchService::CONNECT_FAILURE_MESSAGE_PATTERN`; the timeouts among them
   `GuardedHttpFetchService::CONNECT_TIMEOUT_MESSAGE_PATTERN`). Once an address connects nothing is retried: a 500, a TLS error, a timeout

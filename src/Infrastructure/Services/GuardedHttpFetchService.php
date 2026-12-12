@@ -37,7 +37,8 @@ use Throwable;
  *   and bypass the pinned address;
  * - a byte cap, a time cap per hop and optionally for the whole fetch, an optional Content-Type allow-list (checked
  *   before the body is read);
- * - several URLs at once with {@see self::fetchMultiple()} (same guards, bounded concurrency).
+ * - several URLs at once with {@see self::fetchMultiple()} (same guards, bounded concurrency);
+ * - one HTTP client per pinned attempt: a connection, DNS override or pool of one address is never reused for another.
  *
  * Our own APIs with configured hosts keep using their own clients; a URL from outside goes through here.
  */
@@ -120,8 +121,7 @@ class GuardedHttpFetchService extends Service
         bool $followMetaRefresh = false
     ): GuardedHttpFetchResult {
         $deadlineAt = $totalTimeoutSeconds === null ? null : microtime(true) + max(0.0, $totalTimeoutSeconds);
-        return $this->fetchWithHttpClient(
-            $this->createHttpClient(),
+        return $this->fetchFollowingHops(
             $url,
             $maxBytes,
             $timeoutSeconds,
@@ -162,8 +162,6 @@ class GuardedHttpFetchService extends Service
     ): GuardedHttpFetchResults {
         $deadlineAt = $totalTimeoutSeconds === null ? null : microtime(true) + max(0.0, $totalTimeoutSeconds);
         $maxConcurrency = max(1, min(static::MAX_CONCURRENCY, $maxConcurrency));
-        // one client for the batch: its requests progress together while any one of them waits
-        $httpClient = $this->createHttpClient();
         /** @var GuardedHttpFetchResult[] $guardedHttpFetchResultsByIndex */
         $guardedHttpFetchResultsByIndex = [];
         /** @var string[] $pendingUrlsByIndex */
@@ -176,8 +174,7 @@ class GuardedHttpFetchService extends Service
                     $urlIndex = array_key_first($pendingUrlsByIndex);
                     $pendingUrl = $pendingUrlsByIndex[$urlIndex];
                     unset($pendingUrlsByIndex[$urlIndex]);
-                    $fetchFiber = new Fiber(fn(): GuardedHttpFetchResult => $this->fetchWithHttpClient(
-                        $httpClient,
+                    $fetchFiber = new Fiber(fn(): GuardedHttpFetchResult => $this->fetchFollowingHops(
                         $pendingUrl,
                         $maxBytes,
                         $timeoutSeconds,
@@ -215,9 +212,11 @@ class GuardedHttpFetchService extends Service
     }
 
     /**
-     * The hops of one fetch on the given client.
+     * The hops of one fetch. Every hop gets a new HTTP client, and every further connect attempt of a hop another one
+     * ({@see self::fetchHopTryingConnectCandidates()}): a client never serves two pinned addresses, so no connection,
+     * DNS override or connection pool of one pin is reused for another (curl reuses a connection by host name, not by
+     * the `resolve` address; the native and amp clients keep one DNS override map per client).
      *
-     * @param HttpClientInterface $httpClient
      * @param string $url
      * @param int $maxBytes
      * @param float $timeoutSeconds time budget per hop
@@ -228,8 +227,7 @@ class GuardedHttpFetchService extends Service
      * @param bool $followMetaRefresh
      * @return GuardedHttpFetchResult
      */
-    protected function fetchWithHttpClient(
-        HttpClientInterface $httpClient,
+    protected function fetchFollowingHops(
         string $url,
         int $maxBytes,
         float $timeoutSeconds,
@@ -262,7 +260,7 @@ class GuardedHttpFetchService extends Service
                 }
                 $hopTimeoutSeconds = min($timeoutSeconds, $remainingSeconds);
             }
-            $redirectTarget = $this->fetchHopTryingConnectCandidates($httpClient, $guardedHttpFetchResult, $currentUrl, $connectCandidateIps, $maxBytes, $hopTimeoutSeconds, $allowedContentTypes, $requestHeaders);
+            $redirectTarget = $this->fetchHopTryingConnectCandidates($this->createHttpClient(), $guardedHttpFetchResult, $currentUrl, $connectCandidateIps, $maxBytes, $hopTimeoutSeconds, $allowedContentTypes, $requestHeaders);
             if ($redirectTarget === null && $followMetaRefresh && $guardedHttpFetchResult->isSuccessful()) {
                 $redirectTarget = $this->findMetaRefreshTarget($guardedHttpFetchResult, $currentUrl);
                 if ($redirectTarget !== null) {
@@ -353,8 +351,10 @@ class GuardedHttpFetchService extends Service
     /**
      * One hop over the checked addresses in order: each attempt pinned to one address; the next address only after a
      * connect failure (no answer received), at most MAX_CONNECT_ATTEMPTS, all within `$timeoutSeconds` for the hop.
+     * The first attempt runs on `$httpClient`, every further one on a new client ({@see self::createHttpClient()}):
+     * one client, one pinned address.
      *
-     * @param HttpClientInterface $httpClient
+     * @param HttpClientInterface $httpClient a client no other pinned address used (new for the hop)
      * @param GuardedHttpFetchResult $guardedHttpFetchResult filled in place
      * @param string $url
      * @param string[] $connectCandidateIps checked public addresses, in the order to try
@@ -391,7 +391,7 @@ class GuardedHttpFetchService extends Service
             $this->hopMaxDurationSeconds = $remainingSeconds;
             try {
                 $redirectTarget = $this->fetchHop(
-                    $httpClient,
+                    $attemptIndex === 0 ? $httpClient : $this->createHttpClient(),
                     $guardedHttpFetchResult,
                     $url,
                     $attemptIp,

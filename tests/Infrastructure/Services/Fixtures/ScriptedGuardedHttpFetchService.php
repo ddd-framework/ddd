@@ -20,6 +20,11 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
     /** @var string[] The address each request was pinned to, in order */
     public array $pinnedIps = [];
 
+    /** @var int[] The number of the HTTP client each request ran on (1 = the first client created), in order */
+    public array $requestHttpClientNumbers = [];
+
+    public int $createdHttpClientCount = 0;
+
     /** @var string[] The URL of each request, in order */
     public array $requestedUrls = [];
 
@@ -57,7 +62,9 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
 
     protected function createHttpClient(): HttpClientInterface
     {
-        return new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
+        $httpClientNumber = ++$this->createdHttpClientCount;
+        return new MockHttpClient(function (string $method, string $url, array $options) use ($httpClientNumber): MockResponse {
+            $this->requestHttpClientNumbers[] = $httpClientNumber;
             $this->requestedUrls[] = $url;
             $this->pinnedIps[] = (string)reset($options['resolve']);
             $this->requestTimeouts[] = (string)$options['timeout'];

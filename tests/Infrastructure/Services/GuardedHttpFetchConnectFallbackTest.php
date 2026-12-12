@@ -120,6 +120,28 @@ class GuardedHttpFetchConnectFallbackTest extends TestCase
         $this->assertSame(GuardedHttpConnectFailedException::CURL_ERROR_OPERATION_TIMEDOUT, $loggedContext['curlErrorCode']);
     }
 
+    public function testEveryPinnedAttemptRunsOnAClientOfItsOwn(): void
+    {
+        // two checked addresses of one host: a connection (or DNS override) of the first pin must never serve the second
+        StubDnsPublicUrlGuard::$resolvedIps = [self::FIRST_IPV4, self::SECOND_IPV4];
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            $this->createConnectFailureResponse(self::FIRST_IPV4, 'Connection refused'),
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location: /second']]),
+            new MockResponse('first done', ['http_code' => 200]),
+            new MockResponse('second done', ['http_code' => 200]),
+        ]);
+
+        $guardedHttpFetchResults = $scriptedGuardedHttpFetchService->fetchMultiple(['https://example.com/a', 'https://example.com/b']);
+
+        $this->assertSame(2, $guardedHttpFetchResults->getSuccessfulResults()->count());
+        $this->assertCount(4, $scriptedGuardedHttpFetchService->requestHttpClientNumbers);
+        $this->assertSame(
+            $scriptedGuardedHttpFetchService->requestHttpClientNumbers,
+            array_values(array_unique($scriptedGuardedHttpFetchService->requestHttpClientNumbers)),
+            'no HTTP client served two requests: not across attempts, hops or the URLs of a batch'
+        );
+    }
+
     public function testPrivateAddressesAreNeverTried(): void
     {
         StubDnsPublicUrlGuard::$resolvedIps = [self::FIRST_IPV4, '10.0.0.5', '::1'];

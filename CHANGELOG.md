@@ -15,6 +15,11 @@ Notes on what applications must do after an upgrade. Every release is described 
   `GuardedHttpFetchResult::$charset` keeps the Content-Type's charset (`UntrustedContentHeaders::findCharsetOfContentType()`).
   New `fetchMultiple(string[] $urls, …, int $maxConcurrency = 4)` fetches several URLs in parallel with the same
   guards and answers `GuardedHttpFetchResults` (one result per URL, in order). Existing calls are unchanged.
+- fix(untrusted, security): every pinned request of `GuardedHttpFetchService` runs on an HTTP client of its own (each
+  connect attempt, each redirect hop, each URL of `fetchMultiple()`). A shared client could serve a request pinned to
+  address B on a kept-alive connection to address A of the same host name (curl matches connections by name; the
+  native and amp clients share one DNS override map per client). Host steps: none; a subclass's `createHttpClient()`
+  is now called once per attempt.
 - fix(untrusted): a relative redirect target (`Location`) and a meta refresh target resolve as RFC 3986 5.2 says
   (`DDD\Infrastructure\Http\UrlReferenceResolver::resolveReference()`, also used for the links of
   `HtmlMarkdownConverter`): at `/landing?page=1` a `Location: ?page=2` now fetches `/landing?page=2` (before:
