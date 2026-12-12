@@ -277,6 +277,21 @@ class IsolatedProcessSandboxEnforcementTest extends TestCase
     }
 
     /** @param array<string, string[]> $probeOutcomesByMode */
+    public function testAnUnknownEffectiveIdentityIsNeverCachedUnderASharedKey(): void
+    {
+        $bubblewrap = IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP;
+        try {
+            $this->simulateProbes([$bubblewrap => [IsolatedProcess::SANDBOX_PROBE_RUNS]]);
+            SimulatedProbeIsolatedProcess::$simulatedUnknownEffectiveIdentity = true;
+            $this->assertSame($bubblewrap, SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode());
+            $this->assertSame($bubblewrap, SimulatedProbeIsolatedProcess::findSandboxNetworkNamespaceMode());
+            // probed on every call: nothing was cached
+            $this->assertSame(['unshare - -', 'bubblewrap - -', 'unshare - -', 'bubblewrap - -'], SimulatedProbeIsolatedProcess::$probes);
+        } finally {
+            SimulatedProbeIsolatedProcess::resetSimulation();
+        }
+    }
+
     protected function simulateProbes(array $probeOutcomesByMode): void
     {
         SimulatedProbeIsolatedProcess::resetSimulation();

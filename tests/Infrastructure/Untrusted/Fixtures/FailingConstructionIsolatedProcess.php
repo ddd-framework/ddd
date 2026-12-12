@@ -34,7 +34,7 @@ class FailingConstructionIsolatedProcess extends IsolatedProcess
         return static::probeSandboxOutcome($networkNamespaceMode, null, null);
     }
 
-    public static function sandboxIdentityKeyOf(?int $sandboxUserId, ?int $sandboxGroupId): string
+    public static function sandboxIdentityKeyOf(?int $sandboxUserId, ?int $sandboxGroupId): ?string
     {
         return static::buildSandboxIdentityKey($sandboxUserId, $sandboxGroupId);
     }

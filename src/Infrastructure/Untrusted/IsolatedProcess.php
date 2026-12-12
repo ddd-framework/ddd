@@ -602,6 +602,11 @@ class IsolatedProcess
         $sandboxUserId = $isolatedSandboxSettings?->uid;
         $sandboxGroupId = $isolatedSandboxSettings?->gid;
         $sandboxIdentityKey = static::buildSandboxIdentityKey($sandboxUserId, $sandboxGroupId);
+        if ($sandboxIdentityKey === null) {
+            // the effective identity is unknown: probe every time, never read or write the cache under a shared key
+            $networkNamespaceMode = static::probeSandboxNetworkNamespaceMode($sandboxUserId, $sandboxGroupId);
+            return $networkNamespaceMode !== null && $networkNamespaceMode !== '' ? $networkNamespaceMode : null;
+        }
         if (array_key_exists($sandboxIdentityKey, static::$sandboxNetworkNamespaceModes)) {
             $cachedNetworkNamespaceMode = static::$sandboxNetworkNamespaceModes[$sandboxIdentityKey];
             return $cachedNetworkNamespaceMode !== '' ? $cachedNetworkNamespaceMode : null;
@@ -617,14 +622,15 @@ class IsolatedProcess
 
     /**
      * The cache key of a mode: this process's effective uid / gid (a probe before a privilege drop is not reused after
-     * it) and the sandbox's requested uid / gid (`own` = none requested): `<euid>:<egid>/<uid>:<gid>`.
+     * it) and the sandbox's requested uid / gid (`own` = none requested): `<euid>:<egid>/<uid>:<gid>`; null when the
+     * effective identity cannot be read (then nothing is cached).
      */
-    protected static function buildSandboxIdentityKey(?int $sandboxUserId, ?int $sandboxGroupId): string
+    protected static function buildSandboxIdentityKey(?int $sandboxUserId, ?int $sandboxGroupId): ?string
     {
         try {
             $effectiveIdentity = static::findEffectiveUserId() . ':' . static::findEffectiveGroupId();
         } catch (InternalErrorException) {
-            $effectiveIdentity = 'unknown:unknown';
+            return null;
         }
         return $effectiveIdentity . '/' . ($sandboxUserId ?? 'own') . ':' . ($sandboxGroupId ?? 'own');
     }

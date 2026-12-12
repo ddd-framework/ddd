@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Tests\Infrastructure\Untrusted\Fixtures;
 
+use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Untrusted\IsolatedProcess;
 
 /**
@@ -21,6 +22,8 @@ class SimulatedProbeIsolatedProcess extends IsolatedProcess
 
     public static bool $simulatedPossiblyGvisor = false;
 
+    public static bool $simulatedUnknownEffectiveIdentity = false;
+
     /** @var string[] Every probe: "<mode> <uid or -> <gid or ->" */
     public static array $probes = [];
 
@@ -29,6 +32,7 @@ class SimulatedProbeIsolatedProcess extends IsolatedProcess
         static::$sandboxNetworkNamespaceModes = [];
         static::$probeOutcomesByMode = [];
         static::$simulatedPossiblyGvisor = false;
+        static::$simulatedUnknownEffectiveIdentity = false;
         static::$probes = [];
     }
 
@@ -40,6 +44,14 @@ class SimulatedProbeIsolatedProcess extends IsolatedProcess
             return array_shift(static::$probeOutcomesByMode[$networkNamespaceMode]);
         }
         return $probeOutcomes[0];
+    }
+
+    protected static function findEffectiveUserId(): int
+    {
+        if (static::$simulatedUnknownEffectiveIdentity) {
+            throw new InternalErrorException('The effective uid cannot be read (simulated)');
+        }
+        return parent::findEffectiveUserId();
     }
 
     public static function isPossiblyRunningUnderGvisor(): bool
