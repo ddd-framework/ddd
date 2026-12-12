@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\Base\Services;
 
 use DDD\Domain\Base\Entities\EntitySet;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Domain\Base\Entities\Translatable\Translatable;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\Service;
@@ -14,7 +15,7 @@ use DDD\Infrastructure\Services\Service;
  * All methods previously implemented as static in Translatable are delegated here,
  * so they can be overridden in application-level service configuration.
  */
-class TranslatableService extends Service
+class TranslatableService extends Service implements ScopeBoundServiceStateInterface
 {
     /** @var string Dot path of the settings ({@see Config::getSetting()}, `config/app/Base/Translatable.php`) */
     public const string CONFIG_PATH = 'Base.Translatable';
@@ -114,6 +115,12 @@ class TranslatableService extends Service
     public function getActiveLocalesSet(): ?EntitySet
     {
         return $this->activeLocalesSet;
+    }
+
+    /** Forgets the cached active locales (an application may load them from the scope's database) */
+    public function resetStateForScopeChange(): void
+    {
+        $this->activeLocalesSet = null;
     }
 
     /**

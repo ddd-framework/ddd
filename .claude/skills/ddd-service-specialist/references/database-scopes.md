@@ -29,6 +29,13 @@ EntityManagerFactory::setActiveScope(null);                // back to no active 
   again with an empty snapshot stack (`DDDService::resetEntityRightsRestrictionsStateForNewJob()`), so a
   `deactivateEntityRightsRestrictions()` of one tenant that never reached its restore never reaches the next tenant (a
   late restore after the switch pops nothing). Each scope key has its own entity manager (unit of work) and dialect.
+- The same switch resets the scope-bound state of the Core services the container has built
+  (`EntityManagerFactory::SCOPE_BOUND_SERVICE_CLASS_NAMES`, `ScopeBoundServiceStateInterface::resetStateForScopeChange()`,
+  `EntityManagerFactory::resetScopeBoundServicesOfContainer()`; a service not built yet stays unbuilt):
+  `OauthHttpClientService` drops its OAuth configuration (tokens), `IssuesLogService` its context values,
+  `ObjectStorageService` every store it holds (also those set with `setObjectStorage()`; configured stores are built
+  again on use), `TranslatableService` its cached active locales. Set a tenant's context values, stores and OAuth
+  configuration AFTER `setActiveScope()`.
 - Keys of the entity registries carry the scope: `DoctrineEntityRegistry::buildRegistryIndex()` and
   `VirtualEntityRegistry::buildCacheIndex()` put `EntityManagerFactory::getActiveScopeCacheKeyPrefix()` in front
   (`''` without a scope, so single-database keys stay byte-identical; `tenant-a@g7|` with one).
@@ -189,7 +196,8 @@ $connectionValues->statementTimeoutSeconds = 30;   // this tenant's statements s
   store from settings the caller holds (`ObjectStorageSettings::withRegisteredDriverClass()` resolves the driver class),
   not cached under a name; unusable settings throw `InternalErrorException` with the reason.
 - **Issues context:** `IssuesLogService::setContextValue('tenant', $tenantId)` adds a value to every following issue
-  event until it is set to null (`IssuesLogService::getContextValues()`); a call's own context wins.
+  event until it is set to null or the active scope key changes (`IssuesLogService::getContextValues()`); a call's own
+  context wins. Set it after `setActiveScope()`.
 - **Schema introspection:** `DatabaseSchemaIntrospectionService` (and the PostgreSQL one) drop their memo when the
   active scope key changes (`DatabaseSchemaIntrospectionService::invalidateCacheWhenActiveScopeChanged()`).
 - **Worker reset between scopes:** `WorkerStateReset::resetForScopeChange()` (skill `ddd-message-handler-specialist`)
@@ -222,7 +230,13 @@ class ProcessStateInventoryTest extends \DDD\Testing\Isolation\ProcessStateInven
 - A suite without a booted kernel inventories service properties from the classes: `getServiceClassNamesForInventory()`
   (class names; read with `ProcessStateReflector::reflectServiceClassProperties()`, never built), e.g. every class below
   a `Services` directory with `findClassNamesBelowServicesDirectories($sourceDirectory, $rootNamespace)`. Core's own suite
-  does this, so Core's file classifies the properties of Core's services; a package classifies only its own.
+  does this for Core's `Services` namespaces only: Core's file classifies the properties of those classes. Core's
+  other container services — event listeners and subscribers, authenticators and account providers, Messenger
+  middleware, commands — are not covered; an application or package suite with a container classifies their
+  properties itself. Seven of Core's service entries are class wildcards (`->$*`: `GuardedHttpFetchService`,
+  `SourceMapResolverService`, `RequestService`, `CronsManagementService`, `DatabaseSchemaDiffService`,
+  `IssuesRegistryJobService`, `WorkerTransportsService`): a property added to one of them later is classified with it
+  without a new entry; review the wildcard when such a class gains state.
 - The service inventory builds every service outside a request, console or worker run
   (`ProcessStateReflector::buildServiceForInventory()`). A PHP warning, notice or deprecation raised while a service is
   built is swallowed (an `@`-suppressed one stays suppressed): the service is still built and inventoried, nothing

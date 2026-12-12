@@ -8,12 +8,21 @@ Notes on what applications must do after an upgrade. Every release is described 
   (else the setting `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`) is set on every connect of the scope:
   PostgreSQL `SET statement_timeout`, MariaDB `SET SESSION max_statement_time` (`ScopeStatementTimeoutMiddleware`).
   Unset, nothing is sent (unchanged). Check: a value covers lock waits and long work of the scope too.
-- feat(testing): Core's `config/process-state-classification.php` classifies the properties of Core's services (28 new
-  entries covering 74 properties declared by 25 classes). Core's suite inventories them without a kernel through the new
+- feat(testing): Core's `config/process-state-classification.php` classifies the properties of the classes in Core's
+  `Services` namespaces (28 entries covering 74 properties declared by 25 classes; seven are class wildcards `->$*`).
+  Core's other container services (listeners, subscribers, authenticators, Messenger middleware, commands) stay for the
+  application's suite to classify. Core's suite inventories them without a kernel through the new
   `ProcessStateInventoryTestCase::getServiceClassNamesForInventory()` /
   `findClassNamesBelowServicesDirectories()` and `ProcessStateReflector::reflectServiceClassProperties()`. Check: a
-  package that classified Core's services in its own file (`DDD\…->$…` entries) may delete them; identical categories
-  are accepted twice.
+  package that classified Core's services in its own file (`DDD\…->$…` entries) deletes them; the same category is
+  accepted twice, another category fails its suite (see the next entry).
+- fix(database): a change of the active scope key resets the scope-bound state of the Core services the container has
+  built (`ScopeBoundServiceStateInterface`, `EntityManagerFactory::SCOPE_BOUND_SERVICE_CLASS_NAMES`): the OAuth
+  configuration of `OauthHttpClientService`, the context values of `IssuesLogService`, every store of
+  `ObjectStorageService` (also stores set with `setObjectStorage()`) and the cached locales of `TranslatableService`.
+  Their entries are `resetOnScopeChange` now. Check: a process that switches scopes sets the tenant's context values,
+  stores and OAuth configuration after `setActiveScope()`; a package that classified these four properties as
+  `tenantNeutral` removes its entries (the contradiction fails its inventory suite).
 - feat(exceptions): `ServiceUnavailableException` (503) with an optional retry-after in seconds
   (`retryAfterSeconds:` / `setRetryAfterSeconds()`). `ExceptionListener` adds the response headers of an exception that
   implements the new `ExceptionWithResponseHeadersInterface`: a 503 with a retry-after answers `Retry-After: <seconds>`;

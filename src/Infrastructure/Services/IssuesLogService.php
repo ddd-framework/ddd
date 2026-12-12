@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Infrastructure\Services;
 
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Domain\Base\Entities\MessageHandlers\AppMessageHandler;
 use DDD\Domain\Common\Entities\Issues\Client\ClientIssueContext;
 use DDD\Domain\Common\Entities\Issues\Client\ClientIssueEvent;
@@ -46,7 +47,7 @@ use WeakMap;
  * ({@see IssuesFingerprintBuilder}) and an `event.id`; its context is redacted and its size capped
  * ({@see IssuesLogRedactor}) before any sink sees it.
  */
-class IssuesLogService
+class IssuesLogService implements ScopeBoundServiceStateInterface
 {
     /** @var WeakMap<Throwable, true>|null The throwables already logged in this process */
     protected static ?WeakMap $loggedThrowables = null;
@@ -755,7 +756,8 @@ class IssuesLogService
     /**
      * Sets a value every issue logged from now on carries in its context (a process serving several tenants sets the
      * tenant it works for), or removes it with null. The explicit context of a log call wins over it; it wins over the
-     * values the service adds itself. Process state: set it again (or to null) whenever what it describes changes.
+     * values the service adds itself. Process state: set it again (or to null) whenever what it describes changes; a change
+     * of the active database scope empties it ({@see self::resetStateForScopeChange()}), so set it after the switch.
      *
      * @param string $name The context key
      * @param string|null $value The value; null removes the key
@@ -768,6 +770,15 @@ class IssuesLogService
             return;
         }
         $this->contextValuesByName[$name] = $value;
+    }
+
+    /**
+     * Removes every value set with {@see self::setContextValue()}: the context of the previous scope (its tenant) never
+     * labels an event of the next one. A process that switches scopes sets its values after the switch.
+     */
+    public function resetStateForScopeChange(): void
+    {
+        $this->contextValuesByName = [];
     }
 
     /**

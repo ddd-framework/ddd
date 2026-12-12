@@ -10,6 +10,7 @@ use DDD\Infrastructure\Libs\Http\OAuth\CustomTokenPersistence;
 use DDD\Infrastructure\Libs\Http\OAuth\OauthTokenRefreshFailedException;
 use DDD\Infrastructure\Libs\Http\OAuth\OauthTokenRefreshRefusedException;
 use DDD\Infrastructure\Libs\Http\OAuth\RefreshTokenThrowingTypedFailures;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use GuzzleHttp\Client;
 use GuzzleHttp\HandlerStack;
 use kamermans\OAuth2\GrantType\ClientCredentials;
@@ -18,7 +19,7 @@ use kamermans\OAuth2\OAuth2Middleware;
 use kamermans\OAuth2\Signer\ClientCredentials\BasicAuth;
 use kamermans\OAuth2\Signer\ClientCredentials\PostFormData;
 
-class OauthHttpClientService extends HttpClientService
+class OauthHttpClientService extends HttpClientService implements ScopeBoundServiceStateInterface
 {
     public const string SIGNER_TYPE_POST_FORM_DATA = PostFormData::class;
 
@@ -128,5 +129,14 @@ class OauthHttpClientService extends HttpClientService
     public function getClient(): Client
     {
         return $this->client;
+    }
+
+    /**
+     * Drops the OAuth configuration (tokens of the previous scope's connection): the client is the plain client of a
+     * fresh service until {@see self::setOauthConfig()} is called again.
+     */
+    public function resetStateForScopeChange(): void
+    {
+        $this->client = new Client(static::getRequestSettings());
     }
 }

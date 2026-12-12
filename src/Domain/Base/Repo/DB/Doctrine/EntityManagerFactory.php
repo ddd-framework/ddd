@@ -18,9 +18,15 @@ use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeInUseException;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeConnectGuardMiddleware;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeStatementTimeoutMiddleware;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\NoActiveDatabaseScopeException;
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Domain\Base\Repo\Virtual\VirtualEntityRegistry;
 use DDD\Domain\Common\Services\CacheScopeInvalidationsService;
 use DDD\Domain\Common\Services\EncryptionScopesService;
+use DDD\Domain\Common\Services\OauthHttpClientService;
+use DDD\Domain\Base\Services\TranslatableService;
+use DDD\DDDBundle;
+use DDD\Infrastructure\Services\IssuesLogService;
+use DDD\Infrastructure\Services\ObjectStorageService;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\AuthService;
@@ -28,7 +34,10 @@ use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Traits\Serializer\SerializerRegistry;
 use Doctrine\Common\Proxy\AbstractProxyFactory;
 use Doctrine\ORM\ORMSetup;
+use Error;
 use InvalidArgumentException;
+use Symfony\Component\DependencyInjection\Container;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use RuntimeException;
 
 /**
@@ -48,6 +57,17 @@ use RuntimeException;
  */
 class EntityManagerFactory
 {
+    /**
+     * @var string[] Core services whose state belongs to the scope it was set in ({@see ScopeBoundServiceStateInterface}):
+     *      reset on every change of the active scope key, when the container has built them
+     */
+    public const array SCOPE_BOUND_SERVICE_CLASS_NAMES = [
+        OauthHttpClientService::class,
+        IssuesLogService::class,
+        ObjectStorageService::class,
+        TranslatableService::class,
+    ];
+
     /** @var DoctrineEntityManager[] By scope key ({@see self::buildScopeKey()}) */
     protected static array $instances = [];
 
@@ -512,8 +532,9 @@ class EntityManagerFactory
 
     /**
      * Empties the process caches that hold rows or objects of one scope: both entity registries and the serializer's
-     * instance caches (an entity by class and id would otherwise come back across scopes). The unit of work needs no
-     * clearing: every scope has its own entity manager.
+     * instance caches (an entity by class and id would otherwise come back across scopes), and resets the scope-bound
+     * state of the Core services the container has built ({@see self::SCOPE_BOUND_SERVICE_CLASS_NAMES}). The unit of
+     * work needs no clearing: every scope has its own entity manager.
      */
     public static function clearScopeBoundProcessCaches(): void
     {
@@ -528,6 +549,38 @@ class EntityManagerFactory
         DDDService::instance()->resetEntityRightsRestrictionsStateForNewJob();
         CacheScopeInvalidationsService::resetSnapshotStatics();
         EncryptionScopesService::clearEncryptionScopePasswordCache();
+        static::resetScopeBoundServicesOfProcess();
+    }
+
+    /** {@see self::resetScopeBoundServicesOfContainer()} on the process's container; nothing before a kernel booted */
+    protected static function resetScopeBoundServicesOfProcess(): void
+    {
+        try {
+            $container = DDDBundle::getContainer();
+        } catch (Error) {
+            return; // no container yet (a script or a test without a kernel): no service was built
+        }
+        static::resetScopeBoundServicesOfContainer($container);
+    }
+
+    /**
+     * Resets the scope-bound state of every service of {@see self::SCOPE_BOUND_SERVICE_CLASS_NAMES} the container has
+     * already built (an application subclass registered under the class's id included); never builds one.
+     */
+    public static function resetScopeBoundServicesOfContainer(ContainerInterface $container): void
+    {
+        if (!$container instanceof Container) {
+            return;
+        }
+        foreach (static::SCOPE_BOUND_SERVICE_CLASS_NAMES as $serviceClassName) {
+            if (!$container->initialized($serviceClassName)) {
+                continue;
+            }
+            $service = $container->get($serviceClassName);
+            if ($service instanceof ScopeBoundServiceStateInterface) {
+                $service->resetStateForScopeChange();
+            }
+        }
     }
 
     /**

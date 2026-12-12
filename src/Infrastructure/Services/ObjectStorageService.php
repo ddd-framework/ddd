@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Infrastructure\Services;
 
+use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\ObjectStorage\BasicObjectStorage;
 use DDD\Infrastructure\ObjectStorage\ObjectStorage;
@@ -23,7 +24,7 @@ use Throwable;
  * `Common.ObjectStorage.drivers` ({@see ObjectStorageDriver}); an application adds a driver by configuration, never by
  * extending this service.
  */
-class ObjectStorageService extends Service
+class ObjectStorageService extends Service implements ScopeBoundServiceStateInterface
 {
     /** @var BasicObjectStorage[] The stores built in this process, by name */
     protected array $objectStoragesByName = [];
@@ -99,6 +100,16 @@ class ObjectStorageService extends Service
     public function getObjectStorageNames(): array
     {
         return ObjectStorageSettings::getCommittedStoreNames();
+    }
+
+    /**
+     * Forgets every store of this process, those an application set with {@see self::setObjectStorage()} included (a
+     * store of the previous scope never serves the next one); the configured stores are built again on first use. A
+     * process that switches scopes sets its own stores again after the switch.
+     */
+    public function resetStateForScopeChange(): void
+    {
+        $this->objectStoragesByName = [];
     }
 
     /** Replaces a store (tests, or a store an application builds itself) */
