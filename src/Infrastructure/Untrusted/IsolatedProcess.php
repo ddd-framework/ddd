@@ -70,7 +70,7 @@ class IsolatedProcess
     /**
      * @var string The sandbox's network namespace is created by util-linux `unshare --user --net` (with the caller's
      *     uid and gid mapped) before bubblewrap starts; bubblewrap creates every other namespace, a nested user
-     *     namespace with `--disable-userns` included, and stays in that one. No address, no route, loopback down. The
+     *     namespace with `--disable-userns` included, and stays in that one. No route; loopback down (up under gVisor: its own). The
      *     preferred mode: it never asks the runtime's netlink for anything.
      */
     public const string SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE = 'unshare';
@@ -175,7 +175,7 @@ class IsolatedProcess
     /**
      * Builds the tool's process inside a bubblewrap sandbox (Linux): fresh user, pid, ipc, mount, uts, net and cgroup
      * namespaces (the cgroup namespace only where the kernel has them: gVisor has none), no network (the network
-     * namespace created by `unshare` before bubblewrap: no address, no route, loopback down; where `unshare` cannot,
+     * namespace created by `unshare` before bubblewrap: no route, loopback down (up under gVisor: its own); where `unshare` cannot,
      * bubblewrap's own: loopback only, {@see self::findSandboxNetworkNamespaceMode()}), no further user namespaces
      * (`--disable-userns`), a new session, killed with its parent, no capabilities, a cleared environment (PATH, HOME,
      * TMPDIR, LANG only), a fresh `/proc` and `/dev`, a tmpfs `/tmp` of {@see IsolatedSandboxSettings::$tmpfsSizeBytes},
@@ -295,7 +295,7 @@ class IsolatedProcess
 
     /**
      * `unshare --user --map-user=<uid> --map-group=<gid> --net --`: a user namespace with the caller's own identity
-     * and, owned by it, a fresh network namespace (no address, no route, loopback down); bubblewrap is exec'ed into it
+     * and, owned by it, a fresh network namespace (no route; loopback down, up under gVisor: its own); bubblewrap is exec'ed into it
      * (no fork) and creates every other namespace. `unshare` either creates both namespaces or exits non-zero without
      * running bubblewrap: the host's network is never kept. `--map-user` / `--map-group` need util-linux 2.36.1.
      *
