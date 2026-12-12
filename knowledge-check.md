@@ -1,72 +1,51 @@
-# Knowledge check 4.3.3
+# Knowledge check 4.4.0
 
-Version: 4.3.3
-Since: v4.3.2
+Version: 4.4.0
+Since: v4.3.3
 
 ## Changelog entries
 
-- fix(untrusted): `app:untrusted-input:check-runtime` and `UntrustedInputRuntimeCheckService::checkRuntime()` run every ImageMagick probe (PS, EPS, PDF, SVG, MVG, MSL, TEXT and the PNG/JPEG check) in a PHP child process of its own (`IsolatedProcess`), never in the calling process. An open coder that crashes natively no longer kills the command or a health check (before: exit 139, no output): with ImageMagick 6.9.11 under Debian's default policy (refuses PS/EPS/PDF/XPS only) MSL segfaulted and TEXT aborted; both are now UNSAFE (`ImageMagick crashed while reading MSL (signal 11)`), MVG UNSAFE as decoded. Fail closed: the child gets the ImageMagick and PHP configuration of the environment (`MAGICK_CONFIGURE_PATH`, `MAGICK_HOME`, the module paths, `MAGICK_*_LIMIT`, `PHPRC`, `PHP_INI_SCAN_DIR`) and answers exactly one `ImageMagickProbeAnswer` record naming its ImageMagick, imagick and format list; another runtime than the caller's, no PHP CLI binary, no imagick in the child, a missing, malformed or second record, a non-zero exit, a time limit of 30 s per probe or 60 s for all spent: BROKEN (exit 1), never SAFE. "Unable to set format" counts as refused only when the coder is not in the child's format list. The results are kept once per process except BROKEN ones; `checkRuntime(probeImageMagickCodersAgain: true)` probes afresh (the command does). A host whose PHP-FPM image has no PHP CLI binary gets BROKEN from its health check: install the CLI. Nothing else changes for an image with an allow-list `policy.xml`. — `ddd-untrusted-input-specialist` › SKILL.md (Enforcement › Runtime check: every ImageMagick probe in a child, the modes, the time limits, crash signals, the environment passed, `ImageMagickProbeAnswer`, BROKEN cases, "Unable to set format", the memo without BROKEN results) and `references/imagemagick-policy.md` (ImageMagick 6 / Debian default policy; the build step needs the PHP CLI with the same imagick); README › Untrusted input step 3 (the coders the check fails on, the PHP CLI)
-- docs(untrusted): under gVisor release-20261102.0 the sandbox's network namespace has its own loopback up (gVisor brings it up itself; down from release-20261109.0 on, as on runc); still no route and no host access. — `ddd-untrusted-input-specialist` › SKILL.md ("Network namespace" bullet) and `references/sandbox-under-gvisor.md` (What the tool sees inside, per runtime)
+- fix(entities): the ChangeHistory column `updated` is written on every write of the framework, on MariaDB and PostgreSQL: a new row (`update()`, `insert()`, a new row of `batchUpdate()`) gets `updated` = the time of the write (before: NULL until the row's first full update), and `updatePartialIgnoringRights()` writes `updated` with the named columns (before: never; `created` stays untouched). The generated tables carry no `ON UPDATE CURRENT_TIMESTAMP` and no trigger, so on PostgreSQL a row inserted and afterwards only written partially or by raw SQL kept `updated` NULL for good, and `orderBy=updated desc` was arbitrary; MariaDB tables created with `ON UPDATE CURRENT_TIMESTAMP` hid it. Raw SQL and DQL updates of an application are not covered: they set `updated` themselves (`… = ` . `EntityManagerFactory::getDialect()->now()`). — `ddd-entity-specialist` › SKILL.md (ChangeHistory: "What a write does with the two columns": every write incl. insert, batch and partial write; raw SQL / DQL set `updated` themselves); `ddd-service-specialist` › SKILL.md (atomic SQL rules: raw SQL / DQL sets `updated`; `updatePartialIgnoringRights()` adds `updated`, never `created`)
+- feat(db): `app:db:fill-missing-updated-from-created [--dry-run] [--table=…] [--batch-size=5000]` sets `updated = created` on the rows written before this release (`updated` NULL, `created` set) of every table of a DB entity with ChangeHistory, excluded tables left out; MariaDB and PostgreSQL, idempotent, in id windows (one UPDATE per window), a table or column the database does not have is skipped. Service: `ChangeHistoryUpdatedTimeBackfillService` (`fillMissingUpdatedFromCreated()`, `fillMissingUpdatedFromCreatedInTables()`, `getSqlTableNamesWithChangeHistory()`), results `UpdatedTimeBackfillTableResults`. **Applications:** nothing is required. Run the command once per database (after `--dry-run`) to give old rows an `updated`. Until then rows without `updated` sort after all others for `orderBy=updated desc` (QueryOptions and DQL sort NULL as the smallest value on both engines) and in no defined order among themselves: order lists by `updated desc, id desc`. Own raw SQL on PostgreSQL sorts NULL first for `DESC` unless it says `NULLS LAST`. — `ddd-cli-command-specialist` › SKILL.md (built-in commands table: options, service, result value objects; layout tree); `ddd-entity-specialist` › SKILL.md (ChangeHistory: old rows, the command, NULL order, `updated desc, id desc`); `ddd-query-options-specialist` › SKILL.md (OrderBy: NULL smallest on both engines, `id` as last sort column, old rows until the backfill; added in this pass)
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `ImageMagickProbeAnswer` | src/Infrastructure/Untrusted/ImageMagickProbeAnswer.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::CRASH_SIGNALS` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBES_BUDGET_SECONDS` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_CHILD_CODE` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_ENVIRONMENT_NAMES` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_ENVIRONMENT_NAME_PATTERN` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_CODER` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_RASTER` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_TIMEOUT_SECONDS` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::UNKNOWN_FORMAT_MESSAGE_PATTERN` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `ChangeHistoryUpdatedTimeBackfillService` | src/Domain/Common/Services/ChangeHistoryUpdatedTimeBackfillService.php | .claude/skills/ddd-cli-command-specialist/SKILL.md |
+| `FillMissingUpdatedFromCreated` | src/Symfony/Commands/Base/Database/FillMissingUpdatedFromCreated.php | .claude/skills/ddd-cli-command-specialist/SKILL.md |
+| `UpdatedTimeBackfillTableResult` | src/Domain/Common/Entities/ChangeHistoryBackfill/UpdatedTimeBackfillTableResult.php | .claude/skills/ddd-cli-command-specialist/SKILL.md |
+| `UpdatedTimeBackfillTableResults` | src/Domain/Common/Entities/ChangeHistoryBackfill/UpdatedTimeBackfillTableResults.php | .claude/skills/ddd-cli-command-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change since v4.3.2 (commits `5841079`, `ef69bb5`, `cd3f0d0`,
-  `bbbbebe`, and the probe rework `b0d3021` after a review). Loaded `ddd-composer-update-version` (Step 5a),
-  `ddd-standards`, `ddd-untrusted-input-specialist`; read the `## Unreleased` entries, the net diff `v4.3.2..HEAD` and
-  the docs that teach it.
-- Verified against code (net state after `b0d3021`): `UntrustedInputRuntimeCheckService::checkRuntime()` runs every
-  ImageMagick probe — each interpreter coder (`IMAGEMAGICK_PROBE_MODE_CODER`) and the PNG/JPEG check
-  (`IMAGEMAGICK_PROBE_MODE_RASTER`) — as an `IsolatedProcess` PHP child (`php -r IMAGEMAGICK_PROBE_CHILD_CODE`, values
-  as arguments), never in the calling process: no in-process path is left. The child gets the variables of
-  `IMAGEMAGICK_PROBE_ENVIRONMENT_NAMES` and those matching `IMAGEMAGICK_PROBE_ENVIRONMENT_NAME_PATTERN`, at most
-  `IMAGEMAGICK_PROBE_TIMEOUT_SECONDS` (30) each, all within `IMAGEMAGICK_PROBES_BUDGET_SECONDS` (60). Its stdout counts
-  only with exit 0 and exactly one complete record (`ImageMagickProbeAnswer::fromChildOutput()`: prefix
-  `ImageMagickProbeAnswer::RECORD_PREFIX`, base64 JSON, typed fields, an answer of `ImageMagickProbeAnswer::ANSWERS`);
-  its ImageMagick version, imagick version and format-list hash must equal the caller's ("the CLI's ImageMagick differs
-  from this process's"). A signal of `CRASH_SIGNALS` on a coder child is UNSAFE; no PHP CLI, no autoloader, no imagick
-  in the child, a failed launch, no or a malformed record, a non-zero exit, a spent budget are BROKEN. "Unable to set
-  format" (`UNKNOWN_FORMAT_MESSAGE_PATTERN`) is refused only when the coder is missing from the child's
-  `Imagick::queryFormats()` (`ImageMagickProbeAnswer::$isFormatListed`), else BROKEN. Results are memoized per check
-  name except BROKEN ones; the command probes afresh. The changelog entry matches the code.
-- Process state: `$memoizedImageMagickChecksByName` is covered by `UntrustedInputRuntimeCheckService::$*` ("probes of
-  the host") in `config/process-state-classification.php`. Sink allowlist: the `imagick-decode` entry for the service
-  is gone (no Imagick read left in the parent); the sink scan passes.
-- Tests: `UntrustedInputRuntimeCoderProbeTest` (13 tests) green; the sink scan, process-state inventory and container
-  fetch tests green.
-- Behaviour change an application checks: a host without a PHP CLI binary (or whose CLI has no imagick, or another
-  ImageMagick than PHP-FPM's) now gets BROKEN (exit 1, `isSafe()` false) from the command and from a health check
-  where it used to run the probes in the process. Install the CLI with the same imagick. An image with an allow-list
-  `policy.xml` and a matching CLI sees no change; one on the distribution's default policy sees UNSAFE lines instead of
-  exit 139.
-- Skills new or updated, their `description` triggers: no new skill. `ddd-untrusted-input-specialist` description
-  names "the ImageMagick policy.xml and app:untrusted-input:check-runtime", so a crashing, exit-139 or BROKEN
-  check-runtime routes there (description at the 1024-character limit). SKILL.md Enforcement names every new constant,
-  the new value object and its members, and the BROKEN cases; the "runs in the process as before" sentence is gone.
-- References and READMEs updated: `references/imagemagick-policy.md` (ImageMagick 6 / Debian default policy; in this
-  pass the build step says the probes need the PHP CLI with the same imagick and what is BROKEN). README › Untrusted
-  input step 3: the coders the check fails on (PS/EPS/PDF/SVG/MVG/MSL/TEXT, a crashing coder) and the PHP CLI.
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): the first child-probe
-  constants of `cd3f0d0` (`CODER_PROBE_CHILD_CODE`, `CODER_PROBE_ANSWER_*`, `CODER_PROBE_TIMEOUT_SECONDS`) never shipped
-  and are named nowhere any more; no in-process fallback wording left in skill, references, README or changelog. The
-  gVisor loopback wording now follows the measured table (`references/sandbox-under-gvisor.md`: up only under runsc
-  release-20261102.0) in SKILL.md, the changelog entry and the `IsolatedProcess` docblocks (`bbbbebe`).
-- Standards (`ddd-standards`): no token, secret, setting or env variable of Core's own; the child gets only existing
-  ImageMagick and PHP configuration variables passed through. No finding.
+- Checked by: a fresh session that did not build the change since v4.3.3 (commits `98728c7`, `0713bb7`). Loaded
+  `ddd-composer-update-version` (Step 5a); read the `## Unreleased` entries, the net diff `v4.3.3..HEAD` and the
+  skills that teach it.
+- Verified against code: `DBEntity::mapCreatedAndUpdatedTime()` now writes the modified column whenever a time is set
+  and the model has the column (insert, update, batch row); `DBEntity::updatePartialIgnoringRights()` writes the named
+  fields plus `updated` (`getFieldNamesOfPartialWrite()`, protected; never `created`). `SqlDialect::now()` exists on
+  both dialects, as the changelog and skills name it. `ChangeHistoryUpdatedTimeBackfillService` (public
+  `DDD\Domain\Common\Services` namespace, fetched with `getService()`) skips excluded tables and STI subclasses, checks
+  the live columns through `information_schema` (`current_schema()` / `DATABASE()`), counts, then one
+  `UPDATE … SET updated = created WHERE updated IS NULL AND created IS NOT NULL AND id >= ? AND id < ?` per window of
+  `ChangeHistoryUpdatedTimeBackfillService::DEFAULT_BATCH_SIZE`; dry run counts only. The command
+  (`FillMissingUpdatedFromCreated::COMMAND_NAME`) prints a table of touched or skipped tables and a summary. The NULL
+  ordering claim holds: `NullsOrderingTrait` / `PostgresSqlWalker` append `NULLS FIRST` / `NULLS LAST` so DQL sorts
+  NULL as the smallest value on PostgreSQL as on MariaDB; `updated` is a sort key through `FiltersDefinitions`.
+- Behaviour change an application checks: nothing required. A new row now has `updated` = its insert time (before:
+  NULL until a full update), and a partial write moves `updated`; screens that read "never edited" from `updated` NULL
+  no longer can (compare with `created`). Own raw SQL / DQL updates set `updated` themselves. Run
+  `app:db:fill-missing-updated-from-created --dry-run`, then without it, once per database.
+- Skills new or updated, their `description` triggers: no new skill. `ddd-entity-specialist` names "ChangeHistory" and
+  "auditing" (description at 1024 characters), `ddd-cli-command-specialist` the built-in `app:db` commands, and
+  `ddd-query-options-specialist` sorting / `orderBy=`; the trigger questions below route to them.
+- References and READMEs updated: `ddd-query-options-specialist` › SKILL.md OrderBy gained the NULL order and the
+  stable-order rule (this pass). README: no change (it documents no ChangeHistory write semantics).
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no symbol renamed or
+  removed. `ddd-composer-update-version/references/ddd-3.0-migration.md` describes 3.0's `created` handling and stays
+  true. No skill says `updated` stays NULL on insert or that a partial write leaves it alone any more.
+- Standards (`ddd-standards`): no token, secret, setting or env variable. No finding.
 
 ## Trigger questions
 
@@ -74,6 +53,6 @@ A session given only the skill descriptions; the skill it picked:
 
 | Question | Picked | Expected |
 |---|---|---|
-| `php bin/console app:untrusted-input:check-runtime` segfaults with exit 139 and prints nothing in our Debian image. What is wrong and what fixes it? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
-| check-runtime reports `imagemagick-reads-msl`, `-mvg` and `-text` UNSAFE (`crashed while reading MSL (signal 11)`). Which policy.xml do we need for ImageMagick 6? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
-| After the update our health check says BROKEN "not probed: the CLI's ImageMagick differs from this process's". What does it need? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| On PostgreSQL the `updated` column of our ChangeHistory entities is NULL for most rows. Why, and how do we fix the existing rows? | ddd-entity-specialist | ddd-entity-specialist |
+| How do I fill missing `updated` timestamps in all tables after the framework upgrade? | ddd-cli-command-specialist | ddd-cli-command-specialist |
+| Our admin list sorted by `orderBy=updated desc` shows the history in a random order. How do we get a stable order? | ddd-query-options-specialist | ddd-query-options-specialist |

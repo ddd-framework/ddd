@@ -372,6 +372,12 @@ that is neither selected nor expanded stays hidden. Before 3.28.0 the relation h
 
 Multiple sort columns separated by commas. Each column: `propertyName asc|desc` (direction optional, defaults to `asc`).
 
+**NULL is the smallest value on both engines:** first for `asc`, last for `desc` (on PostgreSQL the SQL walker adds
+`NULLS FIRST` / `NULLS LAST`). Rows with the same value (or NULL) come in no defined order: add `id` as the last sort
+column for a stable list (`?orderBy=updated desc,id desc`). Rows inserted before ddd 4.4.0 may have the ChangeHistory
+column `updated` NULL until `app:db:fill-missing-updated-from-created` ran (skill `ddd-entity-specialist` ›
+ChangeHistory).
+
 ### Fulltext Relevance Score Ordering
 
 The `{propertyName}Score` suffix enables ordering by fulltext relevance (uses `MATCH...AGAINST` score). **Requirements:**
