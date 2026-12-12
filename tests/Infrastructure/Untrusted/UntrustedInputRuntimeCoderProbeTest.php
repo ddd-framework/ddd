@@ -268,7 +268,7 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
 
     public function testTheImageMagickAndPhpConfigurationReachesTheChildAndNothingElse(): void
     {
-        $passedNames = ['MAGICK_CONFIGURE_PATH', 'MAGICK_AREA_LIMIT', 'PHP_INI_SCAN_DIR'];
+        $passedNames = ['XDG_CONFIG_HOME', 'MAGICK_CONFIGURE_PATH', 'MAGICK_AREA_LIMIT', 'PHP_INI_SCAN_DIR'];
         $previousValues = [];
         foreach (array_merge($passedNames, ['DDD_PROBE_TEST_SECRET']) as $environmentName) {
             $previousValues[$environmentName] = getenv($environmentName, true);

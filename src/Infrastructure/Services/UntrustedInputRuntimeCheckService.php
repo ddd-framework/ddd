@@ -89,8 +89,13 @@ class UntrustedInputRuntimeCheckService extends Service
     /** @var int[] Signals of a native crash (SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGSYS) */
     public const array CRASH_SIGNALS = [4, 5, 6, 7, 8, 11, 31];
 
-    /** @var string[] Environment variables passed to a probe child as they are: they decide ImageMagick's and PHP's configuration */
+    /**
+     * @var string[] Environment variables passed to a probe child as they are: they decide ImageMagick's and PHP's
+     *     configuration (`HOME` and `XDG_CONFIG_HOME`: ImageMagick also reads a policy below the user's home)
+     */
     public const array IMAGEMAGICK_PROBE_ENVIRONMENT_NAMES = [
+        'HOME',
+        'XDG_CONFIG_HOME',
         'MAGICK_CONFIGURE_PATH',
         'MAGICK_HOME',
         'MAGICK_CODER_MODULE_PATH',
@@ -411,12 +416,18 @@ class UntrustedInputRuntimeCheckService extends Service
         $workingDirectory = IsolatedProcess::createWorkingDirectory('imagemagick-probe');
         try {
             $probeProcess = $this->createImageMagickProbeChildProcess($mode, $coder, $probeBody, $workingDirectory, $timeoutSeconds);
+            $probeStartSeconds = hrtime(true) / 1e9;
             try {
                 $probeProcess->run();
             } catch (ProcessSignaledException) {
                 // the child died of a signal: the caller reads it from the process
             } catch (ProcessTimedOutException) {
                 throw new InternalErrorException("the probe child exceeded its time limit of {$timeoutSeconds} s");
+            }
+            // the process's own limit has a grace period: a late answer is never taken, whatever it says
+            $probeEndSeconds = hrtime(true) / 1e9;
+            if ($probeEndSeconds - $probeStartSeconds > $timeoutSeconds || ($probeDeadline !== null && $probeEndSeconds > $probeDeadline)) {
+                throw new InternalErrorException("the probe child answered after its time limit of {$timeoutSeconds} s");
             }
             return $probeProcess;
         } finally {
