@@ -761,7 +761,7 @@ $message = $messagesService->sendReply($requestDto->ticketId, $requestDto->body)
 - [ ] Response DTOs extending `RestResponseDto`
 - [ ] HTTP verb attributes + `#[Summary]` on each method
 - [ ] `throwErrors = true` on all services
-- [ ] QueryOptions for list/get, `expand()` for detail endpoints
+- [ ] QueryOptions for list/get; every route that accepts `expand` (lists included) calls `expand()` on what it read — a method-loaded (CLASS_METHOD) relation is never loaded otherwise
 - [ ] Exception PHPDoc (`@throws`)
 - [ ] Thin controller -- business logic in services
 - [ ] Entity objects (not IDs) passed to service methods
