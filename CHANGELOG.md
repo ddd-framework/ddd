@@ -133,6 +133,19 @@ Notes on what applications must do after an upgrade. Every release is described 
   expression gives an empty result marked truncated, never unchecked text. A charset the converter did not read
   (`<meta charset="&#117;tf-7">`) no longer switches libxml to UTF-7. Host steps: none; `META_CHARSET_PATTERN` is gone
   (unreleased).
+- fix(untrusted, security): `HtmlMarkdownConverter` drops a tag name or attribute name longer than
+  `HtmlMarkdownConverter::MAX_MARKUP_NAME_BYTES` (64). libxml reads at most 100 characters of a name and parses the rest
+  as further attributes, so one tag of 2 MB of 100-character names became thousands of uncounted attributes (5.9 s,
+  quadratic; now under 0.01 s). The tokenizer also balances the nesting it hands to the parser (an end tag closes the
+  elements above its own, `HtmlMarkdownConverter::VOID_ELEMENTS` stay empty, an unclosed list item, cell, row, term,
+  option or paragraph is closed by its next sibling) and leaves out start tags past
+  `HtmlMarkdownConverter::MAX_PARSER_NESTING_DEPTH` (200) open elements, their text kept: libxml stopped the whole page
+  silently at 256 open elements. Host steps: none.
+- fix(untrusted): `SafeXml::loadHtml()` replaces invalid UTF-8 before the parse (`mb_scrub()`), so libxml never falls
+  back to Latin-1 from the first bad byte; callers pass UTF-8 (`HtmlMarkdownConverter::convertToUtf8()`, now public).
+  The meta refresh scan of `GuardedHttpFetchService` converts the page from the answer's charset, else its `<meta
+  charset>` (text encodings only), and requests a non-ASCII target percent-encoded: a Windows-1251 page refreshing to
+  `/страница` was followed as mojibake. Host steps: none.
 
 ## 4.1.1
 

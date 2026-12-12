@@ -9,6 +9,7 @@ use DDD\Infrastructure\Http\UrlReferenceResolver;
 use DDD\Infrastructure\Untrusted\GuardedHttpConnectFailedException;
 use DDD\Infrastructure\Untrusted\GuardedHttpFetchResult;
 use DDD\Infrastructure\Untrusted\GuardedHttpFetchResults;
+use DDD\Infrastructure\Untrusted\HtmlMarkdownConverter;
 use DDD\Infrastructure\Untrusted\SafeXml;
 use DDD\Infrastructure\Untrusted\UntrustedContentException;
 use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
@@ -376,7 +377,9 @@ class GuardedHttpFetchService extends Service
     /**
      * The target of an HTML meta refresh of a read page: `<meta http-equiv="refresh" content="<delay>;url=<target>">`
      * outside `<noscript>`, delay at most META_REFRESH_MAX_DELAY_SECONDS, an absolute http(s) target other than the
-     * page itself. Only the first META_REFRESH_SCAN_BYTES of the body are parsed, through {@see SafeXml::loadHtml()}.
+     * page itself. Only the first META_REFRESH_SCAN_BYTES of the body are parsed, through {@see SafeXml::loadHtml()},
+     * converted to UTF-8 first from the answer's charset, else the page's `<meta charset>` (text encodings only,
+     * {@see HtmlMarkdownConverter::convertToUtf8()}); a non-ASCII target is requested as percent-encoded UTF-8.
      *
      * @param GuardedHttpFetchResult $guardedHttpFetchResult a successful answer
      * @param string $pageUrl the URL the body was read from
@@ -390,7 +393,12 @@ class GuardedHttpFetchService extends Service
             return null;
         }
         try {
-            $domDocument = SafeXml::loadHtml(substr($guardedHttpFetchResult->body, 0, static::META_REFRESH_SCAN_BYTES));
+            $scannedBody = substr($guardedHttpFetchResult->body, 0, static::META_REFRESH_SCAN_BYTES);
+            // the parser reads UTF-8 only: convert from the server's charset, else the page's declared one
+            $domDocument = SafeXml::loadHtml(HtmlMarkdownConverter::convertToUtf8(
+                $scannedBody,
+                $guardedHttpFetchResult->charset ?? HtmlMarkdownConverter::findDeclaredCharsetOfHtml($scannedBody)
+            ));
         } catch (UntrustedContentException) {
             return null;
         }
@@ -405,6 +413,12 @@ class GuardedHttpFetchService extends Service
             if ($metaRefreshTarget === null) {
                 continue;
             }
+            // a non-ASCII target (read as UTF-8 above) is requested percent-encoded, as browsers do
+            $metaRefreshTarget = (string)preg_replace_callback(
+                '/[\x80-\xff]/',
+                static fn(array $byteMatches): string => rawurlencode($byteMatches[0]),
+                $metaRefreshTarget
+            );
             $absoluteTarget = $this->resolveRedirectTarget(new GuardedHttpFetchResult(), $pageUrl, $metaRefreshTarget);
             // a refresh to the page itself (a fragment of it included) is no navigation
             if ($absoluteTarget === null || preg_match('#^https?://#i', $absoluteTarget) !== 1

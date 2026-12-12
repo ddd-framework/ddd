@@ -81,6 +81,14 @@ class SafeXmlTest extends TestCase
         }
     }
 
+    public function testInvalidUtf8IsReplacedAndNeverReadAsLatin1(): void
+    {
+        $domDocument = SafeXml::loadHtml("<body><p>bad \xC3 byte</p><p>Käse</p>");
+
+        $this->assertSame("bad ? byte", $domDocument->getElementsByTagName('p')->item(0)?->textContent);
+        $this->assertSame('Käse', $domDocument->getElementsByTagName('p')->item(1)?->textContent);
+    }
+
     public function testXmlKeepsItsGuarantees(): void
     {
         $this->assertSame('x', SafeXml::loadXml('<a><b>x</b></a>')->documentElement->textContent);

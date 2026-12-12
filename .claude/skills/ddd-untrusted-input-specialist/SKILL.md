@@ -40,7 +40,7 @@ dimensions).
 | decode an image | `RasterImageDecoder::readBlob($bytes)` / `readFirstFrameOfFile($path)`; `probe($bytes)` → `RasterImageInfo` (width, height, mimeType from the bytes); `detectFormat()` / `isAllowed()`; encode with `setOutputFormat($imagick, 'jpg')` (upper-case coder name) | `new Imagick()` + `readImageBlob()` (the magic bytes pick the coder: PostScript runs Ghostscript) |
 | fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds, $followMetaRefresh, $crossOriginRequestHeaderNames)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `charset`, `refusalReason`); several at once: `fetchMultiple($urls, …, $maxConcurrency)` → `GuardedHttpFetchResults`; the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
 | a fetched HTML page as text for a model | `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown` (`title`, `markdown`, `isTruncated`); `convertPlainTextToMarkdown()`; below | an own DOM walk, a third-party HTML parser, `strip_tags()` |
-| parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` (reads UTF-8 whatever the page declares, `SafeXml::HTML_PARSE_IGNORE_ENCODING`: convert first) / `createReader()`; no libxml error is collected or reported (`SafeXml::LIBXML_SILENT_FLAGS`, internal error list off during the parse) | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()`, `libxml_use_internal_errors(true)` around a parse of foreign bytes (every error kept in memory) |
+| parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` (reads UTF-8 whatever the page declares, `SafeXml::HTML_PARSE_IGNORE_ENCODING`: convert first with `HtmlMarkdownConverter::convertToUtf8()`; invalid UTF-8 is replaced, never read as Latin-1) / `createReader()`; no libxml error is collected or reported (`SafeXml::LIBXML_SILENT_FLAGS`, internal error list off during the parse) | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()`, `libxml_use_internal_errors(true)` around a parse of foreign bytes (every error kept in memory) |
 | a path from a request | `ContainedPath::resolveExistingFile($root, $relative, ['svg'])` / `resolveNewFile()` | `file_get_contents($root . $requestDto->path)` |
 | run a converter / scanner | `IsolatedProcess::create($binary, $arguments, $workingDirectory, $timeout)` + `createWorkingDirectory()` / `removeWorkingDirectory()` | `exec()`, `shell_exec()`, `Process::fromShellCommandline()`, foreign names on a command line |
 | run a converter without network, other processes or host files (Linux) | `IsolatedProcess::createSandboxed($binary, $arguments, $workingDirectory, $isolatedSandboxSettings)` → `IsolatedSandboxProcess` (bubblewrap; below) | a converter of a shared worker on the host's network |
@@ -87,7 +87,8 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
 - **Meta refresh (opt-in):** with `$followMetaRefresh`, a successful answer of a
   `GuardedHttpFetchService::META_REFRESH_CONTENT_TYPES` type (`text/html`, `application/xhtml+xml`) whose
   first `GuardedHttpFetchService::META_REFRESH_SCAN_BYTES` (64 KB, parsed through `SafeXml::loadHtml()`) carry
-  `<meta http-equiv="refresh" content="N;url=…">` outside `<noscript>`, with N at most
+  `<meta http-equiv="refresh" content="N;url=…">` outside `<noscript>` (the bytes converted to UTF-8 from the
+  answer's charset, else the page's `<meta charset>`; a non-ASCII target is requested percent-encoded), with N at most
   `GuardedHttpFetchService::META_REFRESH_MAX_DELAY_SECONDS` (5), is followed like a redirect: the target is guarded and
   pinned again and counts against `$maxRedirects` (`redirectCount` counts both, `GuardedHttpFetchResult::$metaRefreshCount`
   the refreshes; `GuardedHttpFetchResult::clearAnswerOfLastHop()` empties the refresh page's answer before the next hop).
@@ -150,7 +151,12 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   instructions, `<meta>` and the raw text of `HtmlMarkdownConverter::DROPPED_RAW_TEXT_ELEMENTS` (script, style,
   textarea, iframe, noembed, noframes) never reach the parser; `<title>` and `<xmp>` content is text. So what the caps
   count is exactly what the parser sees, whatever its own lexing (before, `<!-- <x a=" -->` hid every later attribute
-  from the count: 208 s, 203 MB). Entities are never expanded (`&secret;` stays text).
+  from the count: 208 s, 203 MB). A tag or attribute name longer than `HtmlMarkdownConverter::MAX_MARKUP_NAME_BYTES`
+  (64) drops the tag or the attribute (libxml reads 100 characters of a name and parses the rest as further, uncounted
+  attributes). The nesting the parser gets is balanced (an end tag closes the elements above its own, an unclosed list
+  item, cell, row or paragraph is closed by its next sibling, `HtmlMarkdownConverter::VOID_ELEMENTS` stay empty), and
+  past `HtmlMarkdownConverter::MAX_PARSER_NESTING_DEPTH` (200) open elements start tags are left out with their text
+  kept: libxml ends the whole page silently at 256. Entities are never expanded (`&secret;` stays text).
 - Charset: the given one (the server's), else a `<meta charset>` in the first
   `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES` (`HtmlMarkdownConverter::findDeclaredCharsetOfHtml()`, a forward scan),
   else UTF-8; the parser then reads the converted UTF-8 and ignores every declaration (`<meta>` dropped,
@@ -221,7 +227,9 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   `http(s)://` in text is an autolink (target http(s); its trailing `~`, `*`, `_` lose their backslash and may format
   as strikethrough or emphasis), and pandoc shows `:x:` shortcodes as emoji. A linkify plugin that finds more than GFM
   (linkify-it: bare domains, e-mail addresses with other characters) makes links the escapes cannot stop: render with
-  it off, or treat those links as foreign.
+  it off, or treat those links as foreign. markdown-it with `linkify: true` decodes entities before it links, so it
+  still links `ftp://`, an explicit `mailto:` and a scheme-relative `//host` of the text; keep linkify off, or check
+  every link target it makes (http(s) only) before showing it.
 - `convertPlainTextToMarkdown($text, $baseUrl, $charset, $maxMarkdownCharacters, $maxTextBytes)` for a `text/plain`
   answer: the text cut at `$maxTextBytes` (default `DEFAULT_MAX_HTML_BYTES`), read line by line up to the markdown
   budget (a run of line ends at once), controls removed, every line through `escapeMarkdownText()`, blank runs

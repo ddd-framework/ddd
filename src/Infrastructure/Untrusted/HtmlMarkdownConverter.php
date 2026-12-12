@@ -27,7 +27,9 @@ use DOMXPath;
  * {@see SafeXml::loadHtml()} (no network, no DTD, no entity expansion) as plain tags and text only: comments, doctypes,
  * processing instructions, `<meta>` and the raw text of scripts and styles never reach the parser, so the caps on tags
  * and attributes count exactly what the parser gets; nothing of the page is executed or followed. Caps: the HTML bytes,
- * tags and attributes before parsing, the nesting depth walked (deeper content becomes plain text), the quote and list
+ * tags and attributes before parsing, the length of tag and attribute names (the parser reads a long name as many
+ * attributes), the nesting handed to the parser (deeper start tags are left out, their text stays: the parser would
+ * stop the whole page at 256 open elements), the nesting depth walked (deeper content becomes plain text), the quote and list
  * levels written, the markdown's length — enforced while the markdown is built ({@see HtmlMarkdownOutputBudget}), not
  * only at the end — and the rows and columns of a table. No regular expression runs over the whole HTML or the whole
  * markdown, none backtracks: the work is linear in the input. A regular expression that fails anyway (a PCRE limit) never
@@ -53,6 +55,49 @@ class HtmlMarkdownConverter
      *          attribute of a tag with the ones before it: a tag of many attributes costs quadratic time
      */
     public const int MAX_TAG_ATTRIBUTES = 256;
+
+    /**
+     * @var int Bytes of a tag or attribute name at most; a longer tag is dropped, a longer attribute left out. The
+     *          parser reads at most 100 characters of a name and parses the rest as further attributes: a long name
+     *          would reach it as thousands of attributes the caps never counted
+     */
+    public const int MAX_MARKUP_NAME_BYTES = 64;
+
+    /**
+     * @var int Elements open at once in the HTML the parser gets; deeper start tags are left out (their text stays in
+     *          the deepest written element). The parser stops reading the whole page at 256 open elements
+     */
+    public const int MAX_PARSER_NESTING_DEPTH = 200;
+
+    /** @var string[] Elements the parser never keeps open (no content, no end tag) */
+    public const array VOID_ELEMENTS = [
+        'area', 'base', 'basefont', 'br', 'col', 'frame', 'hr', 'img', 'input', 'isindex', 'link', 'meta', 'param',
+    ];
+
+    /**
+     * @var array<string, string[][]> Start tags that close an open element of the same kind (an unclosed list item,
+     *          cell, row, term, option, paragraph), as browsers and the parser do: tag => [elements closed, elements
+     *          that stop the search]; the search looks at the IMPLIED_END_SEARCH_DEPTH innermost elements
+     */
+    protected const array IMPLIED_END_TAGS = [
+        'li' => [['li'], ['ul', 'ol', 'menu']],
+        'dt' => [['dt', 'dd'], ['dl']],
+        'dd' => [['dt', 'dd'], ['dl']],
+        'td' => [['td', 'th'], ['tr', 'table']],
+        'th' => [['td', 'th'], ['tr', 'table']],
+        'tr' => [['tr'], ['table', 'thead', 'tbody', 'tfoot']],
+        'thead' => [['thead', 'tbody', 'tfoot'], ['table']],
+        'tbody' => [['thead', 'tbody', 'tfoot'], ['table']],
+        'tfoot' => [['thead', 'tbody', 'tfoot'], ['table']],
+        'option' => [['option'], ['select', 'datalist']],
+        'p' => [['p'], ['div', 'td', 'th', 'li', 'blockquote', 'table', 'section', 'article', 'main', 'body']],
+    ];
+
+    /** @var int Innermost open elements searched for an implied end (bounds the work per tag) */
+    protected const int IMPLIED_END_SEARCH_DEPTH = 16;
+
+    /** @var string[] Elements the parser keeps once (a second start tag adds nothing): not counted as nesting */
+    protected const array DOCUMENT_ELEMENTS = ['html', 'head', 'body'];
 
     /** @var int Characters of markdown at most; longer markdown is cut */
     public const int DEFAULT_MAX_MARKDOWN_CHARACTERS = 100000;
@@ -526,6 +571,13 @@ class HtmlMarkdownConverter
      * - DROPPED_RAW_TEXT_ELEMENTS are dropped with their content up to their end tag, DROPPED_ELEMENTS (`<meta>`) are
      *   dropped; the content of `<title>` is text up to `</title`, of `<xmp>` text in a `<pre>`, `<plaintext>` makes
      *   the rest text;
+     * - a tag name or attribute name longer than MAX_MARKUP_NAME_BYTES drops the tag or the attribute (the parser would
+     *   read the rest of a long name as further attributes);
+     * - the nesting is balanced: an end tag closes the open elements above its element (each written as an end tag),
+     *   an end tag of no open element is written as it was (the parser ignores it or writes an empty element), a
+     *   start tag of IMPLIED_END_TAGS closes an unclosed sibling; past MAX_PARSER_NESTING_DEPTH open elements a start
+     *   tag is left out with its end tag, its text stays (the parser keeps at most what is written open, and stops the
+     *   whole page at 256);
      * - the HTML is cut before markup past MAX_HTML_TAGS, a tag with more than MAX_TAG_ATTRIBUTES attributes or past
      *   MAX_HTML_ATTRIBUTES attributes in all ($htmlMarkdown is then marked truncated).
      *
@@ -543,6 +595,12 @@ class HtmlMarkdownConverter
         $offset = 0;
         $markupCount = 0;
         $totalAttributeCount = 0;
+        /** @var string[] $openElementNames the elements open in the written HTML, innermost last */
+        $openElementNames = [];
+        /** @var array<string, int> $openElementCounts open elements by name */
+        $openElementCounts = [];
+        /** @var array<string, int> $leftOutElementCounts start tags left out past the nesting cap whose end tag is due */
+        $leftOutElementCounts = [];
         while ($offset < $htmlLength) {
             $markupStart = strpos($html, '<', $offset);
             if ($markupStart === false) {
@@ -620,6 +678,7 @@ class HtmlMarkdownConverter
                     }
                 }
                 if (!$isEndTag && !isset($writtenAttributeNames[$attributeName]) && ctype_alpha($attributeName[0])
+                    && strlen($attributeName) <= static::MAX_MARKUP_NAME_BYTES
                     && strspn($attributeName, static::ATTRIBUTE_NAME_CHARACTERS) === strlen($attributeName)
                 ) {
                     $writtenAttributeNames[$attributeName] = true;
@@ -633,10 +692,25 @@ class HtmlMarkdownConverter
                 break;
             }
             $offset = $position;
-            if (strspn($tagName, static::TAG_NAME_CHARACTERS) !== strlen($tagName) || in_array($tagName, static::DROPPED_ELEMENTS, true)) {
+            if (strlen($tagName) > static::MAX_MARKUP_NAME_BYTES || strspn($tagName, static::TAG_NAME_CHARACTERS) !== strlen($tagName)
+                || in_array($tagName, static::DROPPED_ELEMENTS, true)
+            ) {
                 continue;
             }
             if ($isEndTag) {
+                if (($leftOutElementCounts[$tagName] ?? 0) > 0) {
+                    $leftOutElementCounts[$tagName]--;
+                    continue;
+                }
+                if (($openElementCounts[$tagName] ?? 0) > 0) {
+                    // close the elements above it too (each pop is paid for by its push: linear)
+                    do {
+                        $closedElementName = array_pop($openElementNames);
+                        $openElementCounts[$closedElementName]--;
+                        $parserHtml .= '</' . $closedElementName . '>';
+                    } while ($closedElementName !== $tagName);
+                    continue;
+                }
                 $parserHtml .= '</' . $tagName . '>';
                 continue;
             }
@@ -658,7 +732,37 @@ class HtmlMarkdownConverter
                 $parserHtml .= '<pre>' . str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], substr($html, $offset)) . '</pre>';
                 break;
             }
+            if (in_array($tagName, static::DOCUMENT_ELEMENTS, true)) {
+                $parserHtml .= '<' . $tagName . $attributesHtml . '>';
+                continue;
+            }
+            if (isset(static::IMPLIED_END_TAGS[$tagName])) {
+                [$closedElementNames, $boundaryElementNames] = static::IMPLIED_END_TAGS[$tagName];
+                $searchEnd = max(0, count($openElementNames) - static::IMPLIED_END_SEARCH_DEPTH);
+                for ($openIndex = count($openElementNames) - 1; $openIndex >= $searchEnd; $openIndex--) {
+                    if (in_array($openElementNames[$openIndex], $closedElementNames, true)) {
+                        while (count($openElementNames) > $openIndex) {
+                            $closedElementName = array_pop($openElementNames);
+                            $openElementCounts[$closedElementName]--;
+                            $parserHtml .= '</' . $closedElementName . '>';
+                        }
+                        break;
+                    }
+                    if (in_array($openElementNames[$openIndex], $boundaryElementNames, true)) {
+                        break;
+                    }
+                }
+            }
+            $isVoidElement = in_array($tagName, static::VOID_ELEMENTS, true);
+            if (!$isVoidElement && count($openElementNames) >= static::MAX_PARSER_NESTING_DEPTH) {
+                $leftOutElementCounts[$tagName] = ($leftOutElementCounts[$tagName] ?? 0) + 1;
+                continue;
+            }
             $parserHtml .= '<' . $tagName . $attributesHtml . '>';
+            if (!$isVoidElement) {
+                $openElementNames[] = $tagName;
+                $openElementCounts[$tagName] = ($openElementCounts[$tagName] ?? 0) + 1;
+            }
         }
         return $parserHtml;
     }
@@ -757,13 +861,14 @@ class HtmlMarkdownConverter
 
     /**
      * Foreign bytes as valid UTF-8: converted from a text encoding of TEXT_CHARSETS, else read as UTF-8; invalid
-     * sequences replaced.
+     * sequences replaced. Use it before {@see SafeXml::loadHtml()} with the server's charset, else the page's
+     * ({@see self::findDeclaredCharsetOfHtml()}).
      *
      * @param string $text
-     * @param string|null $charset
+     * @param string|null $charset the declared charset; null or a name outside TEXT_CHARSETS = UTF-8
      * @return string
      */
-    protected static function convertToUtf8(string $text, ?string $charset): string
+    public static function convertToUtf8(string $text, ?string $charset): string
     {
         $encoding = $charset === null ? null : (static::TEXT_CHARSETS[strtolower(trim($charset))] ?? null);
         if ($encoding !== null && $encoding !== 'UTF-8') {

@@ -259,6 +259,50 @@ class HtmlMarkdownConverterHostileInputTest extends TestCase
         $this->assertFalse(HtmlMarkdownConverter::convertHtmlToMarkdown($withinLimits, 'https://example.com/')->isTruncated);
     }
 
+    public function testLongNamesReachTheParserAsNoUncountedAttributes(): void
+    {
+        // the parser reads at most 100 characters of a name and parses the rest as further attributes
+        $runOfLongNames = '';
+        for ($nameNumber = 0; strlen($runOfLongNames) < 2090000; $nameNumber++) {
+            $runOfLongNames .= str_pad((string)$nameNumber, 100, 'a', STR_PAD_LEFT);
+        }
+        $htmlPages = [
+            'distinct 100-character names without spaces' => '<body><p>before</p><p ' . $runOfLongNames . '>x</p><p>after</p>',
+            'a tag name of 2 MB' => '<body><p>before</p><p' . str_repeat('a', 2000000) . ' hidden>x</p><p>after</p>',
+            'an end tag name of 2 MB' => '<body><p>before</p></p' . str_repeat('a', 2000000) . '><p>after</p>',
+        ];
+        foreach ($htmlPages as $pageName => $html) {
+            $startedAt = microtime(true);
+            $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/');
+            $this->assertLessThan(0.5, microtime(true) - $startedAt, $pageName);
+            $this->assertStringStartsWith('before', $htmlMarkdown->markdown, $pageName);
+            $this->assertStringContainsString('after', $htmlMarkdown->markdown, $pageName);
+        }
+        $longAttributeName = str_repeat('a', HtmlMarkdownConverter::MAX_MARKUP_NAME_BYTES + 1);
+        $this->assertStringContainsString(
+            'shown',
+            HtmlMarkdownConverter::convertHtmlToMarkdown('<body><p ' . $longAttributeName . 'hidden>shown</p>', 'https://example.com/')->markdown
+        );
+    }
+
+    public function testNestingThePageCannotEndTheParse(): void
+    {
+        $htmlPages = [
+            'nested divisions' => '<body><p>before</p>' . str_repeat('<div>', 256) . 'deep text' . str_repeat('</div>', 256) . '<p>after</p>',
+            'end tags the parser ignores' => '<body><p>before</p>' . str_repeat('<b><div></b>', 300) . 'deep text<p>after</p>',
+            'paragraphs closed by headings' => '<body><p>before</p>' . str_repeat('<p><h1>h</h1>' . str_repeat('<span>', 50) . 'deep text</p>', 20) . '<p>after</p>',
+            'unclosed list items' => '<body><p>before</p><ul>' . str_repeat('<li>deep text', 400) . '</ul><p>after</p>',
+        ];
+        foreach ($htmlPages as $pageName => $html) {
+            $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/');
+            $this->assertStringStartsWith('before', $htmlMarkdown->markdown, $pageName);
+            $this->assertStringContainsString('deep text', $htmlMarkdown->markdown, $pageName);
+            $this->assertStringEndsWith('after', $htmlMarkdown->markdown, $pageName);
+        }
+        $unclosedListItems = HtmlMarkdownConverter::convertHtmlToMarkdown('<body><ul>' . str_repeat('<li>item', 400) . '</ul>', 'https://example.com/');
+        $this->assertSame(400, substr_count($unclosedListItems->markdown, '- item'));
+    }
+
     public function testGfmAutolinksSwallowNoEscapeAndReachNoOtherScheme(): void
     {
         // N1: cmark-gfm and pandoc's gfm run `www.` up to the next `<`, backslash included: `\<` became a raw `<`

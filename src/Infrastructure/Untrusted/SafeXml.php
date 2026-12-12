@@ -68,8 +68,10 @@ class SafeXml
 
     /**
      * Parses HTML (tolerant, as a browser would) without network and without implied DOCTYPE handling. Scripts in it
-     * stay inert text nodes: nothing here runs them. The bytes are read as UTF-8 whatever charset the document declares
-     * (convert foreign bytes to UTF-8 first): a `<meta charset>` cannot make the parser decode them as UTF-7.
+     * stay inert text nodes: nothing here runs them. The caller passes UTF-8: a charset the document declares is
+     * ignored (a `<meta charset>` cannot make the parser decode the bytes as UTF-7), so foreign bytes in another
+     * encoding are converted first ({@see HtmlMarkdownConverter::convertToUtf8()}); invalid UTF-8 sequences are
+     * replaced by U+FFFD before the parse (`mb_scrub()`), so the parser never falls back to Latin-1.
      * @param string $html
      * @param int $maxBytes
      * @return DOMDocument
@@ -80,6 +82,7 @@ class SafeXml
         if (strlen($html) > $maxBytes) {
             throw new UntrustedContentException(sprintf('The HTML document is larger than %d bytes.', $maxBytes));
         }
+        $html = mb_scrub($html, 'UTF-8');
         $domDocument = new DOMDocument();
         static::runWithoutCollectingErrors(
             static fn(): bool => $domDocument->loadHTML(

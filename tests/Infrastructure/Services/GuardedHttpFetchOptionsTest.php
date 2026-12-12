@@ -272,6 +272,34 @@ class GuardedHttpFetchOptionsTest extends TestCase
         $this->assertSame('second page', $guardedHttpFetchResult->body);
     }
 
+    public function testAMetaRefreshTargetIsReadInThePagesCharset(): void
+    {
+        $refreshPage = static fn(string $charsetDeclaration): string => mb_convert_encoding(
+            $charsetDeclaration . '<meta http-equiv="refresh" content="0;url=/страница?q=да"><p>Привет</p>',
+            'Windows-1251',
+            'UTF-8'
+        );
+        $answers = [
+            'declared by the server' => new MockResponse($refreshPage(''), ['http_code' => 200, 'response_headers' => ['Content-Type: text/html; charset=windows-1251']]),
+            'declared by the page' => new MockResponse($refreshPage('<meta charset="windows-1251">'), ['http_code' => 200, 'response_headers' => ['Content-Type: text/html']]),
+        ];
+        foreach ($answers as $answerName => $refreshPageResponse) {
+            $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+                $refreshPageResponse,
+                new MockResponse('target', ['http_code' => 200, 'response_headers' => ['Content-Type: text/plain']]),
+            ]);
+
+            $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/start', followMetaRefresh: true);
+
+            $this->assertSame('target', $guardedHttpFetchResult->body, $answerName);
+            $this->assertSame(
+                'https://example.com/' . rawurlencode('страница') . '?q=' . rawurlencode('да'),
+                $guardedHttpFetchResult->finalUrl,
+                $answerName
+            );
+        }
+    }
+
     public function testARefreshToAFragmentOfThePageIsNoNavigation(): void
     {
         $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([$this->createRefreshPageResponse('0;url=#top')]);
