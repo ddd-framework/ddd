@@ -1,11 +1,11 @@
 # Changelog
 
+Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
+
 ## Unreleased
 
 - docs(untrusted): under gVisor the sandbox's network namespace has its own loopback up (gVisor brings it up itself);
   still no route and no host access. "Loopback down" holds on runc only.
-
-Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
 ## 4.3.2
 
