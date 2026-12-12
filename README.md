@@ -668,10 +668,12 @@ Patterns are shell globs over the symbol; an entry without a reason is refused.
 Bytes and strings the server did not produce are never executed or interpreted as code. Core ships the helpers
 (`DDD\Infrastructure\Untrusted`): `RasterImageDecoder` (fixed-format Imagick decode of JPEG/PNG/GIF/WebP/HEIC only),
 `GuardedHttpFetchService` (public-address guard per hop, pinned connect, the next checked address after a failed
-connect, never a proxy of the environment, byte and time caps per hop and per fetch, the Content-Type charset, an
-opt-in HTML meta refresh followed as a redirect, `fetchMultiple()` for several URLs in parallel), `SafeXml`,
-`HtmlMarkdownConverter` (foreign HTML as markdown for a model: main region, absolute http(s) links only, nothing
-active or hidden, size and depth caps; parsed through `SafeXml`),
+connect, an HTTP client of its own per pinned attempt, never a proxy of the environment, byte and time caps per hop
+and per fetch, the Content-Type charset, an opt-in HTML meta refresh followed as a redirect, relative targets resolved
+as RFC 3986 5.2 by `UrlReferenceResolver`, `fetchMultiple()` for several URLs in parallel), `SafeXml`,
+`HtmlMarkdownConverter` (foreign HTML as markdown for a model: main region, absolute http(s) links only, the page's
+text escaped so it never becomes a link or raw HTML, nothing active or hidden, size, table and depth caps, the
+markdown cap held while building; parsed through `SafeXml`),
 `ContainedPath`, `IsolatedProcess`, `ArchiveInspector`, `UntrustedContentResponseDto` (attachment, `nosniff`,
 `CSP: sandbox`), `UnsafeNameCharacters` (refuses a new name with a control, text-direction or invisible character,
 reason code `NAME_UNSAFE_CHARACTERS`, and writes such characters as `<U+202E>` on lines people read),

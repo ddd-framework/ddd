@@ -550,7 +550,7 @@ Without the gate, a caller asking for "lite Entity without `setting`" pays an N-
 | Knowledge check of packages (bin) | `bin/ddd-knowledge-check`, `tools/Knowledge/` (`KnowledgeCheckCommandLine`, `KnowledgeCoverage`, `KnowledgePhpReader` (`KnowledgePhpClass`, `KnowledgePhpClasses`), `KnowledgeConsistency`, `KnowledgeCodeIndex`, `KnowledgeText`, `KnowledgeSettings`, `KnowledgeExceptions`, `KnowledgeSymbols`, `KnowledgeGit`, `KnowledgeDirectoryFilter`); a package's `knowledge-check.json` and `knowledge-check.md`; README › "Knowledge check of packages (release gate)" |
 | DDDBundle | `src/DDDBundle.php` |
 | DDDKernel | `src/Symfony/Kernels/DDDKernel.php` |
-| Untrusted-input helpers | `src/Infrastructure/Untrusted/`, `src/Infrastructure/Services/GuardedHttpFetchService.php` |
+| Untrusted-input helpers | `src/Infrastructure/Untrusted/`, `src/Infrastructure/Services/GuardedHttpFetchService.php`, `src/Infrastructure/Http/UrlReferenceResolver.php` |
 | Database scopes | `src/Domain/Base/Repo/DB/Doctrine/EntityManagerFactory.php`, `src/Domain/Base/Repo/DB/Doctrine/Scopes/`, `src/Domain/Base/Repo/DB/Dialect/Postgres/PdoPgSqlDriver.php`, `src/Symfony/Messenger/WorkerStateReset.php` |
 | Process-state inventory (tests) | `src/Testing/Isolation/`, `config/process-state-classification.php` |
 | Sink scan, behaviour tests | `src/Testing/UntrustedInput/`, `config/untrusted-sinks-allowlist.php` |
