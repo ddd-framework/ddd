@@ -8,6 +8,7 @@ use DDD\Infrastructure\Exceptions\BadGatewayException;
 use DDD\Infrastructure\Exceptions\ConflictException;
 use DDD\Infrastructure\Exceptions\Exception;
 use DDD\Infrastructure\Exceptions\GoneException;
+use DDD\Infrastructure\Exceptions\ServiceUnavailableException;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -22,6 +23,7 @@ class HttpStatusExceptionsTest extends TestCase
             'conflict' => [ConflictException::class, 409],
             'gone' => [GoneException::class, 410],
             'bad gateway' => [BadGatewayException::class, 502],
+            'service unavailable' => [ServiceUnavailableException::class, 503],
         ];
     }
 

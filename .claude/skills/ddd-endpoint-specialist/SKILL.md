@@ -594,7 +594,22 @@ use DDD\Infrastructure\Exceptions\ConflictException;           // 409
 use DDD\Infrastructure\Exceptions\GoneException;               // 410
 use DDD\Infrastructure\Exceptions\InternalErrorException;      // 500
 use DDD\Infrastructure\Exceptions\BadGatewayException;         // 502
+use DDD\Infrastructure\Exceptions\ServiceUnavailableException; // 503, optional Retry-After
 ```
+
+**Response headers of an exception:** an exception that implements `ExceptionWithResponseHeadersInterface`
+(`getResponseHeaders()`: header values by name) gets those headers on its JSON error response from `ExceptionListener`;
+the body and the status stay as for any DDD exception. `ServiceUnavailableException` uses it for `Retry-After`:
+
+```php
+throw new ServiceUnavailableException('Database unavailable', retryAfterSeconds: 30);   // 503, Retry-After: 30
+throw (new ServiceUnavailableException('Maintenance'))->setRetryAfterSeconds(120);
+```
+
+Without a retry-after no header is sent. The seconds are not part of the body (`getRetryAfterSeconds()`); a negative
+value throws `InvalidArgumentException`. A package's own 503 exception (a subclass of `Exception` with `$defaultCode`
+503) keeps working; it gains the header by implementing the interface or by extending `ServiceUnavailableException`.
+The issues capture logs a 503 like every status of 500 and above (CRITICAL).
 
 `throwErrors = true` auto-throws `NotFoundException` from `find()`, `BadRequestException` for validation.
 DTO validation is handled automatically by the framework before the controller method executes.

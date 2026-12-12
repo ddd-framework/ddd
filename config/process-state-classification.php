@@ -135,6 +135,7 @@ return [
         'DDD\Infrastructure\Exceptions\InternalErrorException::$defaultCode' => 'HTTP code of the class',
         'DDD\Infrastructure\Exceptions\MethodNotAllowedException::$defaultCode' => 'HTTP code of the class',
         'DDD\Infrastructure\Exceptions\NotFoundException::$defaultCode' => 'HTTP code of the class',
+        'DDD\Infrastructure\Exceptions\ServiceUnavailableException::$defaultCode' => 'HTTP code of the class',
         'DDD\Infrastructure\Exceptions\UnauthorizedException::$defaultCode' => 'HTTP code of the class',
         'DDD\Presentation\Base\OpenApi\Exceptions\TypeDefinitionMissingOrWrong::$defaultCode' => 'HTTP code of the class',
         // test tooling

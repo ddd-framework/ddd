@@ -24,7 +24,7 @@ src/
 +-- Infrastructure/
 |   +-- Base/DateTime/                   [Date, DateTime value objects]
 |   +-- Cache/                           [APC, Redis, Predis, PhpFiles]
-|   +-- Exceptions/                      [BadRequest, NotFound, Forbidden, Unauthorized, InternalError, MethodNotAllowed]
+|   +-- Exceptions/                      [BadRequest, NotFound, Forbidden, Unauthorized, InternalError, MethodNotAllowed, ServiceUnavailable]
 |   +-- Libs/                            [ClassFinder, Config, Datafilter, Encrypt, StringFuncs, JWTPayload]
 |   +-- Modules/                         [DDDModule base class for plugin system]
 |   +-- Reflection/                      [Enhanced ReflectionClass, ReflectionProperty, Attributes]
