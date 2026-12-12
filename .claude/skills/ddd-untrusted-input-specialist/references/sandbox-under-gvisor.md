@@ -63,7 +63,9 @@ text not recognised as lasting; `IsolatedProcess::SANDBOX_PROBE_TRANSIENT_FAILUR
 (`IsolatedProcess::SANDBOX_PROBE_ATTEMPTS`), then the choice stays open: nothing is cached, `createSandboxed()` uses
 mode 1 and fails closed if it still fails, the next call probes again. The fallback is never chosen because the
 preferred mode failed by chance. The `unshare` mode adapts `buildBubblewrapArguments()` option by option (values never
-read as options: `IsolatedProcess::BUBBLEWRAP_OPTION_VALUE_COUNTS`). `app:untrusted-input:check-runtime`
+read as options: `IsolatedProcess::BUBBLEWRAP_OPTION_VALUE_COUNTS`; an override that adds `--args`, whose options come from a
+descriptor, is refused there). Only a verified missing tool makes a probe lasting; a probe sandbox that cannot be built
+while its tools are there passes. The cache key holds this process's effective uid / gid and the requested ones. `app:untrusted-input:check-runtime`
 (`process-sandbox`) names the mode of the default settings.
 
 ## Field facts (x86_64, kvm, runsc release-20261102.0)

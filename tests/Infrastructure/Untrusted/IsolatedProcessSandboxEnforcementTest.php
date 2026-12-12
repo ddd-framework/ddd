@@ -8,6 +8,8 @@ use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService;
 use DDD\Infrastructure\Untrusted\IsolatedProcess;
 use DDD\Infrastructure\Untrusted\IsolatedSandboxSettings;
+use DDD\Tests\Infrastructure\Untrusted\Fixtures\ExtraArgumentsIsolatedProcess;
+use DDD\Tests\Infrastructure\Untrusted\Fixtures\FailingConstructionIsolatedProcess;
 use DDD\Tests\Infrastructure\Untrusted\Fixtures\NetworkNamespaceModeIsolatedProcess;
 use DDD\Tests\Infrastructure\Untrusted\Fixtures\SimulatedProbeIsolatedProcess;
 use PHPUnit\Framework\TestCase;
@@ -181,6 +183,66 @@ class IsolatedProcessSandboxEnforcementTest extends TestCase
             $this->assertSame(IsolatedProcess::SANDBOX_PROBE_TRANSIENT, $this->classifyFailure($passingFailure, 1), $passingFailure);
         }
         $this->assertSame(IsolatedProcess::SANDBOX_PROBE_TRANSIENT, $this->classifyFailure('', 124), 'timed out');
+    }
+
+    public function testAConstructionFailureOfAProbeWithItsToolsInstalledPasses(): void
+    {
+        $executableFinder = new \Symfony\Component\Process\ExecutableFinder();
+        if ($executableFinder->find('bwrap') === null || $executableFinder->find('unshare') === null || !IsolatedProcess::isInheritedDescriptorClosingAvailable()) {
+            $this->markTestSkipped('needs bwrap, unshare and bash (a missing tool is refused before the construction)');
+        }
+        $this->assertSame(
+            IsolatedProcess::SANDBOX_PROBE_TRANSIENT,
+            FailingConstructionIsolatedProcess::probeOutcomeOf(IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE)
+        );
+        $this->assertSame(
+            IsolatedProcess::SANDBOX_PROBE_TRANSIENT,
+            FailingConstructionIsolatedProcess::probeOutcomeOf(IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP)
+        );
+    }
+
+    public function testTheCacheKeyCarriesTheEffectiveAndTheRequestedIdentity(): void
+    {
+        if (!function_exists('posix_geteuid')) {
+            $this->markTestSkipped('needs ext-posix');
+        }
+        $effectiveIdentity = posix_geteuid() . ':' . posix_getegid();
+        $this->assertSame($effectiveIdentity . '/own:own', FailingConstructionIsolatedProcess::sandboxIdentityKeyOf(null, null));
+        $this->assertSame($effectiveIdentity . '/1000:1001', FailingConstructionIsolatedProcess::sandboxIdentityKeyOf(1000, 1001));
+    }
+
+    public function testDescriptorBindsAndUmaskKeepTheirValuesAndArgsIsRefused(): void
+    {
+        $this->assertSame(2, IsolatedProcess::BUBBLEWRAP_OPTION_VALUE_COUNTS['--bind-fd']);
+        $this->assertSame(2, IsolatedProcess::BUBBLEWRAP_OPTION_VALUE_COUNTS['--ro-bind-fd']);
+        $this->assertSame(1, IsolatedProcess::BUBBLEWRAP_OPTION_VALUE_COUNTS['--umask']);
+        $this->assertSame(1, IsolatedProcess::BUBBLEWRAP_OPTION_VALUE_COUNTS['--args']);
+
+        $adaptedArguments = ExtraArgumentsIsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode(
+            '/tmp/ddd-job-1',
+            new IsolatedSandboxSettings(),
+            false,
+            IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE
+        );
+        $this->assertSame(
+            ['--ro-bind-fd', '7', '--unshare-net', '--bind-fd', '8', '--unshare-all', '--umask', '0077'],
+            array_slice($adaptedArguments, -8),
+            'the values of --ro-bind-fd, --bind-fd and --umask are copied, never read as options'
+        );
+
+        ExtraArgumentsIsolatedProcess::$withArgsOption = true;
+        try {
+            $this->expectException(InternalErrorException::class);
+            $this->expectExceptionMessage('--args');
+            ExtraArgumentsIsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode(
+                '/tmp/ddd-job-1',
+                new IsolatedSandboxSettings(),
+                false,
+                IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE
+            );
+        } finally {
+            ExtraArgumentsIsolatedProcess::$withArgsOption = false;
+        }
     }
 
     public function testTheBubblewrapArgumentsKeepTheirThreeParameters(): void

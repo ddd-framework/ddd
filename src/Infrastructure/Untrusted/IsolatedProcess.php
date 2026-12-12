@@ -95,6 +95,7 @@ class IsolatedProcess
         '--perms' => 1, '--file' => 2, '--bind-data' => 2, '--ro-bind-data' => 2, '--exec-label' => 1,
         '--file-label' => 1, '--userns' => 1, '--userns2' => 1, '--pidns' => 1, '--argv0' => 1, '--chmod' => 2,
         '--lock-file' => 1, '--overlay-src' => 1, '--overlay' => 3, '--tmp-overlay' => 1, '--ro-overlay' => 1,
+        '--bind-fd' => 2, '--ro-bind-fd' => 2, '--args' => 1, '--umask' => 1,
     ];
 
     /** @var string A probe sandbox ran */
@@ -420,7 +421,10 @@ class IsolatedProcess
      *   `--unshare-net` and `--share-net` it keeps its caller's); `--unshare-user` and `--disable-userns` stay (a
      *   nested user namespace in which no further one can be created).
      *
+     * An `--args` option (further options read from a descriptor) cannot be adapted: the `unshare` mode refuses it.
+     *
      * @return string[]
+     * @throws InternalErrorException The arguments carry `--args` (mode {@see self::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE})
      */
     public static function buildBubblewrapArgumentsForNetworkNamespaceMode(
         string $workingDirectory,
@@ -441,6 +445,11 @@ class IsolatedProcess
             $valueCount = static::BUBBLEWRAP_OPTION_VALUE_COUNTS[$bubblewrapArgument] ?? 0;
             $optionWithValues = array_slice($bubblewrapArguments, $argumentPosition, $valueCount + 1);
             $argumentPosition += $valueCount;
+            if ($bubblewrapArgument === '--args') {
+                throw new InternalErrorException(
+                    'The bubblewrap arguments carry --args (options read from a descriptor): they cannot be adapted to a network namespace created by unshare'
+                );
+            }
             if ($bubblewrapArgument === '--unshare-all') {
                 $adaptedArguments = array_merge($adaptedArguments, ['--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try']);
                 continue;
@@ -592,7 +601,7 @@ class IsolatedProcess
     {
         $sandboxUserId = $isolatedSandboxSettings?->uid;
         $sandboxGroupId = $isolatedSandboxSettings?->gid;
-        $sandboxIdentityKey = ($sandboxUserId ?? 'own') . ':' . ($sandboxGroupId ?? 'own');
+        $sandboxIdentityKey = static::buildSandboxIdentityKey($sandboxUserId, $sandboxGroupId);
         if (array_key_exists($sandboxIdentityKey, static::$sandboxNetworkNamespaceModes)) {
             $cachedNetworkNamespaceMode = static::$sandboxNetworkNamespaceModes[$sandboxIdentityKey];
             return $cachedNetworkNamespaceMode !== '' ? $cachedNetworkNamespaceMode : null;
@@ -604,6 +613,20 @@ class IsolatedProcess
         }
         static::$sandboxNetworkNamespaceModes[$sandboxIdentityKey] = $networkNamespaceMode;
         return $networkNamespaceMode !== '' ? $networkNamespaceMode : null;
+    }
+
+    /**
+     * The cache key of a mode: this process's effective uid / gid (a probe before a privilege drop is not reused after
+     * it) and the sandbox's requested uid / gid (`own` = none requested): `<euid>:<egid>/<uid>:<gid>`.
+     */
+    protected static function buildSandboxIdentityKey(?int $sandboxUserId, ?int $sandboxGroupId): string
+    {
+        try {
+            $effectiveIdentity = static::findEffectiveUserId() . ':' . static::findEffectiveGroupId();
+        } catch (InternalErrorException) {
+            $effectiveIdentity = 'unknown:unknown';
+        }
+        return $effectiveIdentity . '/' . ($sandboxUserId ?? 'own') . ':' . ($sandboxGroupId ?? 'own');
     }
 
     /**
@@ -657,14 +680,20 @@ class IsolatedProcess
     /**
      * Runs `true` in a default probe sandbox of this mode and identity and tells how it went:
      * {@see self::SANDBOX_PROBE_RUNS} (exit 0), {@see self::SANDBOX_PROBE_REFUSED} (a lasting reason:
-     * {@see self::SANDBOX_PROBE_LASTING_FAILURE_MARKERS}, a missing tool), {@see self::SANDBOX_PROBE_TRANSIENT} (a
-     * time-out, a signal, {@see self::SANDBOX_PROBE_TRANSIENT_FAILURE_MARKERS}, or an error text not recognised as
-     * lasting).
+     * {@see self::SANDBOX_PROBE_LASTING_FAILURE_MARKERS}, a verified missing tool), {@see self::SANDBOX_PROBE_TRANSIENT}
+     * (a time-out, a signal, {@see self::SANDBOX_PROBE_TRANSIENT_FAILURE_MARKERS}, an error text not recognised as
+     * lasting, or a failure to build the probe sandbox once its tools are there).
      */
     protected static function probeSandboxOutcome(string $networkNamespaceMode, ?int $sandboxUserId, ?int $sandboxGroupId): string
     {
-        $bubblewrapBinary = (new ExecutableFinder())->find('bwrap');
-        if ($bubblewrapBinary === null || static::findDescriptorClosingShellCommand() === []) {
+        // only a verified missing prerequisite is lasting: bubblewrap, a closing shell, `true`, `unshare` for its mode
+        $executableFinder = new ExecutableFinder();
+        $bubblewrapBinary = $executableFinder->find('bwrap');
+        $trueBinary = $executableFinder->find('true');
+        if ($bubblewrapBinary === null || $trueBinary === null || static::findDescriptorClosingShellCommand() === []) {
+            return static::SANDBOX_PROBE_REFUSED;
+        }
+        if (static::isNetworkNamespaceCreatedBeforeBubblewrap($networkNamespaceMode) && $executableFinder->find('unshare') === null) {
             return static::SANDBOX_PROBE_REFUSED;
         }
         try {
@@ -679,7 +708,7 @@ class IsolatedProcess
             try {
                 $isolatedSandboxProcess = static::buildSandboxedProcess(
                     $bubblewrapBinary,
-                    static::resolveBinary('true'),
+                    $trueBinary,
                     [],
                     $workingDirectory,
                     $probeSandboxSettings,
@@ -687,9 +716,9 @@ class IsolatedProcess
                     null,
                     $networkNamespaceMode
                 );
-            } catch (InternalErrorException) {
-                // a missing tool (unshare, true)
-                return static::SANDBOX_PROBE_REFUSED;
+            } catch (\Throwable) {
+                // the prerequisites are there: a construction failure (the info file, descriptors, storage) passes
+                return static::SANDBOX_PROBE_TRANSIENT;
             }
             $probeProcess = $isolatedSandboxProcess->process;
             try {
