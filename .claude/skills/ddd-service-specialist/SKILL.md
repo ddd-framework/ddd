@@ -1140,6 +1140,11 @@ Both carry `getHttpStatusCode()` (null without an answer) and the refresh reques
 sends an already rotated refresh token and is refused. Serialize the refresh per connection (`Cache::instance()->acquireLock()`)
 and, on a refusal, re-read the stored token before treating the connection as lost.
 
+**Several database scopes in one process:** when the active scope changes to another scope, the service drops its
+OAuth configuration (`resetStateForScopeChange()`) and fails closed: `getClient()` throws
+`OauthConfigurationDroppedException` until `setOauthConfig()` runs again for the new tenant
+([references/database-scopes.md](references/database-scopes.md)).
+
 ### Memory release of the process caches (`DDDService`)
 
 Every entity / set read and every entity registry `add()` checks `DDDService::isMemoryReleaseDue()`; when it answers

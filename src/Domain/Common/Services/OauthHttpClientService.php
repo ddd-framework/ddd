@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Domain\Common\Services;
 
 use DDD\Infrastructure\Libs\Http\OAuth\CustomRefreshToken;
+use DDD\Infrastructure\Libs\Http\OAuth\OauthConfigurationDroppedException;
 use DDD\Infrastructure\Libs\Http\OAuth\CustomToken;
 use DDD\Infrastructure\Libs\Http\OAuth\CustomTokenPersistence;
 use DDD\Infrastructure\Libs\Http\OAuth\OauthTokenRefreshFailedException;
@@ -26,6 +27,9 @@ class OauthHttpClientService extends HttpClientService implements ScopeBoundServ
     public const string SIGNER_TYPE_BASIC_AUTH = BasicAuth::class;
 
     protected Client $client;
+
+    /** @var bool The OAuth configuration was dropped by a scope change: every use refuses until setOauthConfig() */
+    protected bool $isOauthConfigurationDropped = false;
 
     public function __construct()
     {
@@ -103,6 +107,7 @@ class OauthHttpClientService extends HttpClientService implements ScopeBoundServ
             'handler' => $stack,
             'auth' => 'oauth',
         ]);
+        $this->isOauthConfigurationDropped = false;
     }
 
     /**
@@ -126,17 +131,37 @@ class OauthHttpClientService extends HttpClientService implements ScopeBoundServ
         return HandlerStack::create();
     }
 
+    /**
+     * @throws OauthConfigurationDroppedException The configuration was dropped by a change of the database scope and
+     *                                            {@see self::setOauthConfig()} has not run since
+     */
     public function getClient(): Client
     {
+        if ($this->isOauthConfigurationDropped) {
+            throw static::buildOauthConfigurationDroppedException();
+        }
         return $this->client;
     }
 
     /**
-     * Drops the OAuth configuration (tokens of the previous scope's connection): the client is the plain client of a
-     * fresh service until {@see self::setOauthConfig()} is called again.
+     * Drops the OAuth configuration (tokens of the previous scope's connection) and fails closed: {@see self::getClient()}
+     * throws, and the service's own client (a subclass that sends through `$this->client`) refuses every request, until
+     * {@see self::setOauthConfig()} runs again. No request goes out without the tenant's authorization. A client object
+     * a caller kept from before the switch is the caller's: fetch it again after the switch.
      */
     public function resetStateForScopeChange(): void
     {
-        $this->client = new Client(static::getRequestSettings());
+        $this->isOauthConfigurationDropped = true;
+        $this->client = new Client(['handler' => HandlerStack::create(static function (): never {
+            throw static::buildOauthConfigurationDroppedException();
+        })]);
+    }
+
+    protected static function buildOauthConfigurationDroppedException(): OauthConfigurationDroppedException
+    {
+        return new OauthConfigurationDroppedException(
+            'The OAuth configuration was dropped because the database scope changed; call setOauthConfig() for the '
+            . 'current scope before using the client.'
+        );
     }
 }

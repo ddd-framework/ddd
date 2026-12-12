@@ -43,8 +43,9 @@ $issuesLogService->logThrowable(
   capture sees the mark and skips it.
 - `AppMessageHandler` and the cron runner already log their failures.
 - **Context of the process:** `$issuesLogService->setContextValue('tenant', $tenantId)` puts a value into every
-  following event of the process (a worker that serves several tenants sets it after each switch: a change of the
-  active database scope empties the values, `resetStateForScopeChange()`); `null` removes it, `getContextValues()`
+  following event of the process (a worker that serves several tenants sets it AFTER each `setActiveScope()`: a change
+  to another database scope empties the values, `resetStateForScopeChange()`; a new generation of the same scope keeps
+  them); `null` removes it, `getContextValues()`
   lists them, the context of a single call wins.
 
 ## Where it goes — configuration

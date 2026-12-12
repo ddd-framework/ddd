@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace DDD\Domain\Base\Repo\DB\Doctrine\Scopes;
 
 /**
- * A Core service whose state belongs to the database scope it was set in (tokens of a tenant's connection, a tenant's
- * log context, stores an application set, locales loaded from a tenant's database). When the active scope key changes,
- * {@see \DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::clearScopeBoundProcessCaches()} puts the state of every
- * instantiated service of {@see \DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::SCOPE_BOUND_SERVICE_CLASS_NAMES}
- * back to that of a fresh service. A module's or an application's own state uses a
- * {@see \DDD\Symfony\Messenger\WorkerStateResetterInterface} (run by WorkerStateReset on a scope change).
+ * A service whose state belongs to the database scope it was set in (tokens of a tenant's connection, a tenant's log
+ * context, stores an application set, locales loaded from a tenant's database). When the active scope changes to
+ * another scope ({@see \DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::setActiveScope()}; a new generation of
+ * the same scope does not count), every instantiated service implementing it is reset
+ * ({@see \DDD\Infrastructure\Services\ScopeBoundServiceStatesResetter}, collected by interface: Core's, a module's and
+ * an application's services, overrides and private ones included). A module or an application implements it for its
+ * own scope-bound service state.
  */
 interface ScopeBoundServiceStateInterface
 {

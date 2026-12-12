@@ -18,25 +18,20 @@ use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeInUseException;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeConnectGuardMiddleware;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeStatementTimeoutMiddleware;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\NoActiveDatabaseScopeException;
-use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Domain\Base\Repo\Virtual\VirtualEntityRegistry;
 use DDD\Domain\Common\Services\CacheScopeInvalidationsService;
 use DDD\Domain\Common\Services\EncryptionScopesService;
-use DDD\Domain\Common\Services\OauthHttpClientService;
-use DDD\Domain\Base\Services\TranslatableService;
 use DDD\DDDBundle;
-use DDD\Infrastructure\Services\IssuesLogService;
-use DDD\Infrastructure\Services\ObjectStorageService;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Services\DDDService;
+use DDD\Infrastructure\Services\ScopeBoundServiceStatesResetter;
 use DDD\Infrastructure\Traits\Serializer\SerializerRegistry;
 use Doctrine\Common\Proxy\AbstractProxyFactory;
 use Doctrine\ORM\ORMSetup;
 use Error;
 use InvalidArgumentException;
-use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use RuntimeException;
 
@@ -57,17 +52,6 @@ use RuntimeException;
  */
 class EntityManagerFactory
 {
-    /**
-     * @var string[] Core services whose state belongs to the scope it was set in ({@see ScopeBoundServiceStateInterface}):
-     *      reset on every change of the active scope key, when the container has built them
-     */
-    public const array SCOPE_BOUND_SERVICE_CLASS_NAMES = [
-        OauthHttpClientService::class,
-        IssuesLogService::class,
-        ObjectStorageService::class,
-        TranslatableService::class,
-    ];
-
     /** @var DoctrineEntityManager[] By scope key ({@see self::buildScopeKey()}) */
     protected static array $instances = [];
 
@@ -162,7 +146,9 @@ class EntityManagerFactory
      * Switches the active scope (and the generation of its connection values). Every later call without a scope works
      * on it: repositories, query builders, the dialect, named locks. When the scope key changes, the process caches
      * that hold rows or objects of the previous scope are emptied ({@see self::clearScopeBoundProcessCaches()}); the
-     * entity managers of other scopes stay open (each keeps its own unit of work). null = no active scope again.
+     * entity managers of other scopes stay open (each keeps its own unit of work). When the scope itself changes (not
+     * only its generation), the scope-bound state of the instantiated services is reset as well
+     * ({@see self::resetScopeBoundServicesOfProcess()}). null = no active scope again.
      *
      * The full fail-closed reset of a worker between two tenants is
      * {@see \DDD\Symfony\Messenger\WorkerStateReset::resetForScopeChange()}; this method switches only the scope.
@@ -183,11 +169,16 @@ class EntityManagerFactory
         if ($scope !== null && str_contains($scope, self::SCOPE_KEY_GENERATION_SEPARATOR)) {
             throw new InvalidArgumentException('A database scope name contains no "' . self::SCOPE_KEY_GENERATION_SEPARATOR . '".');
         }
+        $previousScope = self::$activeScope;
         $previousScopeKey = static::getActiveScopeKey();
         self::$activeScope = $scope;
         self::$activeScopeGeneration = $generation;
         if (static::getActiveScopeKey() !== $previousScopeKey) {
             static::clearScopeBoundProcessCaches();
+        }
+        // another scope (tenant), not a new generation of the same one: the scope-bound state of the services goes
+        if ($scope !== $previousScope) {
+            static::resetScopeBoundServicesOfProcess();
         }
     }
 
@@ -532,9 +523,9 @@ class EntityManagerFactory
 
     /**
      * Empties the process caches that hold rows or objects of one scope: both entity registries and the serializer's
-     * instance caches (an entity by class and id would otherwise come back across scopes), and resets the scope-bound
-     * state of the Core services the container has built ({@see self::SCOPE_BOUND_SERVICE_CLASS_NAMES}). The unit of
-     * work needs no clearing: every scope has its own entity manager.
+     * instance caches (an entity by class and id would otherwise come back across scopes). The unit of work needs no
+     * clearing: every scope has its own entity manager. The scope-bound state of services is reset separately, on a
+     * change of the scope only ({@see self::resetScopeBoundServicesOfProcess()}).
      */
     public static function clearScopeBoundProcessCaches(): void
     {
@@ -549,11 +540,13 @@ class EntityManagerFactory
         DDDService::instance()->resetEntityRightsRestrictionsStateForNewJob();
         CacheScopeInvalidationsService::resetSnapshotStatics();
         EncryptionScopesService::clearEncryptionScopePasswordCache();
-        static::resetScopeBoundServicesOfProcess();
     }
 
-    /** {@see self::resetScopeBoundServicesOfContainer()} on the process's container; nothing before a kernel booted */
-    protected static function resetScopeBoundServicesOfProcess(): void
+    /**
+     * Resets the scope-bound state of every instantiated service implementing {@see Scopes\ScopeBoundServiceStateInterface}
+     * through the container's {@see ScopeBoundServiceStatesResetter}; nothing before a kernel booted.
+     */
+    public static function resetScopeBoundServicesOfProcess(): void
     {
         try {
             $container = DDDBundle::getContainer();
@@ -564,23 +557,21 @@ class EntityManagerFactory
     }
 
     /**
-     * Resets the scope-bound state of every service of {@see self::SCOPE_BOUND_SERVICE_CLASS_NAMES} the container has
-     * already built (an application subclass registered under the class's id included); never builds one.
+     * Resets the scope-bound state of the container's instantiated services through its
+     * {@see ScopeBoundServiceStatesResetter} (collected by interface, {@see \DDD\Symfony\CompilerPasses\ScopeBoundServiceStatesResetterPass});
+     * a container without it resets nothing. Never builds a service other than the resetter.
+     *
+     * @return int The number of services reset
      */
-    public static function resetScopeBoundServicesOfContainer(ContainerInterface $container): void
+    public static function resetScopeBoundServicesOfContainer(ContainerInterface $container): int
     {
-        if (!$container instanceof Container) {
-            return;
+        if (!$container->has(ScopeBoundServiceStatesResetter::class)) {
+            return 0;
         }
-        foreach (static::SCOPE_BOUND_SERVICE_CLASS_NAMES as $serviceClassName) {
-            if (!$container->initialized($serviceClassName)) {
-                continue;
-            }
-            $service = $container->get($serviceClassName);
-            if ($service instanceof ScopeBoundServiceStateInterface) {
-                $service->resetStateForScopeChange();
-            }
-        }
+        $scopeBoundServiceStatesResetter = $container->get(ScopeBoundServiceStatesResetter::class);
+        return $scopeBoundServiceStatesResetter instanceof ScopeBoundServiceStatesResetter
+            ? $scopeBoundServiceStatesResetter->resetScopeBoundStatesOfInstantiatedServices()
+            : 0;
     }
 
     /**

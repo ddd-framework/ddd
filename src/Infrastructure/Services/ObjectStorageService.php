@@ -11,6 +11,7 @@ use DDD\Infrastructure\ObjectStorage\ObjectStorage;
 use DDD\Infrastructure\ObjectStorage\ObjectStorageDriver;
 use DDD\Infrastructure\ObjectStorage\ObjectStorageSettings;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 use Throwable;
 
 /**
@@ -28,6 +29,9 @@ class ObjectStorageService extends Service implements ScopeBoundServiceStateInte
 {
     /** @var BasicObjectStorage[] The stores built in this process, by name */
     protected array $objectStoragesByName = [];
+
+    /** @var bool[] true by name of every store set with {@see self::setObjectStorage()} / {@see self::setBasicObjectStorage()} */
+    protected array $storeNamesSetByApplication = [];
 
     /** @var bool[] Store name => true once its "not configured" reason was logged in this process */
     protected array $loggedNotConfiguredStoreNames = [];
@@ -105,11 +109,37 @@ class ObjectStorageService extends Service implements ScopeBoundServiceStateInte
     /**
      * Forgets every store of this process, those an application set with {@see self::setObjectStorage()} included (a
      * store of the previous scope never serves the next one); the configured stores are built again on first use. A
-     * process that switches scopes sets its own stores again after the switch.
+     * dropped store the application had set is logged as a warning naming it (issues log): from now on that name
+     * serves the configured store, if any. A process that switches scopes sets its own stores again after the switch.
      */
     public function resetStateForScopeChange(): void
     {
+        $droppedStoreNames = array_keys(array_intersect_key($this->objectStoragesByName, $this->storeNamesSetByApplication));
         $this->objectStoragesByName = [];
+        $this->storeNamesSetByApplication = [];
+        foreach ($droppedStoreNames as $droppedStoreName) {
+            $this->logDroppedApplicationStore((string)$droppedStoreName);
+        }
+    }
+
+    /** Warns in the issues log that a store the application set was dropped by a scope change; never throws */
+    protected function logDroppedApplicationStore(string $storeName): void
+    {
+        try {
+            /** @var IssuesLogService $issuesLogService */
+            $issuesLogService = DDDService::instance()->getService(IssuesLogService::class);
+            $issuesLogService->logThrowable(
+                new InternalErrorException(sprintf(
+                    'Object storage "%s": the store the application set with setObjectStorage() was dropped because the '
+                    . 'database scope changed; the name now serves the configured store, if any. Set it again after the switch.',
+                    $storeName
+                )),
+                LogLevel::WARNING,
+                ['objectStorageName' => $storeName]
+            );
+        } catch (Throwable) {
+            // the scope switch never fails because of the warning
+        }
     }
 
     /** Replaces a store (tests, or a store an application builds itself) */
@@ -122,10 +152,11 @@ class ObjectStorageService extends Service implements ScopeBoundServiceStateInte
     public function setBasicObjectStorage(string $storeName, ?BasicObjectStorage $basicObjectStorage): void
     {
         if ($basicObjectStorage === null) {
-            unset($this->objectStoragesByName[$storeName]);
+            unset($this->objectStoragesByName[$storeName], $this->storeNamesSetByApplication[$storeName]);
             return;
         }
         $this->objectStoragesByName[$storeName] = $basicObjectStorage;
+        $this->storeNamesSetByApplication[$storeName] = true;
     }
 
     /**

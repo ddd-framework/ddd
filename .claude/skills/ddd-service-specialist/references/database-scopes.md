@@ -29,13 +29,22 @@ EntityManagerFactory::setActiveScope(null);                // back to no active 
   again with an empty snapshot stack (`DDDService::resetEntityRightsRestrictionsStateForNewJob()`), so a
   `deactivateEntityRightsRestrictions()` of one tenant that never reached its restore never reaches the next tenant (a
   late restore after the switch pops nothing). Each scope key has its own entity manager (unit of work) and dialect.
-- The same switch resets the scope-bound state of the Core services the container has built
-  (`EntityManagerFactory::SCOPE_BOUND_SERVICE_CLASS_NAMES`, `ScopeBoundServiceStateInterface::resetStateForScopeChange()`,
-  `EntityManagerFactory::resetScopeBoundServicesOfContainer()`; a service not built yet stays unbuilt):
-  `OauthHttpClientService` drops its OAuth configuration (tokens), `IssuesLogService` its context values,
-  `ObjectStorageService` every store it holds (also those set with `setObjectStorage()`; configured stores are built
-  again on use), `TranslatableService` its cached active locales. Set a tenant's context values, stores and OAuth
-  configuration AFTER `setActiveScope()`.
+- When the active scope changes to another scope (`setActiveScope('tenant-b')`; not a new generation of the same
+  scope, not `requireActiveScopeForProcess()`), every instantiated service implementing
+  `ScopeBoundServiceStateInterface` is reset (`ScopeBoundServiceStateInterface::resetStateForScopeChange()`, run by
+  `ScopeBoundServiceStatesResetter`, which `ScopeBoundServiceStatesResetterPass` fills by interface: Core's, a module's
+  and an application's services, an application's override at its own id and private services included;
+  `EntityManagerFactory::resetScopeBoundServicesOfProcess()`, `EntityManagerFactory::resetScopeBoundServicesOfContainer()`;
+  a service not built yet stays unbuilt). Core's:
+  - `OauthHttpClientService` drops its OAuth configuration and fails closed: `getClient()` and its own client throw
+    `OauthConfigurationDroppedException` until `setOauthConfig()` runs again (never an unauthenticated request);
+  - `IssuesLogService` empties its context values (`setContextValue()`): a value set BEFORE the switch is gone;
+  - `ObjectStorageService` forgets every store it holds; a store the application had set with `setObjectStorage()` is
+    logged as a warning naming it (issues log), and the name serves the configured store, if any, from then on;
+  - `TranslatableService` forgets its cached active locales.
+
+  Set a tenant's context values, stores and OAuth configuration AFTER `setActiveScope()`. A module or an application
+  implements the interface for its own scope-bound service state.
 - Keys of the entity registries carry the scope: `DoctrineEntityRegistry::buildRegistryIndex()` and
   `VirtualEntityRegistry::buildCacheIndex()` put `EntityManagerFactory::getActiveScopeCacheKeyPrefix()` in front
   (`''` without a scope, so single-database keys stay byte-identical; `tenant-a@g7|` with one).

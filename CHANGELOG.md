@@ -21,13 +21,16 @@ Notes on what applications must do after an upgrade. Every release is described 
   `findClassNamesBelowServicesDirectories()` and `ProcessStateReflector::reflectServiceClassProperties()`. Check: a
   package that classified Core's services in its own file (`DDD\…->$…` entries) deletes them; the same category is
   accepted twice, another category fails its suite (see the next entry).
-- fix(database): a change of the active scope key resets the scope-bound state of the Core services the container has
-  built (`ScopeBoundServiceStateInterface`, `EntityManagerFactory::SCOPE_BOUND_SERVICE_CLASS_NAMES`): the OAuth
-  configuration of `OauthHttpClientService`, the context values of `IssuesLogService`, every store of
-  `ObjectStorageService` (also stores set with `setObjectStorage()`) and the cached locales of `TranslatableService`.
-  Their entries are `resetOnScopeChange` now. Check: a process that switches scopes sets the tenant's context values,
-  stores and OAuth configuration after `setActiveScope()`; a package that classified these four properties as
-  `tenantNeutral` removes its entries (the contradiction fails its inventory suite).
+- fix(database): when the active scope changes to another scope (not a new generation of the same scope), every
+  instantiated service implementing the new `ScopeBoundServiceStateInterface` is reset — collected by interface
+  (`ScopeBoundServiceStatesResetterPass`, `ScopeBoundServiceStatesResetter`), so an application's override at its own
+  id, subclasses and private services are reset too. Core's: `OauthHttpClientService` drops its OAuth configuration and
+  fails closed (`OauthConfigurationDroppedException` until `setOauthConfig()` runs again), `IssuesLogService` empties
+  its context values, `ObjectStorageService` forgets its stores (an application-set store is logged as a warning), and
+  `TranslatableService` its cached locales. Their entries are `resetOnScopeChange` now. Check: a process that switches
+  scopes calls `setContextValue()`, `setObjectStorage()` and `setOauthConfig()` AFTER `setActiveScope()` (a value
+  set before the switch is gone); a package that classified these four properties as `tenantNeutral` removes its
+  entries (the contradiction fails its inventory suite).
 - feat(exceptions): `ServiceUnavailableException` (503) with an optional retry-after in seconds
   (`retryAfterSeconds:` / `setRetryAfterSeconds()`). `ExceptionListener` adds the response headers of an exception that
   implements the new `ExceptionWithResponseHeadersInterface`: a 503 with a retry-after answers `Retry-After: <seconds>`;

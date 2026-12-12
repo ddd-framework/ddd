@@ -9,6 +9,7 @@ use DDD\Symfony\CompilerPasses\FreshWorkerStateMiddlewarePass;
 use DDD\Symfony\CompilerPasses\ModuleCompilerPass;
 use DDD\Symfony\CompilerPasses\QuotaDefaultBindingsCompilerPass;
 use DDD\Symfony\CompilerPasses\ServiceClassCollectorPass;
+use DDD\Symfony\CompilerPasses\ScopeBoundServiceStatesResetterPass;
 use DDD\Symfony\CompilerPasses\ServicesThrowErrorsResetterPass;
 use DDD\Symfony\CompilerPasses\WorkerTransportsPass;
 use DDD\Symfony\Messenger\WorkerStateResetterInterface;
@@ -226,6 +227,9 @@ class DDDKernel extends Kernel
         // `throwErrors` of every instantiated service goes back to its default between two messages. Before Symfony's
         // ResettableServicePass (priority -32), which collects the kernel.reset tags this pass adds.
         $container->addCompilerPass(new ServicesThrowErrorsResetterPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, -16);
+        // The scope-bound state of every instantiated service implementing ScopeBoundServiceStateInterface (Core's,
+        // modules', an application's overrides) is reset when the active database scope changes to another scope.
+        $container->addCompilerPass(new ScopeBoundServiceStatesResetterPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, -16);
         // A package command yields to a subclass of another package or the application (which gets all its names) and a
         // framework command to an application command of the same name. After the autoconfiguration has
         // tagged the commands (priority 100 of this phase), before the console's command loader (BEFORE_REMOVING).
