@@ -12,6 +12,7 @@ use DDD\Testing\Isolation\ProcessStateReflector;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\AbstractStatefulService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\DependsOnSuppressedDeprecationService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\ErrorHandlerLeavingService;
+use DDD\Tests\Testing\Isolation\ReflectorFixtures\ErrorHandlerReinstallingService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\Services\DerivedStatefulService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\StatefulService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\SuppressedDeprecationService;
@@ -125,6 +126,40 @@ class ProcessStateReflectorTest extends TestCase
         $this->assertSame(['a warning after the inventory'], $raisedErrorMessages, 'a later warning reaches the runner');
         $this->assertSame([ErrorHandlerLeavingService::class], $processStateReflector->getServiceIdsLeavingAnErrorHandler());
         $this->assertContains(ErrorHandlerLeavingService::class . '->$rowsByTenantId', $identifiers, 'still inventoried');
+    }
+
+    public function testAServiceThatReinstallsTheRunnersHandlerLeavesNoInventoryHandlerBehind(): void
+    {
+        $containerBuilder = new ContainerBuilder();
+        $containerBuilder->register(ErrorHandlerReinstallingService::class, ErrorHandlerReinstallingService::class)->setPublic(true);
+        $containerBuilder->compile();
+
+        $raisedErrorMessages = [];
+        $runnerErrorHandler = static function (int $errorLevel, string $errorMessage) use (&$raisedErrorMessages): bool {
+            $raisedErrorMessages[] = $errorMessage;
+            return true;
+        };
+        ErrorHandlerReinstallingService::$errorHandlerToInstall = $runnerErrorHandler;
+        $errorHandlerBeforeTest = set_error_handler($runnerErrorHandler);
+        try {
+            $processStateReflector = new ProcessStateReflector();
+            $processStateReflector->reflectServiceProperties($containerBuilder, ['DDD\\Tests\\Testing\\Isolation\\ReflectorFixtures\\']);
+            $errorHandlerAfterInventory = set_error_handler(static fn (): bool => false);
+            restore_error_handler();
+            restore_error_handler();
+            $errorHandlerBelowRunner = set_error_handler(static fn (): bool => false);
+            restore_error_handler();
+            set_error_handler($runnerErrorHandler);
+            trigger_error('a warning after the inventory', E_USER_WARNING);
+        } finally {
+            restore_error_handler();
+            ErrorHandlerReinstallingService::$errorHandlerToInstall = null;
+        }
+
+        $this->assertSame($runnerErrorHandler, $errorHandlerAfterInventory);
+        $this->assertSame($errorHandlerBeforeTest, $errorHandlerBelowRunner, 'no inventory handler buried below the runner\'s');
+        $this->assertSame(['a warning after the inventory'], $raisedErrorMessages);
+        $this->assertSame([ErrorHandlerReinstallingService::class], $processStateReflector->getServiceIdsLeavingAnErrorHandler());
     }
 
     public function testAnEntryOfASkippedServiceIsNotStale(): void

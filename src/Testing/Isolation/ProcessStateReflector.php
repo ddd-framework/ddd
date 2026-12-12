@@ -183,23 +183,36 @@ class ProcessStateReflector
     /**
      * Removes the inventory's error handler. A service that installed a handler of its own while it was built and left
      * it (or removed handlers it did not install) is listed ({@see self::getServiceIdsLeavingAnErrorHandler()}); the
-     * handlers it left on top are removed, so neither they nor the inventory's handler stay for the rest of the process.
+     * handlers it left above the inventory's are removed with it, so neither they nor the inventory's handler stay for
+     * the rest of the process — also when the service re-installed the handler that was active before the inventory.
+     * When the service removed the inventory's handler itself, the handlers popped while looking for it are put back.
      */
     protected function restoreErrorHandlerBeforeInventory(string $serviceId, callable $inventoryErrorHandler, ?callable $errorHandlerBeforeInventory): void
     {
+        $poppedErrorHandlers = [];
         $maximumHandlersToRemove = 64;
         while ($maximumHandlersToRemove-- > 0) {
             $currentErrorHandler = $this->findCurrentErrorHandler();
             if ($currentErrorHandler === $inventoryErrorHandler) {
                 restore_error_handler();
+                if ($poppedErrorHandlers !== []) {
+                    $this->errorHandlerLeakDescriptionsById[$serviceId] = $serviceId . ': left an error handler of its own installed while it was built';
+                }
                 return;
             }
-            $this->errorHandlerLeakDescriptionsById[$serviceId] = $serviceId . ': left an error handler of its own installed while it was built';
-            if ($currentErrorHandler === $errorHandlerBeforeInventory) {
-                // the service removed the inventory's handler itself: the handler before the inventory is on top again
-                return;
+            if ($currentErrorHandler === null) {
+                break; // the stack is empty: the service removed the inventory's handler itself
             }
+            $poppedErrorHandlers[] = $currentErrorHandler;
             restore_error_handler();
+        }
+        // the inventory's handler is gone: put back what was popped (the handlers below it belong to the runner)
+        $this->errorHandlerLeakDescriptionsById[$serviceId] = $serviceId . ': changed the error handlers while it was built';
+        foreach (array_reverse($poppedErrorHandlers) as $poppedErrorHandler) {
+            set_error_handler($poppedErrorHandler);
+        }
+        if ($poppedErrorHandlers === [] && $errorHandlerBeforeInventory !== null && $this->findCurrentErrorHandler() === null) {
+            set_error_handler($errorHandlerBeforeInventory);
         }
     }
 
