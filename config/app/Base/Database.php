@@ -27,8 +27,11 @@ return [
     //   AUTOGENERATE_EVAL, AUTOGENERATE_FILE_NOT_EXISTS_OR_CHANGED
     // - `connectTimeoutSeconds` (PostgreSQL): connect timeout; unset = 5 (PdoPgSqlDriver::DEFAULT_CONNECT_TIMEOUT_SECONDS)
     // - `tcpUserTimeoutMilliseconds` (PostgreSQL): libpq tcp_user_timeout; unset = not sent
-    // - `statementTimeoutSeconds`: set on every connect (PostgreSQL statement_timeout, MariaDB max_statement_time);
-    //   unset = nothing sent, the server's default holds; a scope connection provider's value wins
+    // - `statementTimeoutSeconds`: whole seconds (1 to 86400), set on every connect (PostgreSQL statement_timeout,
+    //   MariaDB max_statement_time; refused on MySQL); unset or 0 = nothing sent; a scope connection provider's value
+    //   wins. Direct or session-pooled connections only: refused on a pooled PostgreSQL scope (host or port differs
+    //   from the direct host) unless `poolerSessionMode` is true; behind a transaction-mode pooler use ALTER ROLE … SET
+    // - `poolerSessionMode` (PostgreSQL): the pooler in front of the host runs in session mode (a session SET is safe)
     'scopes' => [
         'DEFAULT' => ['driver' => 'pdo_mysql'],
         'LEGACY_DB' => ['driver' => 'pdo_mysql'],

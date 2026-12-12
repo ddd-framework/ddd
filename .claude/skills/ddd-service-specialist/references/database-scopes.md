@@ -164,31 +164,46 @@ The driver uses DBAL's PDO connection class (internal API); a DBAL upgrade check
 
 ## Statement timeout per scope
 
-A scope may carry a statement timeout: `DatabaseScopeConnectionValues::$statementTimeoutSeconds` of the provider, else
-the setting `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`, else none. With one, every connect of the scope —
-also a reconnect after a scope switch closed the connection — sends right after the connection opens (DBAL driver
-middleware `ScopeStatementTimeoutMiddleware` with its driver `ScopeStatementTimeoutDriver`, connection parameter
+**For direct or session-pooled connections only.** A scope may carry a statement timeout:
+`DatabaseScopeConnectionValues::$statementTimeoutSeconds` of the provider, else the setting
+`Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`, else none
+(`EntityManagerFactory::resolveStatementTimeoutSecondsOfScope()`). With one, every connect of the scope — also a
+reconnect after a scope switch closed the connection — sends right after the connection opens (DBAL driver middleware
+`ScopeStatementTimeoutMiddleware` with its driver `ScopeStatementTimeoutDriver`, connection parameter
 `ScopeStatementTimeoutMiddleware::PARAM_STATEMENT_TIMEOUT_SECONDS`):
 
 | Database | Statement | A longer statement |
 |---|---|---|
 | PostgreSQL | `SET statement_timeout = <seconds × 1000>` | fails with SQLSTATE 57014 (canceling statement due to statement timeout) |
 | MariaDB | `SET SESSION max_statement_time = <seconds>` | fails with error 1969 (max_statement_time exceeded) |
+| MySQL | refused: the connect throws `DatabaseConfigurationException` (MySQL has no `max_statement_time`; its `max_execution_time` covers SELECT only) | — |
 
 ```php
 $connectionValues->statementTimeoutSeconds = 30;   // this tenant's statements stop after 30 s
+$connectionValues->statementTimeoutSeconds = 0;    // no timeout for this tenant, whatever the scope's setting says
 ```
 
-- Without a value nothing is sent: the server's default (usually none) holds, as before. At least 1 second.
-- It covers every statement of the scope's ORM connection, lock waits included (`GET_LOCK()` and
-  `acquireTransactionLock()` on MariaDB, `pg_advisory_xact_lock`, `SELECT … FOR UPDATE`): keep it above the longest
-  lock wait and above long work (schema applies, backfills) of the scope, or run that work on a scope without one.
-  `SqlDialect::setTransactionTimeouts()` overrides it for one transaction (PostgreSQL `SET LOCAL`, MariaDB restores the
-  scope's value afterwards).
+- Whole seconds, 1 to `ScopeStatementTimeoutMiddleware::MAX_STATEMENT_TIMEOUT_SECONDS` (one day). `0` or unset = no
+  timeout: nothing is sent and the server's default (usually none) holds, as before; the provider's `0` overrides a
+  configured setting. A setting of digits (`'30'`) is read as seconds; anything else (`'5m'`, `1.5`, a negative or a
+  larger number) throws `DatabaseConfigurationException` naming the setting.
+- **Pooled PostgreSQL is refused.** Behind a transaction-mode pooler (PgBouncer) a session `SET` stays on the server
+  connection: it reaches every later client of that server connection (same database and user, other processes
+  included), and the scope's own statements may run on another server connection without the limit. A PostgreSQL scope
+  whose host or port (5432 when unset) differs from its direct host and port (`PLATFORM_DB_<SCOPE>_DIRECT_HOST` /
+  `_DIRECT_PORT`, the provider's `directHost` / `directPort`) counts as pooled and a timeout on it throws
+  `DatabaseConfigurationException`. There, set the limit on the database role:
+  `ALTER ROLE <user> SET statement_timeout = '30s'` (it applies to every new server connection of the role). A pooler in
+  session mode keeps the `SET` per client: assert it with `Base.Database.scopes.<SCOPE>.poolerSessionMode = true` or the
+  provider's `DatabaseScopeConnectionValues::$poolerSessionMode`.
+- It covers every statement of the scope's ORM connection, waits included: `pg_advisory_xact_lock` and
+  `SELECT … FOR UPDATE` fail with the error above; MariaDB's `GET_LOCK()` (named locks, `acquireTransactionLock()`)
+  returns NULL instead, so a lock asked for longer than the scope's limit gives up after the limit with
+  `LockTimeoutException` (naming the seconds asked for). Keep the limit above the longest lock wait and above long work
+  of the scope (schema applies, backfills); `SqlDialect::setTransactionTimeouts()` overrides it for one transaction
+  (PostgreSQL `SET LOCAL`, MariaDB restores the scope's value afterwards). Work that needs no limit at all runs on a
+  scope or generation without one on a direct connection.
 - The direct connection of named locks on PostgreSQL (`PostgresLockService`) does not carry it.
-- Behind a transaction-mode pooler (PgBouncer) a session `SET` stays on the server connection and reaches other
-  clients of the same pool (same database and user); set it on the role instead (`ALTER ROLE … SET statement_timeout`)
-  when other clients share that pool.
 
 ## Per-tenant services
 

@@ -50,9 +50,17 @@ class DatabaseScopeConnectionValues extends ValueObject
 
     /**
      * @var int|null Statement timeout in seconds, set on every connect of the scope (PostgreSQL `statement_timeout`,
-     *      MariaDB `max_statement_time`; {@see ScopeStatementTimeoutMiddleware}); null = the scope's setting, else none
+     *      MariaDB `max_statement_time`; {@see ScopeStatementTimeoutMiddleware}); 0 = none, also over the scope's
+     *      setting; null = the setting `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`, else none. Refused on a
+     *      pooled PostgreSQL scope unless {@see self::$poolerSessionMode} is true
      */
     public ?int $statementTimeoutSeconds = null;
+
+    /**
+     * @var bool|null PostgreSQL: the pooler in front of the host runs in session mode, so a session `SET` (a statement
+     *      timeout) holds for this connection only; null = the setting `Base.Database.scopes.<SCOPE>.poolerSessionMode`
+     */
+    public ?bool $poolerSessionMode = null;
 
     /** @var string|null The generation these values belong to (the provider's own label of an immutable snapshot) */
     public ?string $generation = null;

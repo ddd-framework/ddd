@@ -695,8 +695,7 @@ class EntityManagerFactory
      * knows the scope answers host, port, database, user, password and server version instead of the environment, and
      * the driver when it names one. Connect timeout (PostgreSQL): the provider's, else the setting
      * `Base.Database.scopes.<SCOPE>.connectTimeoutSeconds`, else the driver's default; `tcpUserTimeoutMilliseconds` only
-     * where the setting is set. Statement timeout (both databases): the provider's, else the setting
-     * `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`, else none ({@see ScopeStatementTimeoutMiddleware}).
+     * where the setting is set. Statement timeout (PostgreSQL and MariaDB): {@see self::resolveStatementTimeoutSecondsOfScope()}.
      *
      * @throws DatabaseConfigurationException A generation without values from the provider
      */
@@ -735,10 +734,9 @@ class EntityManagerFactory
         if ($connectTimeoutSeconds !== null) {
             $config[PdoPgSqlDriver::PARAM_CONNECT_TIMEOUT_SECONDS] = (int)$connectTimeoutSeconds;
         }
-        $statementTimeoutSeconds = $databaseScopeConnectionValues?->statementTimeoutSeconds
-            ?? Config::getSetting("Base.Database.scopes.{$scope}.statementTimeoutSeconds");
+        $statementTimeoutSeconds = static::resolveStatementTimeoutSecondsOfScope($scope, $generation, $databaseScopeConnectionValues, $config);
         if ($statementTimeoutSeconds !== null) {
-            $config[ScopeStatementTimeoutMiddleware::PARAM_STATEMENT_TIMEOUT_SECONDS] = (int)$statementTimeoutSeconds;
+            $config[ScopeStatementTimeoutMiddleware::PARAM_STATEMENT_TIMEOUT_SECONDS] = $statementTimeoutSeconds;
         }
         $tcpUserTimeoutMilliseconds = Config::getSetting("Base.Database.scopes.{$scope}.tcpUserTimeoutMilliseconds");
         if ($tcpUserTimeoutMilliseconds !== null) {
@@ -755,6 +753,102 @@ class EntityManagerFactory
             };
         }
         return ['connectionParams' => $config, 'doctrineConfig' => ['proxyGenerationMode' => $proxyGenerationMode]];
+    }
+
+    /**
+     * The statement timeout of a scope in whole seconds, or null for none: the provider's
+     * {@see DatabaseScopeConnectionValues::$statementTimeoutSeconds} when it sets one (0 = none, also over a configured
+     * setting), else the setting `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds` (unset or 0 = none).
+     *
+     * On PostgreSQL a timeout is refused for a scope whose connection goes through a pooler — its host or port differs
+     * from the direct (non-pooled) host and port of named locks — unless the operator asserts session pooling
+     * (`Base.Database.scopes.<SCOPE>.poolerSessionMode` or the provider's
+     * {@see DatabaseScopeConnectionValues::$poolerSessionMode}): behind a transaction-mode pooler the session's `SET`
+     * stays on the server connection (it reaches other clients of the pool) and the scope's own statements may run on
+     * another server connection without it.
+     *
+     * @param array<string, mixed> $connectionParams The scope's connection parameters so far (driver, host, port)
+     * @throws DatabaseConfigurationException A value that is no whole number of seconds, out of range, or set on a
+     *                                        pooled PostgreSQL scope without session pooling
+     */
+    protected static function resolveStatementTimeoutSecondsOfScope(
+        string $scope,
+        ?string $generation,
+        ?DatabaseScopeConnectionValues $databaseScopeConnectionValues,
+        array $connectionParams
+    ): ?int {
+        $settingPath = "Base.Database.scopes.{$scope}.statementTimeoutSeconds";
+        $configuredValue = $databaseScopeConnectionValues?->statementTimeoutSeconds ?? Config::getSetting($settingPath);
+        if ($configuredValue === null) {
+            return null;
+        }
+        $valueSource = $databaseScopeConnectionValues?->statementTimeoutSeconds !== null
+            ? 'statementTimeoutSeconds of the scope connection provider for ' . $scope
+            : $settingPath;
+        if (is_string($configuredValue) && ctype_digit($configuredValue)) {
+            $configuredValue = (int)$configuredValue;
+        }
+        if (!is_int($configuredValue) || $configuredValue < 0) {
+            throw new DatabaseConfigurationException(sprintf(
+                '%s must be a whole number of seconds (0 or unset = no timeout), got %s',
+                $valueSource,
+                var_export($configuredValue, true)
+            ));
+        }
+        if ($configuredValue === 0) {
+            return null;
+        }
+        if ($configuredValue > ScopeStatementTimeoutMiddleware::MAX_STATEMENT_TIMEOUT_SECONDS) {
+            throw new DatabaseConfigurationException(sprintf(
+                '%s is %d seconds; at most %d (%s) is accepted, 0 or unset = no timeout',
+                $valueSource,
+                $configuredValue,
+                ScopeStatementTimeoutMiddleware::MAX_STATEMENT_TIMEOUT_SECONDS,
+                'ScopeStatementTimeoutMiddleware::MAX_STATEMENT_TIMEOUT_SECONDS'
+            ));
+        }
+        if (($connectionParams['driver'] ?? null) === 'pdo_pgsql'
+            && static::isScopeConnectionPooled($scope, $generation, $databaseScopeConnectionValues, $connectionParams)
+            && !($databaseScopeConnectionValues?->poolerSessionMode ?? (bool)Config::getSetting("Base.Database.scopes.{$scope}.poolerSessionMode"))
+        ) {
+            throw new DatabaseConfigurationException(sprintf(
+                '%s is set on the PostgreSQL scope %s, whose connection goes through a pooler (its host or port differs '
+                . 'from the direct host %s). Behind a transaction-mode pooler (PgBouncer) a session SET stays on the server '
+                . 'connection and reaches other clients, while the scope\'s own statements may run without it. Set the limit '
+                . 'on the database role instead (ALTER ROLE <user> SET statement_timeout = \'30s\'), or, when the pooler '
+                . 'runs in session mode, assert it with Base.Database.scopes.%s.poolerSessionMode = true (or the provider\'s '
+                . 'poolerSessionMode).',
+                $valueSource,
+                $scope,
+                (string)static::getDirectHostOfScope($scope, $generation),
+                $scope
+            ));
+        }
+        return $configuredValue;
+    }
+
+    /**
+     * Whether a PostgreSQL scope connects through a pooler: its host, or its port (5432 when unset), differs from the
+     * direct host and port of named locks. False when no direct host is configured (create() refuses that scope).
+     *
+     * @param array<string, mixed> $connectionParams
+     */
+    protected static function isScopeConnectionPooled(
+        string $scope,
+        ?string $generation,
+        ?DatabaseScopeConnectionValues $databaseScopeConnectionValues,
+        array $connectionParams
+    ): bool {
+        $directHost = static::getDirectHostOfScope($scope, $generation);
+        if ($directHost === null) {
+            return false;
+        }
+        $directPort = $databaseScopeConnectionValues !== null
+            ? $databaseScopeConnectionValues->directPort
+            : Config::getEnv(self::getEnvName($scope, 'DIRECT_PORT'));
+        $port = $connectionParams['port'] ?? null;
+        return strcasecmp((string)($connectionParams['host'] ?? ''), $directHost) !== 0
+            || (int)($port ?: 5432) !== (int)($directPort ?: 5432);
     }
 
     /**

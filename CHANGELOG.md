@@ -4,10 +4,15 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
-- feat(database): a statement timeout per database scope. `DatabaseScopeConnectionValues::$statementTimeoutSeconds`
-  (else the setting `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`) is set on every connect of the scope:
-  PostgreSQL `SET statement_timeout`, MariaDB `SET SESSION max_statement_time` (`ScopeStatementTimeoutMiddleware`).
-  Unset, nothing is sent (unchanged). Check: a value covers lock waits and long work of the scope too.
+- feat(database): a statement timeout per database scope, for direct or session-pooled connections.
+  `DatabaseScopeConnectionValues::$statementTimeoutSeconds` (else the setting
+  `Base.Database.scopes.<SCOPE>.statementTimeoutSeconds`) is set on every connect of the scope: PostgreSQL
+  `SET statement_timeout`, MariaDB `SET SESSION max_statement_time` (`ScopeStatementTimeoutMiddleware`). Whole seconds
+  up to one day; unset or 0 = nothing sent (unchanged), the provider's 0 overrides the setting; other values throw
+  `DatabaseConfigurationException`. Refused on MySQL, and on a pooled PostgreSQL scope (host or port differs from the
+  direct host) unless `poolerSessionMode` asserts session pooling: behind a transaction-mode pooler set
+  `ALTER ROLE … SET statement_timeout` instead. Check: the limit covers lock waits (MariaDB `GET_LOCK` gives up after
+  it with `LockTimeoutException`) and long work of the scope.
 - feat(testing): Core's `config/process-state-classification.php` classifies the properties of the classes in Core's
   `Services` namespaces (28 entries covering 74 properties declared by 25 classes; seven are class wildcards `->$*`).
   Core's other container services (listeners, subscribers, authenticators, Messenger middleware, commands) stay for the
