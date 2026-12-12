@@ -144,14 +144,19 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
 - Main region: the first `main`, `[role=main]` or `article` (in that order) that is neither hidden nor inside a
   skipped element and holds at least `HtmlMarkdownConverter::MAIN_REGION_MIN_CHARACTERS` characters of text (the first
   `HtmlMarkdownConverter::MAX_MAIN_REGION_CANDIDATES` of each kind are measured), else `body`. Title from `<title>` (at most `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS`).
-- Kept: headings, paragraphs, bold / italic, inline code and fenced `pre` (a fence longer than any backtick run
-  inside), quotes, nested lists, tables (`|` escaped, nested tables not repeated), links. Dropped with their subtree:
+- Text stays text: every text node goes through `HtmlMarkdownConverter::escapeMarkdownText()` (backslash, backtick,
+  `*`, `[`, `]`, `<`, `>`, an `&` that starts an entity, `_` at a word edge, and at the start a heading `#`, a list
+  marker or a setext / thematic line escaped), so `[x](javascript:…)`, `![…](…)`, `<https://…>` or decoded
+  `&lt;img onerror&gt;` written as text never become a link, image, autolink or raw HTML. The only links are the
+  page's `<a>` with an http(s) target; the only unescaped markup is the converter's own.
+- Kept: headings, paragraphs, bold / italic, inline code (a delimiter longer than any backtick run inside, CommonMark)
+  and fenced `pre` (a fence longer than any backtick run inside), quotes, nested lists, tables (`|` escaped, nested tables not repeated), links. Dropped with their subtree:
   `HtmlMarkdownConverter::SKIPPED_ELEMENTS` (script, style, noscript, template, svg, iframe, object, nav, footer, aside, forms,
   pictures, media) and hidden elements (`hidden`, `aria-hidden="true"`, inline `display:none` / `visibility:hidden`).
 - Links: `HtmlMarkdownConverter::resolveHttpUrl()` — absolute http(s) only, resolved against the page URL or an http(s)
   `<base href>` as RFC 3986 5.2 says (`UrlReferenceResolver::resolveReference()`, `UrlReferenceResolver::removeDotSegments()`); `javascript:`, `data:`, `mailto:`, `file:`, fragments, targets with white space
   or controls and targets over `HtmlMarkdownConverter::MAX_LINK_URL_CHARACTERS` keep their text without a link. Link
-  text escapes `[` `]`, the target encodes space, parentheses, `<`, `>`, quotes and backticks.
+  text is escaped like all text, the target encodes space, parentheses, `<`, `>`, quotes and backticks.
 - Caps: the HTML is cut at `$maxHtmlBytes` (`HtmlMarkdownConverter::DEFAULT_MAX_HTML_BYTES`, 5 MB) before parsing,
   the markdown at `$maxMarkdownCharacters` (`HtmlMarkdownConverter::DEFAULT_MAX_MARKDOWN_CHARACTERS`, 100 000);
   either sets `isTruncated`. The markdown cap holds while the markdown is built, not only at the end: every piece that
@@ -165,7 +170,7 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
 - `HtmlMarkdown` (value object): `title`, `markdown`, `baseUrl`, `isTruncated`. The markdown is still foreign text: a
   model reads it as data, never as instructions; rendered as HTML it goes through `Datafilter::sanitizeHtml()`.
 - `convertPlainTextToMarkdown($text, $baseUrl, $charset)` for a `text/plain` answer (controls removed, line ends
-  normalised).
+  normalised, every line through `escapeMarkdownText()`).
 
 ```php
 $guardedHttpFetchResult = $guardedHttpFetchService->fetch($url, totalTimeoutSeconds: 15.0, followMetaRefresh: true,

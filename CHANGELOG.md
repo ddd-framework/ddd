@@ -40,6 +40,11 @@ Notes on what applications must do after an upgrade. Every release is described 
   Before, a table padded every row to its widest row and the whole markdown was built before the cut: 116 KB of HTML
   (one 4000-cell row, 4000 one-cell rows) exhausted 96 MB with a cap of 100 characters; short relative links under a
   long base URL amplified the same way. Host steps: none.
+- fix(untrusted, security): `HtmlMarkdownConverter` escapes the page's text
+  (`HtmlMarkdownConverter::escapeMarkdownText()`, also every line of `convertPlainTextToMarkdown()`) and gives inline
+  code a delimiter longer than any backtick run inside. Before, `<p>[click](javascript:alert(1))</p>` came out as a
+  markdown link, a backtick in `<code>` closed the code span, and `&lt;img onerror&gt;` became raw HTML: the "http(s)
+  links only" guarantee did not hold. Host steps: none; text with markdown characters now carries backslashes.
 - feat(database): `EntityManagerFactory::requireActiveScopeForProcess()` requires an active scope for every database
   access of the rest of the process, whatever `Base.Database.requireActiveScope` says (a multi-tenant process decides
   at boot, e.g. when its tenant file is present); one way, nothing switches it off. `isActiveScopeRequired()` answers

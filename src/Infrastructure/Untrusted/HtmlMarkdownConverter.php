@@ -137,7 +137,10 @@ class HtmlMarkdownConverter
         $htmlMarkdown = new HtmlMarkdown();
         $htmlMarkdown->baseUrl = $baseUrl;
         $plainText = (string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', static::convertToUtf8($text, $charset));
-        static::applyMarkdownCap($htmlMarkdown, static::normalizeMarkdown($plainText), $maxMarkdownCharacters);
+        $plainTextLines = explode("\n", str_replace(["\r\n", "\r"], "\n", $plainText));
+        // markdown syntax in the text (a `[x](javascript:…)`, raw HTML) stays text
+        $escapedText = implode("\n", array_map(static fn(string $line): string => static::escapeMarkdownText($line), $plainTextLines));
+        static::applyMarkdownCap($htmlMarkdown, static::normalizeMarkdown($escapedText), $maxMarkdownCharacters);
         return $htmlMarkdown;
     }
 
@@ -170,6 +173,26 @@ class HtmlMarkdownConverter
         // RFC 3986 5.2: query-only, network-path and dot-segment references resolve as a browser resolves them
         $absoluteUrl = UrlReferenceResolver::resolveReference($baseUrl, $href);
         return $absoluteUrl !== null && preg_match('#^https?://[^/?\#]#i', $absoluteUrl) === 1 ? $absoluteUrl : null;
+    }
+
+    /**
+     * Literal text as markdown that shows exactly this text: backslash, backtick, `*`, `[`, `]`, `<`, `>` and an `&`
+     * that starts an entity are escaped everywhere, `_` where it could start or end emphasis (not inside a word), and
+     * at the start of the text what would open a block (a heading `#`, a list marker `-` `+` `1.` `1)`, a setext or
+     * thematic line of `-` `=` `~`). So text can never become a link, an image, a code span, an autolink or raw HTML.
+     *
+     * @param string $text one line of text
+     * @return string
+     */
+    public static function escapeMarkdownText(string $text): string
+    {
+        $escapedText = (string)preg_replace('/[\\\\`*\[\]<>]|&(?=#?[a-z0-9]+;)/iu', '\\\\$0', $text);
+        $escapedText = (string)preg_replace('/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/u', '\\\\_', $escapedText);
+        return (string)preg_replace(
+            '/^(\s*)(?=#{1,6}(?:\s|$)|[-+=](?:\s|$)|[-=~]{2}|\d{1,9}[.)](?:\s|$))((?:\d{1,9})?)/u',
+            '$1$2\\\\',
+            $escapedText
+        );
     }
 
     /**
@@ -293,10 +316,13 @@ class HtmlMarkdownConverter
         if ($domNode instanceof DOMText) {
             $text = (string)preg_replace('/\s+/u', ' ', $domNode->data);
             // white space between tags collapses away later: only text with content is charged
-            if (trim($text) !== '') {
-                $htmlMarkdownOutputBudget->chargeMarkdown($text);
+            if (trim($text) === '') {
+                return $text;
             }
-            return $text;
+            // the page's text stays text: no link, image, code span, raw HTML or block of markdown comes out of it
+            $escapedText = static::escapeMarkdownText($text);
+            $htmlMarkdownOutputBudget->chargeMarkdown($escapedText);
+            return $escapedText;
         }
         if (!$domNode instanceof DOMElement) {
             return '';
@@ -306,7 +332,7 @@ class HtmlMarkdownConverter
             return '';
         }
         if ($nestingDepth > static::MAX_NESTING_DEPTH) {
-            $deepText = static::collapseInline(static::findVisibleText($domNode));
+            $deepText = static::escapeMarkdownText(static::collapseInline(static::findVisibleText($domNode)));
             $htmlMarkdownOutputBudget->chargeMarkdown($deepText);
             return ' ' . $deepText . ' ';
         }
@@ -332,7 +358,7 @@ class HtmlMarkdownConverter
             case 'code':
                 $codeText = static::findVisibleText($domNode);
                 $htmlMarkdownOutputBudget->chargeMarkdown($codeText);
-                return static::wrapInline($codeText, '`');
+                return static::wrapCodeSpan($codeText);
             case 'pre':
                 return static::convertPreformatted($domNode, $htmlMarkdownOutputBudget);
             case 'blockquote':
@@ -385,11 +411,11 @@ class HtmlMarkdownConverter
         if ($absoluteUrl === null) {
             return $linkText;
         }
-        $escapedLinkText = str_replace(['\\', '[', ']'], ['\\\\', '\\[', '\\]'], $linkText);
         $escapedUrl = str_replace([' ', '(', ')', '<', '>', '"', '`'], ['%20', '%28', '%29', '%3C', '%3E', '%22', '%60'], $absoluteUrl);
         // a short relative href becomes a long absolute target: the target is charged, not the href
         $htmlMarkdownOutputBudget->chargeCharacters(strlen($escapedUrl) + 4);
-        return '[' . $escapedLinkText . '](' . $escapedUrl . ')';
+        // the link text is converted markdown whose text is escaped already: no `]` of the page closes the link early
+        return '[' . $linkText . '](' . $escapedUrl . ')';
     }
 
     protected static function convertList(
@@ -528,6 +554,22 @@ class HtmlMarkdownConverter
             $htmlMarkdown->isTruncated = true;
         }
         $htmlMarkdown->markdown = $markdown;
+    }
+
+    /**
+     * Inline code: a delimiter longer than any backtick run inside (CommonMark), padded with a space when the code
+     * starts or ends with a backtick, so the code can never close its span.
+     */
+    protected static function wrapCodeSpan(string $code): string
+    {
+        $collapsedCode = static::collapseInline($code);
+        if ($collapsedCode === '') {
+            return '';
+        }
+        preg_match_all('/`+/', $collapsedCode, $backtickRunMatches);
+        $delimiter = str_repeat('`', max([0, ...array_map('strlen', $backtickRunMatches[0])]) + 1);
+        $padding = str_starts_with($collapsedCode, '`') || str_ends_with($collapsedCode, '`') ? ' ' : '';
+        return $delimiter . $padding . $collapsedCode . $padding . $delimiter . ' ';
     }
 
     protected static function wrapInline(string $text, string $marker): string

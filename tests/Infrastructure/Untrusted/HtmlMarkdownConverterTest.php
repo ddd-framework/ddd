@@ -95,13 +95,41 @@ class HtmlMarkdownConverterTest extends TestCase
         $this->assertStringNotContainsString('root:', $markdown);
         $this->assertStringNotContainsString('lollol', $markdown);
         $this->assertStringNotContainsString(']>', $markdown);
-        // entities of the text become characters of the text, never markup that something runs
-        $this->assertStringContainsString('text <script>alert(2)</script> &amp;', $markdown);
+        // entities of the text become characters of the text, escaped: never markup that a renderer runs
+        $this->assertStringContainsString('text \\<script\\>alert(2)\\</script\\> \\&amp;', $markdown);
         $this->assertStringContainsString('click data', $markdown);
         $this->assertStringContainsString('[tricky\\](javascript:alert(5))](https://example.com/x%29]%28javascript:alert%284%29)', $markdown);
         foreach (['alert(3)', 'alert(6)', 'alert(7)', 'alert(8)', 'evil.example', 'template text', 'no script text', 'a comment', 'php', 'onerror', 'data:'] as $absentText) {
             $this->assertStringNotContainsString($absentText, $markdown);
         }
+    }
+
+    public function testMarkdownWrittenAsTextStaysText(): void
+    {
+        $html = '<body><p>[click](javascript:alert%281%29) ![img](https://evil.example/x.png)</p>'
+            . '<p>&lt;img src=x onerror=alert(1)&gt; &lt;https://evil.example/auto&gt; &amp;lt;b&amp;gt;</p>'
+            . '<p>a <code>x`](javascript:alert(2))`y</code> b <code>`edge</code></p>'
+            . '<p>*not bold* _not em_ snake_case</p><p># not a heading</p><p>1. not a list</p>'
+            . '<p><a href="https://example.com/ok">see [this] `code`</a></p></body>';
+
+        $markdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/')->markdown;
+
+        $this->assertStringContainsString('\\[click\\](javascript:alert%281%29)', $markdown);
+        $this->assertStringContainsString('!\\[img\\](https://evil.example/x.png)', $markdown);
+        $this->assertStringContainsString('\\<img src=x onerror=alert(1)\\>', $markdown);
+        $this->assertStringContainsString('\\<https://evil.example/auto\\>', $markdown);
+        $this->assertStringContainsString('\\&lt;b\\&gt;', $markdown);
+        // a code span's delimiter is longer than any backtick run inside: the code cannot close it
+        $this->assertStringContainsString('``x`](javascript:alert(2))`y``', $markdown);
+        $this->assertStringContainsString('`` `edge ``', $markdown);
+        $this->assertStringContainsString('\\*not bold\\* \\_not em\\_ snake_case', $markdown);
+        $this->assertStringContainsString('\\# not a heading', $markdown);
+        $this->assertStringContainsString('1\\. not a list', $markdown);
+        $this->assertStringContainsString('[see \\[this\\] \\`code\\`](https://example.com/ok)', $markdown);
+        // outside code spans, every unescaped `[…](` is a link to an absolute http(s) target
+        $markdownWithoutCodeSpans = (string)preg_replace('/(`+).*?\1/s', '', $markdown);
+        $this->assertSame(0, preg_match('/(?<!\\\\)\[(?:[^\]\\\\]|\\\\.)*\]\((?!https?:\/\/)/', $markdownWithoutCodeSpans), $markdown);
+        $this->assertSame(0, preg_match('/(?<!\\\\)</', $markdownWithoutCodeSpans), 'no raw HTML');
     }
 
     public function testHugeNestingIsWalkedWithoutRecursionLimits(): void
@@ -225,7 +253,8 @@ class HtmlMarkdownConverterTest extends TestCase
     {
         $htmlMarkdown = HtmlMarkdownConverter::convertPlainTextToMarkdown("Line one\r\n\r\n\r\nLine\x07 two <b>", 'https://example.com/t.txt');
 
-        $this->assertSame("Line one\n\nLine two <b>", $htmlMarkdown->markdown);
+        $this->assertSame("Line one\n\nLine two \\<b\\>", $htmlMarkdown->markdown);
+        $this->assertSame('\\[x\\](javascript:alert(1))', HtmlMarkdownConverter::convertPlainTextToMarkdown('[x](javascript:alert(1))', 'https://example.com/t.txt')->markdown);
         $this->assertNull($htmlMarkdown->title);
     }
 }
