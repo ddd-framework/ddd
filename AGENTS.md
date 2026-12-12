@@ -165,7 +165,8 @@ DDD modules are Composer packages that self-register via `extra.ddd-module` in `
 
 A process works on the scope `DEFAULT` unless it switches: a worker that serves several tenants, each with its own
 database, calls `EntityManagerFactory::setActiveScope($scope, $generation)` between jobs; connection values come from a
-`DatabaseScopeConnectionProviderInterface`; `Base.Database.requireActiveScope` makes an access without a scope fail.
+`DatabaseScopeConnectionProviderInterface`; `Base.Database.requireActiveScope` (or `requireActiveScopeForProcess()` at
+boot, never switched off again) makes an access without a scope fail.
 Process caches are keyed by and cleared on the scope, the worker reset between scopes fails closed (`WorkerStateReset`),
 the worker monitoring is refused there. A process that never switches is unchanged. Skill `ddd-service-specialist` ›
 `references/database-scopes.md`.

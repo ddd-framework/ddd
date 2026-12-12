@@ -372,7 +372,8 @@ method table and examples: [references/raw-sql-on-mariadb-and-postgresql.md](ref
 
 A worker that serves several tenants, each with its own database, switches the active scope between jobs:
 `EntityManagerFactory::setActiveScope('tenant-a', $generation)`; connection values come from a
-`DatabaseScopeConnectionProviderInterface`; `Base.Database.requireActiveScope` makes a forgotten switch fail
+`DatabaseScopeConnectionProviderInterface`; `Base.Database.requireActiveScope` (or, decided at boot,
+`EntityManagerFactory::requireActiveScopeForProcess()`, one way) makes a forgotten switch fail
 (`NoActiveDatabaseScopeException`). A process that never switches is unchanged. Active scope, provider, generations,
 `closeScope()`, the scope-keyed process caches, PostgreSQL connect / keepalive timeouts (`PdoPgSqlDriver`), per-tenant
 object storage and issues context, the process-state inventory test:

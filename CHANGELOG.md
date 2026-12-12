@@ -2,6 +2,13 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- feat(database): `EntityManagerFactory::requireActiveScopeForProcess()` requires an active scope for every database
+  access of the rest of the process, whatever `Base.Database.requireActiveScope` says (a multi-tenant process decides
+  at boot, e.g. when its tenant file is present); one way, nothing switches it off. `isActiveScopeRequired()` answers
+  the setting OR the process switch, `isActiveScopeRequiredForProcess()` the switch alone. Host steps: none.
+
 ## 4.1.1
 
 - fix(storage): a `filesystem` store without its directory (`PLATFORM_STORAGE_<NAME>_DIR` or `path`) and an `s3` store

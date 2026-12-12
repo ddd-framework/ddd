@@ -93,9 +93,42 @@ class EntityManagerFactoryActiveScopeTest extends TestCase
         $this->assertSame('TENANT_A', EntityManagerFactory::resolveScope());
     }
 
+    public function testTheRequirementSwitchedOnForTheProcessHoldsWhateverTheSettingSays(): void
+    {
+        $requiredForProcessProperty = new ReflectionProperty(EntityManagerFactory::class, 'activeScopeRequiredForProcess');
+        try {
+            Config::overrideSettingForTest(EntityManagerFactory::REQUIRE_ACTIVE_SCOPE_SETTING, false);
+            $this->assertFalse(EntityManagerFactory::isActiveScopeRequiredForProcess());
+
+            EntityManagerFactory::requireActiveScopeForProcess();
+            EntityManagerFactory::requireActiveScopeForProcess();
+
+            $this->assertTrue(EntityManagerFactory::isActiveScopeRequiredForProcess());
+            $this->assertTrue(EntityManagerFactory::isActiveScopeRequired(), 'the setting false does not switch it off');
+            try {
+                EntityManagerFactory::resolveScope();
+                $this->fail('no active scope is refused');
+            } catch (NoActiveDatabaseScopeException) {
+            }
+            try {
+                EntityManagerFactory::getDialect();
+                $this->fail('a dialect without a scope is refused');
+            } catch (NoActiveDatabaseScopeException) {
+            }
+            EntityManagerFactory::setActiveScope('TENANT_A');
+            $this->assertSame('TENANT_A', EntityManagerFactory::resolveScope());
+            EntityManagerFactory::setActiveScope(null);
+            Config::resetSettingOverridesForTest();
+            $this->assertTrue(EntityManagerFactory::isActiveScopeRequired(), 'nothing of the process switches it off');
+        } finally {
+            $requiredForProcessProperty->setValue(null, false);
+        }
+    }
+
     public function testTheRequirementIsOffByDefault(): void
     {
         $this->assertFalse(EntityManagerFactory::isActiveScopeRequired());
+        $this->assertFalse(EntityManagerFactory::isActiveScopeRequiredForProcess());
         $databaseSettings = require dirname(__DIR__, 6) . '/config/app/Base/Database.php';
         $this->assertFalse($databaseSettings['requireActiveScope']);
     }

@@ -53,6 +53,21 @@ which is not refused. Switch it on in the stage config of a
 deployment that serves several databases, so a forgotten switch fails instead of reading the wrong database. The
 worker monitoring cannot run there (below).
 
+A process that learns only at run time that it serves several databases (a tenant file is present, a provider is
+registered) switches the requirement on itself at boot, before the first database access:
+
+```php
+if (is_file($tenantsFilePath)) {
+    EntityManagerFactory::setScopeConnectionProvider(new TenantDatabaseConnectionProvider($tenantsFilePath));
+    EntityManagerFactory::requireActiveScopeForProcess();
+}
+```
+
+`EntityManagerFactory::requireActiveScopeForProcess()` holds for the rest of the process whatever the setting says;
+nothing switches it off again (no method, no worker reset, no scope switch). `isActiveScopeRequired()` answers true
+from then on (the setting OR the process switch), `isActiveScopeRequiredForProcess()` tells the process switch alone.
+Call it before the worker monitoring or anything else reads the requirement.
+
 ## Connection values from a provider
 
 Scope names of tenants are not env names. A host registers one provider that answers connection values per scope:

@@ -64,6 +64,9 @@ class EntityManagerFactory
     /** @var DatabaseScopeConnectionProviderInterface|null Answers connection values before the environment */
     protected static ?DatabaseScopeConnectionProviderInterface $scopeConnectionProvider = null;
 
+    /** @var bool An active scope is required for the rest of the process ({@see self::requireActiveScopeForProcess()}) */
+    protected static bool $activeScopeRequiredForProcess = false;
+
     /** @var string The setting that makes an active scope mandatory for every database access */
     public const string REQUIRE_ACTIVE_SCOPE_SETTING = 'Base.Database.requireActiveScope';
 
@@ -198,10 +201,31 @@ class EntityManagerFactory
         return $generation === null ? $scope : $scope . self::SCOPE_KEY_GENERATION_SEPARATOR . $generation;
     }
 
-    /** Whether the setting `Base.Database.requireActiveScope` is true: every database access needs an active scope */
+    /**
+     * Whether every database access needs an active scope: the setting `Base.Database.requireActiveScope` is true, or
+     * the process switched the requirement on ({@see self::requireActiveScopeForProcess()}).
+     */
     public static function isActiveScopeRequired(): bool
     {
-        return (bool)Config::getSetting(self::REQUIRE_ACTIVE_SCOPE_SETTING);
+        return self::$activeScopeRequiredForProcess || (bool)Config::getSetting(self::REQUIRE_ACTIVE_SCOPE_SETTING);
+    }
+
+    /**
+     * Requires an active scope for every database access of the rest of this process, whatever the setting
+     * `Base.Database.requireActiveScope` says: for a process that decides at boot that it serves several databases
+     * (e.g. a tenant file is present). One way only: nothing switches it off again in the process.
+     *
+     * @return void
+     */
+    public static function requireActiveScopeForProcess(): void
+    {
+        self::$activeScopeRequiredForProcess = true;
+    }
+
+    /** Whether {@see self::requireActiveScopeForProcess()} was called in this process (the setting not counted) */
+    public static function isActiveScopeRequiredForProcess(): bool
+    {
+        return self::$activeScopeRequiredForProcess;
     }
 
     /**
