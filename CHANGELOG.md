@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.3.3
 
 - fix(untrusted): `app:untrusted-input:check-runtime` and `UntrustedInputRuntimeCheckService::checkRuntime()` run
   every ImageMagick probe (PS, EPS, PDF, SVG, MVG, MSL, TEXT and the PNG/JPEG check) in a PHP child process of its own
@@ -10,7 +10,7 @@ Notes on what applications must do after an upgrade. Every release is described 
   or a health check (before: exit 139, no output): with ImageMagick 6.9.11 under Debian's default policy (refuses
   PS/EPS/PDF/XPS only) MSL segfaulted and TEXT aborted; both are now UNSAFE (`ImageMagick crashed while reading MSL
   (signal 11)`), MVG UNSAFE as decoded. Fail closed: the child gets the ImageMagick and PHP configuration of the
-  environment (`MAGICK_CONFIGURE_PATH`, `MAGICK_HOME`, the module paths, `MAGICK_*_LIMIT`, `PHPRC`, `PHP_INI_SCAN_DIR`)
+  environment (`HOME`, `XDG_CONFIG_HOME`, `MAGICK_CONFIGURE_PATH`, `MAGICK_HOME`, the module paths, `MAGICK_*_LIMIT`, `PHPRC`, `PHP_INI_SCAN_DIR`)
   and answers exactly one `ImageMagickProbeAnswer` record naming its ImageMagick, imagick and format list; another
   runtime than the caller's, no PHP CLI binary, no imagick in the child, a missing, malformed or second record, a
   non-zero exit, a time limit of 30 s per probe or 60 s for all spent: BROKEN (exit 1), never SAFE. "Unable to set
