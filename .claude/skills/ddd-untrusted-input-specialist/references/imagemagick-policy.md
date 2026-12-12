@@ -43,5 +43,7 @@ applies the policies in file order and the last match wins: deny everything, the
   XPS: MVG decodes, and an unpinned read of MSL (segfault) or TEXT (assertion abort) kills the PHP process — always
   replace it.
 - Build step after installing the file: `php bin/console app:untrusted-input:check-runtime` (fails the build when a
-  coder is open or `gs` is on the PATH).
+  coder is open or `gs` is on the PATH). Every ImageMagick probe runs in a PHP CLI child: the image needs the PHP CLI
+  binary with the same imagick and ImageMagick as the serving process (a PHP-FPM health check included); no CLI, no
+  imagick in the CLI or another ImageMagick there is BROKEN (exit 1), and a coder that crashes the child is UNSAFE.
 - `RasterImageDecoder::applyResourceLimits()` stays at or below these ceilings (Imagick can only lower them).

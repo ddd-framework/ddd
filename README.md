@@ -698,7 +698,8 @@ What an application does:
 2. Reuse the behaviour tests: `use \DDD\Testing\UntrustedInput\UntrustedInputBehaviourTestTrait;` in a test class.
 3. Ship an ImageMagick allow-list `policy.xml`, remove Ghostscript, and run `php bin/console
    app:untrusted-input:check-runtime` in the image build (exit 1 when ImageMagick reads PS/EPS/PDF/SVG/MVG/MSL/TEXT,
-   a coder that crashes on its probe included, or `gs` is on the PATH). PDF pages and text need poppler (`pdftoppm`, `pdftotext`), OCR needs `tesseract`, SVG pictures need
+   a coder that crashes on its probe included, or `gs` is on the PATH; the ImageMagick probes run in a PHP CLI child,
+   so the image needs the PHP CLI with the same imagick). PDF pages and text need poppler (`pdftoppm`, `pdftotext`), OCR needs `tesseract`, SVG pictures need
    `librsvg2-bin` (`rsvg-convert`) and `prlimit` (util-linux); the check reports `svg-rasterizer` UNAVAILABLE without
    them and does not fail.
 
