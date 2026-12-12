@@ -670,6 +670,8 @@ Bytes and strings the server did not produce are never executed or interpreted a
 `GuardedHttpFetchService` (public-address guard per hop, pinned connect, the next checked address after a failed
 connect, never a proxy of the environment, byte and time caps per hop and per fetch, the Content-Type charset, an
 opt-in HTML meta refresh followed as a redirect, `fetchMultiple()` for several URLs in parallel), `SafeXml`,
+`HtmlMarkdownConverter` (foreign HTML as markdown for a model: main region, absolute http(s) links only, nothing
+active or hidden, size and depth caps; parsed through `SafeXml`),
 `ContainedPath`, `IsolatedProcess`, `ArchiveInspector`, `UntrustedContentResponseDto` (attachment, `nosniff`,
 `CSP: sandbox`), `UnsafeNameCharacters` (refuses a new name with a control, text-direction or invisible character,
 reason code `NAME_UNSAFE_CHARACTERS`, and writes such characters as `<U+202E>` on lines people read),

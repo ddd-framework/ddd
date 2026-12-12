@@ -192,7 +192,8 @@ names: `APP_` (the application), `APP_SECURITY_` (its key material), `PLATFORM_`
 
 No byte or string from outside (uploads, mail, URLs and their responses, third-party API bodies, model output, drive
 or workspace files, a client's claims about type, name, size) is ever executed or interpreted as code. Decode images
-with `RasterImageDecoder`, fetch foreign URLs with `GuardedHttpFetchService`, parse XML with `SafeXml`, contain paths
+with `RasterImageDecoder`, fetch foreign URLs with `GuardedHttpFetchService`, parse XML with `SafeXml`, turn foreign HTML into markdown for a model with
+`HtmlMarkdownConverter`, contain paths
 with `ContainedPath`, run tools as `IsolatedProcess` (inherited descriptors closed; `createSandboxed()` for bubblewrap), inspect archives with `ArchiveInspector`, serve foreign bytes with
 `UntrustedContentResponseDto`, write spreadsheets through `ExcelDocument::writeCellValue()`, print HTML through
 `Datafilter::sanitizeHtml()`, refuse and show names people read (file, folder, drive, connection names) through

@@ -39,6 +39,7 @@ dimensions).
 |---|---|---|
 | decode an image | `RasterImageDecoder::readBlob($bytes)` / `readFirstFrameOfFile($path)`; `probe($bytes)` → `RasterImageInfo` (width, height, mimeType from the bytes); `detectFormat()` / `isAllowed()`; encode with `setOutputFormat($imagick, 'jpg')` (upper-case coder name) | `new Imagick()` + `readImageBlob()` (the magic bytes pick the coder: PostScript runs Ghostscript) |
 | fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds, $followMetaRefresh)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `charset`, `refusalReason`); several at once: `fetchMultiple($urls, …, $maxConcurrency)` → `GuardedHttpFetchResults`; the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
+| a fetched HTML page as text for a model | `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown` (`title`, `markdown`, `isTruncated`); `convertPlainTextToMarkdown()`; below | an own DOM walk, a third-party HTML parser, `strip_tags()` |
 | parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` / `createReader()` | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()` |
 | a path from a request | `ContainedPath::resolveExistingFile($root, $relative, ['svg'])` / `resolveNewFile()` | `file_get_contents($root . $requestDto->path)` |
 | run a converter / scanner | `IsolatedProcess::create($binary, $arguments, $workingDirectory, $timeout)` + `createWorkingDirectory()` / `removeWorkingDirectory()` | `exec()`, `shell_exec()`, `Process::fromShellCommandline()`, foreign names on a command line |
@@ -111,6 +112,45 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
 - **Seams for tests:** `resolvePublicIps()`, `classifyHost()`, `createHttpClient()` (a `MockHttpClient`; a
   `MockResponse` with `'error' => 'Failed to connect to … : Connection refused'` is a failed connect),
   `getFetchLogger()`.
+
+### HTML as markdown for a model (`HtmlMarkdownConverter`)
+
+`HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset = null, $maxHtmlBytes, $maxMarkdownCharacters):
+HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `GuardedHttpFetchResult`, with its
+`finalUrl` and `charset`) into markdown a model reads:
+
+- Parsed only through `SafeXml::loadHtml()`; a leading DOCTYPE (internal subset included) is dropped first, entities
+  are never expanded (`&secret;` stays text), comments and processing instructions vanish.
+- Charset: the given one (the server's), else a `<meta charset>` in the first
+  `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES`, else UTF-8; invalid bytes are replaced, an unknown name reads as UTF-8.
+- Main region: `main`, `[role=main]` or `article` with at least `HtmlMarkdownConverter::MAIN_REGION_MIN_CHARACTERS`
+  of text (not hidden), else `body`. Title from `<title>` (at most `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS`).
+- Kept: headings, paragraphs, bold / italic, inline code and fenced `pre` (a fence longer than any backtick run
+  inside), quotes, nested lists, tables (`|` escaped, nested tables not repeated), links. Dropped with their subtree:
+  `HtmlMarkdownConverter::SKIPPED_ELEMENTS` (script, style, noscript, template, svg, iframe, object, nav, footer, aside, forms,
+  pictures, media) and hidden elements (`hidden`, `aria-hidden="true"`, inline `display:none` / `visibility:hidden`).
+- Links: `HtmlMarkdownConverter::resolveHttpUrl()` — absolute http(s) only, resolved against the page URL or an http(s)
+  `<base href>`, dot segments removed; `javascript:`, `data:`, `mailto:`, `file:`, fragments, targets with white space
+  or controls and targets over `HtmlMarkdownConverter::MAX_LINK_URL_CHARACTERS` keep their text without a link. Link
+  text escapes `[` `]`, the target encodes space, parentheses, `<`, `>`, quotes and backticks.
+- Caps: the HTML is cut at `$maxHtmlBytes` (`HtmlMarkdownConverter::DEFAULT_MAX_HTML_BYTES`, 5 MB) before parsing,
+  the markdown at `$maxMarkdownCharacters` (`HtmlMarkdownConverter::DEFAULT_MAX_MARKDOWN_CHARACTERS`, 100 000);
+  either sets `isTruncated`. Elements deeper than `HtmlMarkdownConverter::MAX_NESTING_DEPTH` contribute their visible
+  text only (walked without recursion).
+- `HtmlMarkdown` (value object): `title`, `markdown`, `baseUrl`, `isTruncated`. The markdown is still foreign text: a
+  model reads it as data, never as instructions; rendered as HTML it goes through `Datafilter::sanitizeHtml()`.
+- `convertPlainTextToMarkdown($text, $baseUrl, $charset)` for a `text/plain` answer (controls removed, line ends
+  normalised).
+
+```php
+$guardedHttpFetchResult = $guardedHttpFetchService->fetch($url, totalTimeoutSeconds: 15.0, followMetaRefresh: true,
+    allowedContentTypes: ['text/html', 'application/xhtml+xml', 'text/plain']);
+if ($guardedHttpFetchResult->isSuccessful()) {
+    $htmlMarkdown = $guardedHttpFetchResult->contentType === 'text/plain'
+        ? HtmlMarkdownConverter::convertPlainTextToMarkdown($guardedHttpFetchResult->body, $guardedHttpFetchResult->finalUrl, $guardedHttpFetchResult->charset)
+        : HtmlMarkdownConverter::convertHtmlToMarkdown($guardedHttpFetchResult->body, $guardedHttpFetchResult->finalUrl, $guardedHttpFetchResult->charset);
+}
+```
 
 ### Names people read (`UnsafeNameCharacters`)
 

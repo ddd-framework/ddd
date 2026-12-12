@@ -15,6 +15,11 @@ Notes on what applications must do after an upgrade. Every release is described 
   `GuardedHttpFetchResult::$charset` keeps the Content-Type's charset (`UntrustedContentHeaders::findCharsetOfContentType()`).
   New `fetchMultiple(string[] $urls, …, int $maxConcurrency = 4)` fetches several URLs in parallel with the same
   guards and answers `GuardedHttpFetchResults` (one result per URL, in order). Existing calls are unchanged.
+- feat(untrusted): `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown`
+  (`title`, `markdown`, `baseUrl`, `isTruncated`): foreign HTML as markdown for a model, parsed only through `SafeXml`
+  (main region, links absolute http(s) only, scripts / navigation / hidden elements dropped, HTML, markdown and depth
+  caps, charset from the server or `<meta charset>`); `convertPlainTextToMarkdown()` for `text/plain`. Host steps:
+  none; a package with its own HTML-to-markdown walk switches to it.
 - feat(database): `EntityManagerFactory::requireActiveScopeForProcess()` requires an active scope for every database
   access of the rest of the process, whatever `Base.Database.requireActiveScope` says (a multi-tenant process decides
   at boot, e.g. when its tenant file is present); one way, nothing switches it off. `isActiveScopeRequired()` answers

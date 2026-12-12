@@ -1,0 +1,179 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\Infrastructure\Untrusted;
+
+use DDD\Infrastructure\Untrusted\HtmlMarkdownConverter;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Foreign HTML as markdown for a model: the main content, absolute http(s) links only, nothing active, every cap.
+ */
+class HtmlMarkdownConverterTest extends TestCase
+{
+    protected const string LONG_PADDING = 'Padding text so the main region is long enough to stand for the page, well over two hundred characters of real content in total here, and a little more.';
+
+    public function testTheMainRegionBecomesMarkdownWithoutScriptsAndNavigation(): void
+    {
+        $html = '<html><head><title> The  Title </title><script>alert(1)</script></head><body>'
+            . '<nav><a href="/home">Home</a></nav>'
+            . '<main><h2>Section</h2>'
+            . '<p>A paragraph with <strong>bold</strong>, <em>soft</em> and a <a href="/docs/start?x=1">relative link</a>.</p>'
+            . '<ul><li>First</li><li>Second <a href="javascript:evil()">script</a></li></ul>'
+            . '<ol><li>One</li><li>Two</li></ol>'
+            . '<table><thead><tr><th>Name</th><th>Value</th></tr></thead><tbody><tr><td>a|b</td><td>1</td></tr></tbody></table>'
+            . '<pre>code line</pre>'
+            . '<p hidden>hidden text</p><div style="display: none">invisible</div><span aria-hidden="true">decor</span>'
+            . '<style>.x{}</style>'
+            . '<p>' . self::LONG_PADDING . '</p>'
+            . '</main><footer>Footer text</footer></body></html>';
+
+        $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://www.example.com/a/b.html');
+
+        $this->assertSame('The Title', $htmlMarkdown->title);
+        $this->assertSame('https://www.example.com/a/b.html', $htmlMarkdown->baseUrl);
+        $this->assertFalse($htmlMarkdown->isTruncated);
+        $markdown = $htmlMarkdown->markdown;
+        $this->assertStringStartsWith('## Section', $markdown);
+        $this->assertStringContainsString('**bold**', $markdown);
+        $this->assertStringContainsString('*soft*', $markdown);
+        $this->assertStringContainsString('[relative link](https://www.example.com/docs/start?x=1)', $markdown);
+        $this->assertStringContainsString("- First\n- Second script", $markdown);
+        $this->assertStringContainsString("1. One\n2. Two", $markdown);
+        $this->assertStringContainsString("| Name | Value |\n| --- | --- |\n| a\\|b | 1 |", $markdown);
+        $this->assertStringContainsString("```\ncode line\n```", $markdown);
+        foreach (['alert', 'Home', 'Footer', 'hidden text', 'invisible', 'decor', 'javascript', '.x{}'] as $absentText) {
+            $this->assertStringNotContainsString($absentText, $markdown);
+        }
+    }
+
+    public function testWithoutAMainRegionTheBodyIsUsed(): void
+    {
+        $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown('<p>Short <b>page</b></p><main>tiny</main>', 'https://example.com/');
+
+        $this->assertNull($htmlMarkdown->title);
+        $this->assertStringContainsString('Short **page**', $htmlMarkdown->markdown);
+        $this->assertStringContainsString('tiny', $htmlMarkdown->markdown);
+    }
+
+    public function testOnlyHttpLinksSurviveAndRelativeOnesBecomeAbsolute(): void
+    {
+        $base = 'https://example.com/a/b/page.html';
+        $this->assertSame('https://example.com/a/b/c', HtmlMarkdownConverter::resolveHttpUrl('c', $base));
+        $this->assertSame('https://example.com/a/c?q=1#f', HtmlMarkdownConverter::resolveHttpUrl('../c?q=1#f', $base));
+        $this->assertSame('https://example.com/x', HtmlMarkdownConverter::resolveHttpUrl('/../../x', $base));
+        $this->assertSame('https://example.com/a/b/page.html?p=2', HtmlMarkdownConverter::resolveHttpUrl('?p=2', $base));
+        $this->assertSame('https://cdn.example.com/x', HtmlMarkdownConverter::resolveHttpUrl('//cdn.example.com/x', $base));
+        $this->assertSame('http://example.org/', HtmlMarkdownConverter::resolveHttpUrl("  http://example.org/\n", $base));
+        foreach ([
+            'javascript:alert(1)', ' JaVaScRiPt:alert(1)', "java\nscript:alert(1)", 'data:text/html;base64,PHNjcmlwdD4=',
+            'vbscript:msgbox', 'mailto:a@example.com', 'file:///etc/passwd', '#top', '', 'https://', '///evil',
+            'https://example.com/a b', str_repeat('a', HtmlMarkdownConverter::MAX_LINK_URL_CHARACTERS + 1),
+        ] as $refusedHref) {
+            $this->assertNull(HtmlMarkdownConverter::resolveHttpUrl($refusedHref, $base), var_export($refusedHref, true));
+        }
+        $this->assertNull(HtmlMarkdownConverter::resolveHttpUrl('relative', 'file:///tmp/page.html'));
+    }
+
+    public function testHostileHtmlStaysInertText(): void
+    {
+        $html = '<!DOCTYPE html [<!ENTITY secret SYSTEM "file:///etc/passwd"><!ENTITY lol "lol">]>'
+            . '<html><body><p>&secret; &lol; text &lt;script&gt;alert(2)&lt;/script&gt; &amp;amp;</p>'
+            . '<p><a href="javascript:alert(3)">click</a> <a href="data:text/html,&lt;script&gt;x&lt;/script&gt;">data</a>'
+            . ' <a href="https://example.com/x)](javascript:alert(4)">tricky](javascript:alert(5))</a></p>'
+            . '<img src="x" onerror="alert(6)"><svg onload="alert(7)"><script>alert(8)</script></svg>'
+            . '<iframe src="https://evil.example/"></iframe><object data="x.swf"></object>'
+            . '<template><p>template text</p></template><noscript>no script text</noscript>'
+            . '<!-- a comment --><?php echo "php"; ?></body></html>';
+
+        $markdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/')->markdown;
+
+        $this->assertStringNotContainsString('root:', $markdown);
+        $this->assertStringNotContainsString('lollol', $markdown);
+        $this->assertStringNotContainsString(']>', $markdown);
+        // entities of the text become characters of the text, never markup that something runs
+        $this->assertStringContainsString('text <script>alert(2)</script> &amp;', $markdown);
+        $this->assertStringContainsString('click data', $markdown);
+        $this->assertStringContainsString('[tricky\\](javascript:alert(5))](https://example.com/x%29]%28javascript:alert%284%29)', $markdown);
+        foreach (['alert(3)', 'alert(6)', 'alert(7)', 'alert(8)', 'evil.example', 'template text', 'no script text', 'a comment', 'php', 'onerror', 'data:'] as $absentText) {
+            $this->assertStringNotContainsString($absentText, $markdown);
+        }
+    }
+
+    public function testHugeNestingIsWalkedWithoutRecursionLimits(): void
+    {
+        $nestingCount = 20000;
+        $html = '<html><body>' . str_repeat('<div><span>', $nestingCount) . 'deep text<script>alert(1)</script>'
+            . str_repeat('</span></div>', $nestingCount) . '<p>after</p></body></html>';
+
+        $markdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/')->markdown;
+
+        $this->assertStringNotContainsString('alert', $markdown);
+        $this->assertLessThan(1000, strlen($markdown));
+    }
+
+    public function testDeepContentBeyondTheWalkedDepthStaysAsPlainText(): void
+    {
+        $nestingCount = HtmlMarkdownConverter::MAX_NESTING_DEPTH + 10;
+        $html = '<body>' . str_repeat('<div>', $nestingCount) . '<b>deep</b> <a href="https://example.com/">link</a><span hidden>gone</span>'
+            . str_repeat('</div>', $nestingCount) . '</body>';
+
+        $markdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/')->markdown;
+
+        $this->assertStringContainsString('deep link', $markdown);
+        $this->assertStringNotContainsString('gone', $markdown);
+    }
+
+    public function testCapsCutHtmlAndMarkdown(): void
+    {
+        $html = '<body><p>' . str_repeat('word ', 1000) . '</p><p>END</p></body>';
+
+        $markdownCut = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/', maxMarkdownCharacters: 100);
+        $this->assertTrue($markdownCut->isTruncated);
+        $this->assertLessThanOrEqual(100, mb_strlen($markdownCut->markdown));
+
+        $htmlCut = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/', maxHtmlBytes: 200);
+        $this->assertTrue($htmlCut->isTruncated);
+        $this->assertStringNotContainsString('END', $htmlCut->markdown);
+    }
+
+    public function testTheCharsetIsHonoured(): void
+    {
+        $latin1Html = "<html><head><title>Gr\xFC\xDFe</title></head><body><p>K\xE4se</p></body></html>";
+        $this->assertSame('Grüße', HtmlMarkdownConverter::convertHtmlToMarkdown($latin1Html, 'https://example.com/', 'iso-8859-1')->title);
+
+        $declaredHtml = "<html><head><meta charset=\"windows-1252\"><title>Caf\xE9 \x80</title></head><body>x</body></html>";
+        $this->assertSame('windows-1252', HtmlMarkdownConverter::findDeclaredCharsetOfHtml($declaredHtml));
+        $this->assertSame('Café €', HtmlMarkdownConverter::convertHtmlToMarkdown($declaredHtml, 'https://example.com/')->title);
+
+        $invalidUtf8Html = "<body><p>ok \xC3\x28 still</p></body>";
+        $markdown = HtmlMarkdownConverter::convertHtmlToMarkdown($invalidUtf8Html, 'https://example.com/', 'no-such-charset')->markdown;
+        $this->assertTrue(mb_check_encoding($markdown, 'UTF-8'));
+        $this->assertStringContainsString('still', $markdown);
+    }
+
+    public function testABaseElementMovesRelativeLinksOnlyToAnHttpBase(): void
+    {
+        $httpBaseHtml = '<head><base href="https://cdn.example.org/docs/"></head><body><a href="intro">intro</a></body>';
+        $this->assertStringContainsString('[intro](https://cdn.example.org/docs/intro)', HtmlMarkdownConverter::convertHtmlToMarkdown($httpBaseHtml, 'https://example.com/')->markdown);
+
+        $scriptBaseHtml = '<head><base href="javascript:alert(1)//"></head><body><a href="intro">intro</a></body>';
+        $this->assertStringContainsString('[intro](https://example.com/intro)', HtmlMarkdownConverter::convertHtmlToMarkdown($scriptBaseHtml, 'https://example.com/')->markdown);
+    }
+
+    public function testPreformattedTextCannotCloseItsFence(): void
+    {
+        $markdown = HtmlMarkdownConverter::convertHtmlToMarkdown('<pre>a ``` b</pre>', 'https://example.com/')->markdown;
+
+        $this->assertStringContainsString("````\na ``` b\n````", $markdown);
+    }
+
+    public function testPlainTextStaysText(): void
+    {
+        $htmlMarkdown = HtmlMarkdownConverter::convertPlainTextToMarkdown("Line one\r\n\r\n\r\nLine\x07 two <b>", 'https://example.com/t.txt');
+
+        $this->assertSame("Line one\n\nLine two <b>", $htmlMarkdown->markdown);
+        $this->assertNull($htmlMarkdown->title);
+    }
+}
