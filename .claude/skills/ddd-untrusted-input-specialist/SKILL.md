@@ -68,14 +68,16 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
 - **Charset:** `GuardedHttpFetchResult::$charset` is the `charset` parameter of the last hop's Content-Type, lower case,
   null when none or not a plain name (`UntrustedContentHeaders::findCharsetOfContentType()`); `contentType` stays the
   base type.
-- **Meta refresh (opt-in):** with `$followMetaRefresh`, a successful `text/html` / `application/xhtml+xml` answer whose
+- **Meta refresh (opt-in):** with `$followMetaRefresh`, a successful answer of a
+  `GuardedHttpFetchService::META_REFRESH_CONTENT_TYPES` type (`text/html`, `application/xhtml+xml`) whose
   first `GuardedHttpFetchService::META_REFRESH_SCAN_BYTES` (64 KB, parsed through `SafeXml::loadHtml()`) carry
   `<meta http-equiv="refresh" content="N;url=…">` outside `<noscript>`, with N at most
   `GuardedHttpFetchService::META_REFRESH_MAX_DELAY_SECONDS` (5), is followed like a redirect: the target is guarded and
-  pinned again and counts against `$maxRedirects` (`redirectCount` counts both, `metaRefreshCount` the refreshes).
+  pinned again and counts against `$maxRedirects` (`redirectCount` counts both, `GuardedHttpFetchResult::$metaRefreshCount`
+  the refreshes; `GuardedHttpFetchResult::clearAnswerOfLastHop()` empties the refresh page's answer before the next hop).
   A target that is not http(s) (`javascript:`, `data:`) or the page itself is not followed: the page is the result.
   `GuardedHttpFetchService::parseMetaRefreshTarget()` reads a `content` value.
-- **Several URLs (`fetchMultiple()`):** the same parameters plus `$maxConcurrency` (default
+- **Several URLs (`GuardedHttpFetchService::fetchMultiple()`):** the same parameters plus `$maxConcurrency` (default
   `GuardedHttpFetchService::DEFAULT_MAX_CONCURRENCY` 4, at most `GuardedHttpFetchService::MAX_CONCURRENCY` 16); answers
   `GuardedHttpFetchResults` (an `ObjectSet`, one result per URL in the order given, a URL asked twice has two;
   `findByRequestedUrl()`, `getSuccessfulResults()`). Each URL runs exactly the single-URL fetch in its own fiber on one
@@ -105,7 +107,9 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
   later one did (`logConnectFailures()`, logger from `getFetchLogger()`). URLs in the log, also inside curl's
   messages, lose user info, query and fragment (`GuardedHttpFetchService::redactUrlForLog()`, `GuardedHttpFetchService::redactUrlsInLogText()`):
   a signed link's token never reaches the log.
-- **Subclasses:** `fetchHop()` keeps its 3.64.0 signature (an override must add `no_proxy` itself); the attempt's connect timeout and total time are the
+- **Subclasses:** `fetchHop()` keeps its 3.64.0 signature (an override must add `no_proxy` itself, and its idle
+  timeout as `user_data` under `GuardedHttpFetchService::USER_DATA_IDLE_TIMEOUT_SECONDS` for `readBody()` to yield to the
+  other fetches of a batch); the attempt's connect timeout and total time are the
   protected `$hopConnectTimeoutSeconds` / `$hopMaxDurationSeconds`. The guard of a hop is
   `findGuardedConnectCandidateIps()` (every checked address); a narrower guard overrides that method, not
   `findGuardedPublicIp()`, which `fetch()` no longer calls.

@@ -65,7 +65,7 @@ if (is_file($tenantsFilePath)) {
 
 `EntityManagerFactory::requireActiveScopeForProcess()` holds for the rest of the process whatever the setting says;
 nothing switches it off again (no method, no worker reset, no scope switch). `isActiveScopeRequired()` answers true
-from then on (the setting OR the process switch), `isActiveScopeRequiredForProcess()` tells the process switch alone.
+from then on (the setting OR the process switch), `EntityManagerFactory::isActiveScopeRequiredForProcess()` tells the process switch alone.
 Call it before the worker monitoring or anything else reads the requirement.
 
 ## Connection values from a provider
