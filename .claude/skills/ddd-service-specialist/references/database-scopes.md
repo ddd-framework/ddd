@@ -204,7 +204,13 @@ $connectionValues->statementTimeoutSeconds = 0;    // no timeout for this tenant
   `DatabaseConfigurationException`. There, set the limit on the database role:
   `ALTER ROLE <user> SET statement_timeout = '30s'` (it applies to every new server connection of the role). A pooler in
   session mode keeps the `SET` per client: assert it with `Base.Database.scopes.<SCOPE>.poolerSessionMode = true` or the
-  provider's `DatabaseScopeConnectionValues::$poolerSessionMode`.
+  provider's `DatabaseScopeConnectionValues::$poolerSessionMode` (the setting is a strict boolean: `true` / `false`,
+  `1` / `0`, `"yes"` / `"no"`, `"on"` / `"off"`; any other value throws).
+- Hosts are compared normalized (`EntityManagerFactory::normalizeDatabaseHostForComparison()`): trimmed, lower case,
+  without a trailing dot, `localhost` = `127.0.0.1` = `::1`, a unix socket directory as written. Another name of the
+  same machine (an alias, a fully qualified name) counts as another host: give `DIRECT_HOST` the spelling of `HOST`.
+  **Not detected:** `HOST` and `DIRECT_HOST` / `DIRECT_PORT` both pointing at the pooler (a misconfiguration that also
+  breaks named locks) look direct; the timeout is then sent through the pooler and leaks as described above.
 - It covers every statement of the scope's ORM connection, waits included: `pg_advisory_xact_lock` and
   `SELECT … FOR UPDATE` fail with the error above; MariaDB's `GET_LOCK()` (named locks, `acquireTransactionLock()`)
   returns NULL instead, so a lock asked for longer than the scope's limit gives up after the limit with

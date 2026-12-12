@@ -164,6 +164,53 @@ class ScopeStatementTimeoutMiddlewareTest extends TestCase
         }
     }
 
+    public function testHostsAreComparedNormalized(): void
+    {
+        $sameHostSpellings = [
+            ['tenant.db.internal', ' Tenant.DB.internal. '],
+            ['localhost', '127.0.0.1'],
+            ['::1', 'LOCALHOST'],
+            ['[::1]', '127.0.0.1'],
+            ['/var/run/postgresql', '/var/run/postgresql/'],
+        ];
+        foreach ($sameHostSpellings as [$host, $directHost]) {
+            $connectionValues = $this->buildConnectionValues(statementTimeoutSeconds: 30);
+            $connectionValues->host = $host;
+            $connectionValues->directHost = $directHost;
+            EntityManagerFactory::setScopeConnectionProvider(new FixedScopeConnectionProvider(['TENANT_A@g1' => $connectionValues]));
+            $this->assertSame(
+                30,
+                ScopeConfigReadingEntityManagerFactory::readConnectionParams('TENANT_A', 'g1')[ScopeStatementTimeoutMiddleware::PARAM_STATEMENT_TIMEOUT_SECONDS],
+                "$host = $directHost"
+            );
+        }
+        $this->assertNotSame(
+            EntityManagerFactory::normalizeDatabaseHostForComparison('pgbouncer.internal'),
+            EntityManagerFactory::normalizeDatabaseHostForComparison('postgres.internal')
+        );
+    }
+
+    public function testThePoolerSessionModeSettingIsReadStrictly(): void
+    {
+        $pooledByHost = $this->buildConnectionValues(statementTimeoutSeconds: 30);
+        $pooledByHost->directHost = 'tenant-direct.db.internal';
+        EntityManagerFactory::setScopeConnectionProvider(new FixedScopeConnectionProvider(['POOLED@g1' => $pooledByHost]));
+
+        foreach (['true', 'yes', 1, true] as $assertedValue) {
+            Config::overrideSettingForTest('Base.Database.scopes.POOLED.poolerSessionMode', $assertedValue);
+            $this->assertSame(30, ScopeConfigReadingEntityManagerFactory::readConnectionParams('POOLED', 'g1')[ScopeStatementTimeoutMiddleware::PARAM_STATEMENT_TIMEOUT_SECONDS]);
+        }
+        foreach (['false', '0', false, 'session', '', [true]] as $refusedValue) {
+            Config::overrideSettingForTest('Base.Database.scopes.POOLED.poolerSessionMode', $refusedValue);
+            try {
+                ScopeConfigReadingEntityManagerFactory::readConnectionParams('POOLED', 'g1');
+                $this->fail('refused: ' . var_export($refusedValue, true));
+            } catch (DatabaseConfigurationException $databaseConfigurationException) {
+                $this->assertStringContainsString('poolerSessionMode', $databaseConfigurationException->getMessage());
+            }
+        }
+    }
+
     public function testAMySqlServerWithoutMaxStatementTimeIsRefusedWithAClearMessage(): void
     {
         $driverConnection = $this->createMock(DriverConnection::class);

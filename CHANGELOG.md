@@ -10,8 +10,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   `SET statement_timeout`, MariaDB `SET SESSION max_statement_time` (`ScopeStatementTimeoutMiddleware`). Whole seconds
   up to one day; unset or 0 = nothing sent (unchanged), the provider's 0 overrides the setting; other values throw
   `DatabaseConfigurationException`. Refused on MySQL, and on a pooled PostgreSQL scope (host or port differs from the
-  direct host) unless `poolerSessionMode` asserts session pooling: behind a transaction-mode pooler set
-  `ALTER ROLE … SET statement_timeout` instead. Check: the limit covers lock waits (MariaDB `GET_LOCK` gives up after
+  direct host; hosts compared normalized, `localhost` = `127.0.0.1` = `::1`) unless `poolerSessionMode` (a strict
+  boolean) asserts session pooling; a direct host that also names the pooler is not detected. Behind a transaction-mode
+  pooler set `ALTER ROLE … SET statement_timeout` instead. Check: the limit covers lock waits (MariaDB `GET_LOCK` gives up after
   it with `LockTimeoutException`) and long work of the scope.
 - feat(testing): Core's `config/process-state-classification.php` classifies the properties of the classes in Core's
   `Services` namespaces (28 entries covering 74 properties declared by 25 classes; seven are class wildcards `->$*`).

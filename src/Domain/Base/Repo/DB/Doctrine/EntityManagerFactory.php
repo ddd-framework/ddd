@@ -800,7 +800,7 @@ class EntityManagerFactory
         }
         if (($connectionParams['driver'] ?? null) === 'pdo_pgsql'
             && static::isScopeConnectionPooled($scope, $generation, $databaseScopeConnectionValues, $connectionParams)
-            && !($databaseScopeConnectionValues?->poolerSessionMode ?? (bool)Config::getSetting("Base.Database.scopes.{$scope}.poolerSessionMode"))
+            && !($databaseScopeConnectionValues?->poolerSessionMode ?? static::readPoolerSessionModeSetting($scope))
         ) {
             throw new DatabaseConfigurationException(sprintf(
                 '%s is set on the PostgreSQL scope %s, whose connection goes through a pooler (its host or port differs '
@@ -838,8 +838,53 @@ class EntityManagerFactory
             ? $databaseScopeConnectionValues->directPort
             : Config::getEnv(self::getEnvName($scope, 'DIRECT_PORT'));
         $port = $connectionParams['port'] ?? null;
-        return strcasecmp((string)($connectionParams['host'] ?? ''), $directHost) !== 0
+        return static::normalizeDatabaseHostForComparison((string)($connectionParams['host'] ?? ''))
+                !== static::normalizeDatabaseHostForComparison($directHost)
             || (int)($port ?: 5432) !== (int)($directPort ?: 5432);
+    }
+
+    /**
+     * A host as compared with the direct host: trimmed, lower case, without a trailing dot; `localhost`, `127.0.0.1`
+     * and `::1` (also `[::1]`) are one loopback host. A unix socket directory stays as written. Another name of the
+     * same machine (an alias, a fully qualified name) still compares as another host.
+     */
+    public static function normalizeDatabaseHostForComparison(string $host): string
+    {
+        $normalizedHost = trim($host);
+        if (str_starts_with($normalizedHost, '/')) {
+            return rtrim($normalizedHost, '/');
+        }
+        $normalizedHost = rtrim(strtolower($normalizedHost), '.');
+        if (in_array($normalizedHost, ['localhost', '127.0.0.1', '::1', '[::1]'], true)) {
+            return 'loopback';
+        }
+        return $normalizedHost;
+    }
+
+    /**
+     * The setting `Base.Database.scopes.<SCOPE>.poolerSessionMode` as a strict boolean: unset = false; true / false,
+     * 1 / 0, "true" / "false", "yes" / "no", "on" / "off", "1" / "0".
+     *
+     * @throws DatabaseConfigurationException Any other value
+     */
+    protected static function readPoolerSessionModeSetting(string $scope): bool
+    {
+        $settingPath = "Base.Database.scopes.{$scope}.poolerSessionMode";
+        $settingValue = Config::getSetting($settingPath);
+        if ($settingValue === null) {
+            return false;
+        }
+        $poolerSessionMode = is_bool($settingValue)
+            ? $settingValue
+            : filter_var($settingValue, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        if (!is_bool($poolerSessionMode) || $settingValue === '' || (!is_bool($settingValue) && !is_scalar($settingValue))) {
+            throw new DatabaseConfigurationException(sprintf(
+                '%s must be true or false, got %s',
+                $settingPath,
+                var_export($settingValue, true)
+            ));
+        }
+        return $poolerSessionMode;
     }
 
     /**
