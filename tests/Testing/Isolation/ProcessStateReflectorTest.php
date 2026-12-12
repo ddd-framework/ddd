@@ -11,6 +11,7 @@ use DDD\Testing\Isolation\ProcessStateInventoryTestCase;
 use DDD\Testing\Isolation\ProcessStateReflector;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\AbstractStatefulService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\DependsOnSuppressedDeprecationService;
+use DDD\Tests\Testing\Isolation\ReflectorFixtures\ErrorHandlerLeavingService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\Services\DerivedStatefulService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\StatefulService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\SuppressedDeprecationService;
@@ -92,6 +93,38 @@ class ProcessStateReflectorTest extends TestCase
             [ThrowingOnConstructionService::class . ': RuntimeException: needs a booted runtime'],
             $processStateReflector->getSkippedServiceDescriptions()
         );
+    }
+
+    public function testAServiceThatLeavesAnErrorHandlerIsListedAndTheHandlersAreRemoved(): void
+    {
+        $containerBuilder = new ContainerBuilder();
+        $containerBuilder->register(ErrorHandlerLeavingService::class, ErrorHandlerLeavingService::class)->setPublic(true);
+        $containerBuilder->register(StatefulService::class, StatefulService::class)->setPublic(true);
+        $containerBuilder->compile();
+
+        $raisedErrorMessages = [];
+        $runnerErrorHandler = static function (int $errorLevel, string $errorMessage) use (&$raisedErrorMessages): bool {
+            $raisedErrorMessages[] = $errorMessage;
+            return true;
+        };
+        set_error_handler($runnerErrorHandler);
+        try {
+            $processStateReflector = new ProcessStateReflector();
+            $identifiers = $this->listIdentifiers($processStateReflector->reflectServiceProperties(
+                $containerBuilder,
+                ['DDD\\Tests\\Testing\\Isolation\\ReflectorFixtures\\']
+            ));
+            trigger_error('a warning after the inventory', E_USER_WARNING);
+            $errorHandlerAfterInventory = set_error_handler(static fn (): bool => false);
+            restore_error_handler();
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertSame($runnerErrorHandler, $errorHandlerAfterInventory, 'the runner\'s handler is on top again');
+        $this->assertSame(['a warning after the inventory'], $raisedErrorMessages, 'a later warning reaches the runner');
+        $this->assertSame([ErrorHandlerLeavingService::class], $processStateReflector->getServiceIdsLeavingAnErrorHandler());
+        $this->assertContains(ErrorHandlerLeavingService::class . '->$rowsByTenantId', $identifiers, 'still inventoried');
     }
 
     public function testAnEntryOfASkippedServiceIsNotStale(): void

@@ -42,7 +42,8 @@ Notes on what applications must do after an upgrade. Every release is described 
   `HttpController` (built without a current request, it read `query` of null). `HttpController` builds without a
   current request; `ProcessStateReflector` swallows a warning, notice or deprecation raised while a service is built
   and still inventories the service. A service that throws while it is built is listed (stderr and failure message,
-  `getSkippedServiceIds()`), and entries of its class are not reported as stale. Check: a module suite whose container
+  `getSkippedServiceIds()`), and entries of its class are not reported as stale. A service that leaves an error handler
+  installed while it is built is listed (`getServiceIdsLeavingAnErrorHandler()`) and its handler removed. Check: a module suite whose container
   holds controllers now inventories their properties (they were skipped before): classify the new findings.
 
 ## 4.2.0

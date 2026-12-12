@@ -266,7 +266,10 @@ class ProcessStateInventoryTest extends \DDD\Testing\Isolation\ProcessStateInven
   built is swallowed (an `@`-suppressed one stays suppressed): the service is still built and inventoried, nothing
   surfaces as a warning of the test run. A service that throws while it is built is skipped and listed: on stderr of the
   test run and in a failure message (`ProcessStateReflector::getSkippedServiceIds()`, `ProcessStateReflector::getSkippedServiceDescriptions()`);
-  entries of its class are not reported as stale. Controllers (`HttpController`) build without a current request.
+  entries of its class are not reported as stale. A service that leaves an error handler of its own installed while it
+  is built is listed too (`ProcessStateReflector::getServiceIdsLeavingAnErrorHandler()`, stderr) and the handlers it
+  left are removed, so the inventory's handler never stays for the rest of the run. Controllers (`HttpController`)
+  build without a current request.
 - The classification is `config/process-state-classification.php` of the package (Core's own file is always read too):
   categories `resetOnScopeChange`, `keyedByScope`, `tenantNeutral`, `forbiddenInMultiTenant`, each entry
   `identifier => reason` (`ProcessStateClassification`). Identifiers: `Class::$property`, `Class::method()::$variable`,

@@ -22,6 +22,9 @@ class ProcessStateReflector
     /** @var string[] Description by id of every service {@see self::reflectServiceProperties()} could not build */
     protected array $skippedServiceDescriptionsById = [];
 
+    /** @var string[] Description by id of every service that left an error handler installed while it was built */
+    protected array $errorHandlerLeakDescriptionsById = [];
+
     /**
      * @param string[] $namespacePrefixes classes below one of them are reflected (e.g. `DDD\`)
      * @param string[] $excludedNamespacePrefixes classes below one of them are not (e.g. `DDD\Tests\`)
@@ -159,11 +162,12 @@ class ProcessStateReflector
      */
     protected function buildServiceForInventory(Container $container, string $serviceId): ?object
     {
-        set_error_handler(
-            static function (int $errorLevel): bool {
-                // `@`-suppressed: PHP's own handler, which honours the suppression; anything else: swallowed
-                return (error_reporting() & $errorLevel) !== 0;
-            },
+        $inventoryErrorHandler = static function (int $errorLevel): bool {
+            // `@`-suppressed: PHP's own handler, which honours the suppression; anything else: swallowed
+            return (error_reporting() & $errorLevel) !== 0;
+        };
+        $errorHandlerBeforeInventory = set_error_handler(
+            $inventoryErrorHandler,
             E_WARNING | E_NOTICE | E_DEPRECATED | E_USER_WARNING | E_USER_NOTICE | E_USER_DEPRECATED
         );
         try {
@@ -172,8 +176,48 @@ class ProcessStateReflector
             $this->skippedServiceDescriptionsById[$serviceId] = $serviceId . ': ' . $throwable::class . ': ' . $throwable->getMessage();
             return null;
         } finally {
+            $this->restoreErrorHandlerBeforeInventory($serviceId, $inventoryErrorHandler, $errorHandlerBeforeInventory);
+        }
+    }
+
+    /**
+     * Removes the inventory's error handler. A service that installed a handler of its own while it was built and left
+     * it (or removed handlers it did not install) is listed ({@see self::getServiceIdsLeavingAnErrorHandler()}); the
+     * handlers it left on top are removed, so neither they nor the inventory's handler stay for the rest of the process.
+     */
+    protected function restoreErrorHandlerBeforeInventory(string $serviceId, callable $inventoryErrorHandler, ?callable $errorHandlerBeforeInventory): void
+    {
+        $maximumHandlersToRemove = 64;
+        while ($maximumHandlersToRemove-- > 0) {
+            $currentErrorHandler = $this->findCurrentErrorHandler();
+            if ($currentErrorHandler === $inventoryErrorHandler) {
+                restore_error_handler();
+                return;
+            }
+            $this->errorHandlerLeakDescriptionsById[$serviceId] = $serviceId . ': left an error handler of its own installed while it was built';
+            if ($currentErrorHandler === $errorHandlerBeforeInventory) {
+                // the service removed the inventory's handler itself: the handler before the inventory is on top again
+                return;
+            }
             restore_error_handler();
         }
+    }
+
+    /** The error handler on top of PHP's stack, without changing it */
+    protected function findCurrentErrorHandler(): ?callable
+    {
+        $currentErrorHandler = set_error_handler(static fn (): bool => false);
+        restore_error_handler();
+        return $currentErrorHandler;
+    }
+
+    /**
+     * @return string[] ids of the services that left an error handler of their own installed while they were built
+     *                  (inventoried; the handler was removed)
+     */
+    public function getServiceIdsLeavingAnErrorHandler(): array
+    {
+        return array_keys($this->errorHandlerLeakDescriptionsById);
     }
 
     /**

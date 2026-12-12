@@ -52,6 +52,9 @@ abstract class ProcessStateInventoryTestCase extends TestCase
     /** @var string[] Ids of the services the last inventory could not build */
     protected array $skippedServiceIds = [];
 
+    /** @var string[] Ids of the services that left an error handler installed while the last inventory built them */
+    protected array $serviceIdsLeavingAnErrorHandler = [];
+
     /**
      * @return string absolute root of the package or application (holds `src/` and `config/`)
      */
@@ -221,9 +224,17 @@ abstract class ProcessStateInventoryTestCase extends TestCase
         $this->assertSame([], $staleEntryIdentifiers, $staleMessage);
     }
 
-    /** Writes the services the inventory could not build to the test output (stderr): a skip is never silent */
+    /**
+     * Writes the services the inventory could not build, and those that left an error handler installed, to the test
+     * output (stderr): never silent
+     */
     protected function reportSkippedServices(): void
     {
+        if ($this->serviceIdsLeavingAnErrorHandler !== []) {
+            fwrite(STDERR, PHP_EOL . static::class . ': ' . count($this->serviceIdsLeavingAnErrorHandler)
+                . ' service(s) left an error handler of their own installed while built for the process-state inventory '
+                . '(removed again):' . PHP_EOL . '  ' . implode(PHP_EOL . '  ', $this->serviceIdsLeavingAnErrorHandler) . PHP_EOL);
+        }
         if ($this->skippedServiceDescriptions === []) {
             return;
         }
@@ -291,6 +302,7 @@ abstract class ProcessStateInventoryTestCase extends TestCase
         }
         $this->skippedServiceIds = $processStateReflector->getSkippedServiceIds();
         $this->skippedServiceDescriptions = $processStateReflector->getSkippedServiceDescriptions();
+        $this->serviceIdsLeavingAnErrorHandler = $processStateReflector->getServiceIdsLeavingAnErrorHandler();
         foreach ($findingSets as $findingSet) {
             foreach ($findingSet->getElements() as $processStateFinding) {
                 $processStateFindings->add($processStateFinding);
