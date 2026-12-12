@@ -4,6 +4,12 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+- feat(testing): Core's `config/process-state-classification.php` classifies the properties of Core's services (28 new
+  entries covering 74 properties declared by 25 classes). Core's suite inventories them without a kernel through the new
+  `ProcessStateInventoryTestCase::getServiceClassNamesForInventory()` /
+  `findClassNamesBelowServicesDirectories()` and `ProcessStateReflector::reflectServiceClassProperties()`. Check: a
+  package that classified Core's services in its own file (`DDD\…->$…` entries) may delete them; identical categories
+  are accepted twice.
 - feat(exceptions): `ServiceUnavailableException` (503) with an optional retry-after in seconds
   (`retryAfterSeconds:` / `setRetryAfterSeconds()`). `ExceptionListener` adds the response headers of an exception that
   implements the new `ExceptionWithResponseHeadersInterface`: a 503 with a retry-after answers `Retry-After: <seconds>`;

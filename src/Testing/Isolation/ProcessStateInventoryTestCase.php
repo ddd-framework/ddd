@@ -20,6 +20,8 @@ use Symfony\Component\DependencyInjection\Container;
  *   function-local `static` variables ({@see ProcessStateScanner});
  * - reflection over the static properties of every loaded class below {@see self::getReflectedNamespacePrefixes()};
  * - with {@see self::getContainerForInventory()}, the properties of every container service below those prefixes;
+ * - with {@see self::getServiceClassNamesForInventory()}, the properties of those service classes, read without a
+ *   container (a suite without a kernel; Core's own suite lists every class of its `Services` namespaces);
  * - a `'DEFAULT'` scope literal anywhere but `EntityManagerFactory` fails unless classified (`<file>:<line>`).
  *
  *     class ProcessStateInventoryTest extends ProcessStateInventoryTestCase
@@ -93,6 +95,41 @@ abstract class ProcessStateInventoryTestCase extends TestCase
         return null;
     }
 
+    /**
+     * Service classes whose properties are inventoried without a container (their classes are read, never built);
+     * empty = none. A suite with {@see self::getContainerForInventory()} needs none.
+     *
+     * @return string[] class names
+     */
+    protected function getServiceClassNamesForInventory(): array
+    {
+        return [];
+    }
+
+    /**
+     * The classes of every PHP file below a `Services` directory of a source tree (PSR-4: the path below the source
+     * directory is the namespace below the root namespace); for {@see self::getServiceClassNamesForInventory()}.
+     *
+     * @param string $sourceDirectory absolute PSR-4 root, e.g. the package's `src`
+     * @param string $rootNamespace its namespace, e.g. `DDD\`
+     * @return string[] class names (not checked for existence)
+     */
+    protected static function findClassNamesBelowServicesDirectories(string $sourceDirectory, string $rootNamespace): array
+    {
+        $sourceDirectory = rtrim($sourceDirectory, '/');
+        $classNames = [];
+        $fileIterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($sourceDirectory, \FilesystemIterator::SKIP_DOTS));
+        foreach ($fileIterator as $fileInfo) {
+            $relativePath = substr($fileInfo->getPathname(), strlen($sourceDirectory) + 1);
+            if (!str_ends_with($relativePath, '.php') || !preg_match('#(^|/)Services/#', $relativePath)) {
+                continue;
+            }
+            $classNames[] = rtrim($rootNamespace, '\\') . '\\' . str_replace('/', '\\', substr($relativePath, 0, -4));
+        }
+        sort($classNames);
+        return $classNames;
+    }
+
     public function testEveryStaticPropertyAndFunctionStaticIsClassified(): void
     {
         $processStateClassification = $this->loadClassification();
@@ -152,8 +189,8 @@ abstract class ProcessStateInventoryTestCase extends TestCase
             $ownClassification->getEntryIdentifiers(),
             static fn (string $entryIdentifier): bool => !isset($matchedEntryIdentifiers[$entryIdentifier])
         ));
-        // a service-property entry can match only when the container is inventoried
-        if ($this->getContainerForInventory() === null) {
+        // a service-property entry can match only when services are inventoried
+        if ($this->getContainerForInventory() === null && $this->getServiceClassNamesForInventory() === []) {
             $staleEntryIdentifiers = array_values(array_filter(
                 $staleEntryIdentifiers,
                 static fn (string $entryIdentifier): bool => !str_contains($entryIdentifier, '->$')
@@ -171,6 +208,14 @@ abstract class ProcessStateInventoryTestCase extends TestCase
             $this->scanFiles(),
             $processStateReflector->reflectLoadedStaticProperties($this->getReflectedNamespacePrefixes(), $this->getExcludedNamespacePrefixes()),
         ];
+        $serviceClassNames = $this->getServiceClassNamesForInventory();
+        if ($serviceClassNames !== []) {
+            $findingSets[] = $processStateReflector->reflectServiceClassProperties(
+                $serviceClassNames,
+                $this->getReflectedNamespacePrefixes(),
+                $this->getExcludedNamespacePrefixes()
+            );
+        }
         $container = $this->getContainerForInventory();
         if ($container !== null) {
             $findingSets[] = $processStateReflector->reflectServiceProperties(

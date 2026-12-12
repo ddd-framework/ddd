@@ -190,6 +190,10 @@ class ProcessStateInventoryTest extends \DDD\Testing\Isolation\ProcessStateInven
   properties and function-local `static` variables (`ProcessStateScanner`), reflection over the statics of loaded
   `DDD\` / `App\` classes (`ProcessStateReflector`), and, when `getContainerForInventory()` returns the booted
   container, the properties of every service. Findings are `ProcessStateFinding` / `ProcessStateFindings`.
+- A suite without a booted kernel inventories service properties from the classes: `getServiceClassNamesForInventory()`
+  (class names; read with `ProcessStateReflector::reflectServiceClassProperties()`, never built), e.g. every class below
+  a `Services` directory with `findClassNamesBelowServicesDirectories($sourceDirectory, $rootNamespace)`. Core's own suite
+  does this, so Core's file classifies the properties of Core's services; a package classifies only its own.
 - The service inventory builds every service outside a request, console or worker run: a service that throws, or raises
   a PHP warning, notice or deprecation while it is built, is skipped (`ProcessStateReflector::buildServiceForInventory()`)
   instead of surfacing as a warning of the test run. Controllers (`HttpController`) build without a current request.

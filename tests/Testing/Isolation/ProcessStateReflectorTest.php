@@ -6,7 +6,10 @@ namespace DDD\Tests\Testing\Isolation;
 
 use DDD\Presentation\Base\Controller\HttpController;
 use DDD\Testing\Isolation\ProcessStateFinding;
+use DDD\Testing\Isolation\ProcessStateInventoryTestCase;
 use DDD\Testing\Isolation\ProcessStateReflector;
+use DDD\Tests\Testing\Isolation\ReflectorFixtures\AbstractStatefulService;
+use DDD\Tests\Testing\Isolation\ReflectorFixtures\Services\DerivedStatefulService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\StatefulService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\WarningOnConstructionService;
 use PHPUnit\Framework\TestCase;
@@ -58,5 +61,46 @@ class ProcessStateReflectorTest extends TestCase
         );
         $this->assertContains(StatefulService::class . '->$cachedRowsById', $identifiers);
         $this->assertNotContains(WarningOnConstructionService::class . '->$rowsById', $identifiers, 'a service that warns while built is skipped');
+    }
+
+    public function testServiceClassesAreInventoriedWithoutAContainer(): void
+    {
+        $processStateFindings = (new ProcessStateReflector())->reflectServiceClassProperties(
+            [DerivedStatefulService::class, AbstractStatefulService::class, 'DDD\\Tests\\Missing\\NoSuchService'],
+            ['DDD\\Tests\\Testing\\Isolation\\ReflectorFixtures\\']
+        );
+        $identifiers = array_map(
+            static fn (ProcessStateFinding $processStateFinding): string => $processStateFinding->identifier,
+            $processStateFindings->getElements()
+        );
+        sort($identifiers);
+        $this->assertSame(
+            [
+                AbstractStatefulService::class . '->$currentTenantName',
+                DerivedStatefulService::class . '->$rowsByTenantName',
+            ],
+            $identifiers,
+            'by declaring class, no static property, an abstract class only through a concrete one'
+        );
+    }
+
+    public function testTheClassesBelowServicesDirectoriesAreFound(): void
+    {
+        $inventoryTestCase = new class ('inventory') extends ProcessStateInventoryTestCase {
+            protected function getPackageRootDirectory(): string
+            {
+                return dirname(__DIR__, 3);
+            }
+
+            /** @return string[] */
+            public function findFixtureServiceClassNames(): array
+            {
+                return static::findClassNamesBelowServicesDirectories(
+                    __DIR__ . '/ReflectorFixtures',
+                    'DDD\\Tests\\Testing\\Isolation\\ReflectorFixtures\\'
+                );
+            }
+        };
+        $this->assertSame([DerivedStatefulService::class], $inventoryTestCase->findFixtureServiceClassNames());
     }
 }

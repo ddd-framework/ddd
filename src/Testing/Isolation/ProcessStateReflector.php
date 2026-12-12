@@ -72,23 +72,64 @@ class ProcessStateReflector
             if (!is_object($service) || !$this->isClassInNamespaces($service::class, $namespacePrefixes, $excludedNamespacePrefixes)) {
                 continue;
             }
-            $reflectionClass = new ReflectionClass($service);
-            foreach ($reflectionClass->getProperties() as $reflectionProperty) {
-                if ($reflectionProperty->isStatic()) {
-                    continue;
-                }
-                $declaringClassName = $reflectionProperty->getDeclaringClass()->getName();
-                if (!$this->isClassInNamespaces($declaringClassName, $namespacePrefixes, $excludedNamespacePrefixes)) {
-                    continue;
-                }
-                $processStateFindings->add(new ProcessStateFinding(
-                    $declaringClassName . '->$' . $reflectionProperty->getName(),
-                    ProcessStateFinding::KIND_SERVICE_PROPERTY,
-                    (string)$reflectionProperty->getDeclaringClass()->getFileName()
-                ));
-            }
+            $this->addServicePropertyFindings(new ReflectionClass($service), $namespacePrefixes, $excludedNamespacePrefixes, $processStateFindings);
         }
         return $processStateFindings;
+    }
+
+    /**
+     * The properties of service classes without building them (`Class->$property`, by declaring class), for a suite
+     * without a booted container: the same identifiers as {@see self::reflectServiceProperties()}. Abstract classes,
+     * interfaces, traits and classes that do not exist are left out.
+     *
+     * @param string[] $serviceClassNames
+     * @param string[] $namespacePrefixes
+     * @param string[] $excludedNamespacePrefixes
+     */
+    public function reflectServiceClassProperties(array $serviceClassNames, array $namespacePrefixes, array $excludedNamespacePrefixes = []): ProcessStateFindings
+    {
+        $processStateFindings = new ProcessStateFindings();
+        $serviceClassNames = array_values(array_unique($serviceClassNames));
+        sort($serviceClassNames);
+        foreach ($serviceClassNames as $serviceClassName) {
+            if (!class_exists($serviceClassName) || !$this->isClassInNamespaces($serviceClassName, $namespacePrefixes, $excludedNamespacePrefixes)) {
+                continue;
+            }
+            $reflectionClass = new ReflectionClass($serviceClassName);
+            if ($reflectionClass->isAbstract()) {
+                continue;
+            }
+            $this->addServicePropertyFindings($reflectionClass, $namespacePrefixes, $excludedNamespacePrefixes, $processStateFindings);
+        }
+        return $processStateFindings;
+    }
+
+    /**
+     * Adds a finding per non-static property of the class whose declaring class is below the prefixes.
+     *
+     * @param string[] $namespacePrefixes
+     * @param string[] $excludedNamespacePrefixes
+     */
+    protected function addServicePropertyFindings(
+        ReflectionClass $reflectionClass,
+        array $namespacePrefixes,
+        array $excludedNamespacePrefixes,
+        ProcessStateFindings $processStateFindings
+    ): void {
+        foreach ($reflectionClass->getProperties() as $reflectionProperty) {
+            if ($reflectionProperty->isStatic()) {
+                continue;
+            }
+            $declaringClassName = $reflectionProperty->getDeclaringClass()->getName();
+            if (!$this->isClassInNamespaces($declaringClassName, $namespacePrefixes, $excludedNamespacePrefixes)) {
+                continue;
+            }
+            $processStateFindings->add(new ProcessStateFinding(
+                $declaringClassName . '->$' . $reflectionProperty->getName(),
+                ProcessStateFinding::KIND_SERVICE_PROPERTY,
+                (string)$reflectionProperty->getDeclaringClass()->getFileName()
+            ));
+        }
     }
 
     /**
