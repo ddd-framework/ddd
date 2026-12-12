@@ -4,6 +4,17 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+- fix(untrusted, security): `GuardedHttpFetchService` never sends a request through a proxy of the environment
+  (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`): every request sets `no_proxy` to `*`. Before, a host with a proxy
+  variable sent foreign URLs through the proxy, which connects by name and bypassed the pinned, checked address (a
+  name answering a private address after the check reached it). Host steps: none; a subclass that overrides
+  `fetchHop()` adds `'no_proxy' => GuardedHttpFetchService::NO_PROXY_FOR_ANY_HOST` to its request options.
+- feat(untrusted): `GuardedHttpFetchService::fetch()` takes `totalTimeoutSeconds` (budget of the whole fetch across
+  every redirect hop; default null = per hop only as before) and `followMetaRefresh` (opt-in: an HTML meta refresh up
+  to 5 s delay followed like a redirect, guarded again, counted against `maxRedirects`; `metaRefreshCount`).
+  `GuardedHttpFetchResult::$charset` keeps the Content-Type's charset (`UntrustedContentHeaders::findCharsetOfContentType()`).
+  New `fetchMultiple(string[] $urls, …, int $maxConcurrency = 4)` fetches several URLs in parallel with the same
+  guards and answers `GuardedHttpFetchResults` (one result per URL, in order). Existing calls are unchanged.
 - feat(database): `EntityManagerFactory::requireActiveScopeForProcess()` requires an active scope for every database
   access of the rest of the process, whatever `Base.Database.requireActiveScope` says (a multi-tenant process decides
   at boot, e.g. when its tenant file is present); one way, nothing switches it off. `isActiveScopeRequired()` answers

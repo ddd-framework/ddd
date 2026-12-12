@@ -38,7 +38,7 @@ dimensions).
 | Need | Use | Never |
 |---|---|---|
 | decode an image | `RasterImageDecoder::readBlob($bytes)` / `readFirstFrameOfFile($path)`; `probe($bytes)` → `RasterImageInfo` (width, height, mimeType from the bytes); `detectFormat()` / `isAllowed()`; encode with `setOutputFormat($imagick, 'jpg')` (upper-case coder name) | `new Imagick()` + `readImageBlob()` (the magic bytes pick the coder: PostScript runs Ghostscript) |
-| fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `refusalReason`); the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
+| fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds, $followMetaRefresh)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `charset`, `refusalReason`); several at once: `fetchMultiple($urls, …, $maxConcurrency)` → `GuardedHttpFetchResults`; the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
 | parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` / `createReader()` | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()` |
 | a path from a request | `ContainedPath::resolveExistingFile($root, $relative, ['svg'])` / `resolveNewFile()` | `file_get_contents($root . $requestDto->path)` |
 | run a converter / scanner | `IsolatedProcess::create($binary, $arguments, $workingDirectory, $timeout)` + `createWorkingDirectory()` / `removeWorkingDirectory()` | `exec()`, `shell_exec()`, `Process::fromShellCommandline()`, foreign names on a command line |
@@ -53,8 +53,35 @@ dimensions).
 
 ### Foreign URLs (`GuardedHttpFetchService`)
 
-`fetch($url, $maxBytes, $timeoutSeconds, $maxRedirects, $allowedContentTypes, $requestHeaders)` (container service)
-answers a `GuardedHttpFetchResult`; it never throws for a foreign URL.
+`fetch($url, $maxBytes, $timeoutSeconds, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds,
+$followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it never throws for a foreign URL.
+
+- **Never through a proxy:** every request sets `no_proxy` to `*` (`GuardedHttpFetchService::NO_PROXY_FOR_ANY_HOST`):
+  `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` of the environment are ignored by the curl, native and amp clients. A proxy
+  connects by name and would bypass the pinned, checked address. (The `proxy` option cannot do it: `null` means "from
+  the environment", and an empty proxy fails on the native client.)
+- **Total time:** `$totalTimeoutSeconds` (null = none) is the budget of the whole fetch, every hop and the name
+  resolution included: each hop gets at most what is left (`min($timeoutSeconds, remaining)`), a hop that would start
+  with less than `GuardedHttpFetchService::MIN_CONNECT_ATTEMPT_SECONDS` left answers `REASON_TIMEOUT` without a request. Without it,
+  `$timeoutSeconds` per hop only (hops × timeout).
+- **Charset:** `GuardedHttpFetchResult::$charset` is the `charset` parameter of the last hop's Content-Type, lower case,
+  null when none or not a plain name (`UntrustedContentHeaders::findCharsetOfContentType()`); `contentType` stays the
+  base type.
+- **Meta refresh (opt-in):** with `$followMetaRefresh`, a successful `text/html` / `application/xhtml+xml` answer whose
+  first `GuardedHttpFetchService::META_REFRESH_SCAN_BYTES` (64 KB, parsed through `SafeXml::loadHtml()`) carry
+  `<meta http-equiv="refresh" content="N;url=…">` outside `<noscript>`, with N at most
+  `GuardedHttpFetchService::META_REFRESH_MAX_DELAY_SECONDS` (5), is followed like a redirect: the target is guarded and
+  pinned again and counts against `$maxRedirects` (`redirectCount` counts both, `metaRefreshCount` the refreshes).
+  A target that is not http(s) (`javascript:`, `data:`) or the page itself is not followed: the page is the result.
+  `GuardedHttpFetchService::parseMetaRefreshTarget()` reads a `content` value.
+- **Several URLs (`fetchMultiple()`):** the same parameters plus `$maxConcurrency` (default
+  `GuardedHttpFetchService::DEFAULT_MAX_CONCURRENCY` 4, at most `GuardedHttpFetchService::MAX_CONCURRENCY` 16); answers
+  `GuardedHttpFetchResults` (an `ObjectSet`, one result per URL in the order given, a URL asked twice has two;
+  `findByRequestedUrl()`, `getSuccessfulResults()`). Each URL runs exactly the single-URL fetch in its own fiber on one
+  shared HTTP client: while one waits (`GuardedHttpFetchService::BATCH_STREAM_SLICE_SECONDS`), the others progress. Name resolution
+  (DNS) is still one after another. `$totalTimeoutSeconds` there is the budget of the whole batch: a URL not done
+  by then answers `REASON_TIMEOUT`. Only fibers of the batch are suspended; a fetch inside a fiber of someone else (an
+  event loop) blocks as before.
 
 - **Guard per hop:** http/https only, every A / AAAA address of the host public (`PublicUrlGuard::resolvePublicIps()`);
   one private address refuses the host (`REASON_BLOCKED`). Redirects are followed by hand (`max_redirects` 0): each
@@ -77,7 +104,7 @@ answers a `GuardedHttpFetchResult`; it never throws for a foreign URL.
   later one did (`logConnectFailures()`, logger from `getFetchLogger()`). URLs in the log, also inside curl's
   messages, lose user info, query and fragment (`GuardedHttpFetchService::redactUrlForLog()`, `GuardedHttpFetchService::redactUrlsInLogText()`):
   a signed link's token never reaches the log.
-- **Subclasses:** `fetchHop()` keeps its 3.64.0 signature; the attempt's connect timeout and total time are the
+- **Subclasses:** `fetchHop()` keeps its 3.64.0 signature (an override must add `no_proxy` itself); the attempt's connect timeout and total time are the
   protected `$hopConnectTimeoutSeconds` / `$hopMaxDurationSeconds`. The guard of a hop is
   `findGuardedConnectCandidateIps()` (every checked address); a narrower guard overrides that method, not
   `findGuardedPublicIp()`, which `fetch()` no longer calls.

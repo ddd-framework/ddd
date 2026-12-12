@@ -47,6 +47,22 @@ class UntrustedContentHeaders
     }
 
     /**
+     * The `charset` parameter of a Content-Type value, lower case (`text/html; Charset="ISO-8859-1"` → `iso-8859-1`);
+     * null when there is none or it is not a plain charset name (letters, digits, `.`, `_`, `:`, `+`, `-`, at most
+     * 40 characters).
+     * @param string|null $contentType
+     * @return string|null
+     */
+    public static function findCharsetOfContentType(?string $contentType): ?string
+    {
+        if (preg_match('/;\s*charset\s*=\s*"?([^";\s]*)"?/i', (string)$contentType, $charsetMatches) !== 1) {
+            return null;
+        }
+        $charset = strtolower($charsetMatches[1]);
+        return preg_match('/^[a-z0-9][a-z0-9._:+-]{0,39}$/', $charset) === 1 ? $charset : null;
+    }
+
+    /**
      * @param string|null $contentType
      * @return bool true when the type may be shown inline
      */

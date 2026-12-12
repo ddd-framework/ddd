@@ -9,7 +9,8 @@ use DDD\Domain\Base\Entities\ValueObject;
 /**
  * The answer of {@see \DDD\Infrastructure\Services\GuardedHttpFetchService::fetch()}: the body of a 2xx answer, or the
  * reason nothing was read. The body is foreign bytes: parse it with the helpers of this namespace, serve it with
- * {@see UntrustedContentHeaders}.
+ * {@see UntrustedContentHeaders}. One result per URL of
+ * {@see \DDD\Infrastructure\Services\GuardedHttpFetchService::fetchMultiple()} ({@see GuardedHttpFetchResults}).
  */
 class GuardedHttpFetchResult extends ValueObject
 {
@@ -33,6 +34,9 @@ class GuardedHttpFetchResult extends ValueObject
     /** @var string Base Content-Type the server of the last hop declared (lower case, no parameters) */
     public string $contentType = '';
 
+    /** @var string|null The `charset` parameter of the last hop's Content-Type (lower case), null when none was declared */
+    public ?string $charset = null;
+
     /** @var string Body of a 2xx answer, at most the byte cap */
     public string $body = '';
 
@@ -42,8 +46,11 @@ class GuardedHttpFetchResult extends ValueObject
     /** @var string|null Why no body was read (REASON_*), null on success */
     public ?string $refusalReason = null;
 
-    /** @var int Redirects followed */
+    /** @var int Redirects followed, meta refreshes included */
     public int $redirectCount = 0;
+
+    /** @var int Of those, HTML meta refreshes followed (only with `followMetaRefresh`) */
+    public int $metaRefreshCount = 0;
 
     /**
      * @return bool a 2xx answer was read
@@ -51,5 +58,18 @@ class GuardedHttpFetchResult extends ValueObject
     public function isSuccessful(): bool
     {
         return $this->refusalReason === null && $this->statusCode !== null && $this->statusCode >= 200 && $this->statusCode < 300;
+    }
+
+    /**
+     * Forgets the answer of the last hop before the next one (a meta refresh): status, type, charset and body.
+     * @return void
+     */
+    public function clearAnswerOfLastHop(): void
+    {
+        $this->statusCode = null;
+        $this->contentType = '';
+        $this->charset = null;
+        $this->body = '';
+        $this->isTruncated = false;
     }
 }

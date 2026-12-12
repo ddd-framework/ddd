@@ -1,0 +1,215 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DDD\Tests\Infrastructure\Services;
+
+use DDD\Infrastructure\Services\GuardedHttpFetchService;
+use DDD\Infrastructure\Untrusted\GuardedHttpFetchResult;
+use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
+use DDD\Tests\Infrastructure\Services\Fixtures\ScriptedGuardedHttpFetchService;
+use DDD\Tests\Infrastructure\Services\Fixtures\StubDnsPublicUrlGuard;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpClient\Response\MockResponse;
+
+/**
+ * The options of the guarded fetcher on scripted answers: no proxy, the charset, the total time budget, meta refresh
+ * and the batch.
+ */
+class GuardedHttpFetchOptionsTest extends TestCase
+{
+    protected const string PUBLIC_IPV4 = '93.184.215.14';
+
+    protected function setUp(): void
+    {
+        StubDnsPublicUrlGuard::$resolvedIps = [self::PUBLIC_IPV4];
+    }
+
+    protected function tearDown(): void
+    {
+        StubDnsPublicUrlGuard::$resolvedIps = [];
+    }
+
+    public function testEveryRequestRefusesAnyProxy(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location: /next']]),
+            new MockResponse('ok', ['http_code' => 200]),
+        ]);
+
+        $this->assertTrue($scriptedGuardedHttpFetchService->fetch('https://example.com/')->isSuccessful());
+        $this->assertSame(['*', '*'], $scriptedGuardedHttpFetchService->requestNoProxyValues);
+    }
+
+    public function testTheCharsetOfTheContentTypeIsKept(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            new MockResponse('<p>Gr&uuml;&szlig;e</p>', ['http_code' => 200, 'response_headers' => ['Content-Type: Text/HTML; Charset="ISO-8859-1"']]),
+            new MockResponse('plain', ['http_code' => 200, 'response_headers' => ['Content-Type: text/plain']]),
+        ]);
+
+        $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/');
+        $this->assertSame('text/html', $guardedHttpFetchResult->contentType);
+        $this->assertSame('iso-8859-1', $guardedHttpFetchResult->charset);
+        $this->assertNull($scriptedGuardedHttpFetchService->fetch('https://example.com/plain')->charset);
+    }
+
+    public function testCharsetParameterIsReadStrictly(): void
+    {
+        $this->assertSame('utf-8', UntrustedContentHeaders::findCharsetOfContentType('text/html;charset=UTF-8'));
+        $this->assertSame('windows-1252', UntrustedContentHeaders::findCharsetOfContentType('text/html; foo=bar; charset = windows-1252'));
+        $this->assertNull(UntrustedContentHeaders::findCharsetOfContentType('text/html'));
+        $this->assertNull(UntrustedContentHeaders::findCharsetOfContentType(null));
+        $this->assertNull(UntrustedContentHeaders::findCharsetOfContentType('text/html; charset=<script>'));
+        $this->assertNull(UntrustedContentHeaders::findCharsetOfContentType('text/html; charset=' . str_repeat('a', 41)));
+    }
+
+    public function testNoTotalBudgetLeftAnswersTimeoutWithoutARequest(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([new MockResponse('never', ['http_code' => 200])]);
+
+        $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/', totalTimeoutSeconds: 0.0);
+
+        $this->assertSame(GuardedHttpFetchResult::REASON_TIMEOUT, $guardedHttpFetchResult->refusalReason);
+        $this->assertSame([], $scriptedGuardedHttpFetchService->pinnedIps);
+    }
+
+    public function testTheTotalBudgetSpansEveryHop(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location: /second']]),
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location: /third']]),
+            new MockResponse('never', ['http_code' => 200]),
+        ]);
+        $scriptedGuardedHttpFetchService->resolveDelaySeconds = 0.2;
+
+        $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/', timeoutSeconds: 10.0, totalTimeoutSeconds: 0.7);
+
+        $this->assertSame(GuardedHttpFetchResult::REASON_TIMEOUT, $guardedHttpFetchResult->refusalReason);
+        $this->assertCount(2, $scriptedGuardedHttpFetchService->pinnedIps, 'the third hop has no budget left');
+        foreach ($scriptedGuardedHttpFetchService->requestTimeouts as $requestTimeout) {
+            $this->assertLessThan(0.7, (float)$requestTimeout, 'a hop gets at most what is left of the total');
+        }
+    }
+
+    public function testAMetaRefreshIsFollowedOnlyOnRequestAndCountsAsRedirect(): void
+    {
+        $refreshPage = '<html><head><meta http-equiv="Refresh" content="0; URL=\'/next?a=1\'"></head><body>moved</body></html>';
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            new MockResponse($refreshPage, ['http_code' => 200, 'response_headers' => ['Content-Type: text/html']]),
+            new MockResponse($refreshPage, ['http_code' => 200, 'response_headers' => ['Content-Type: text/html']]),
+            new MockResponse('final', ['http_code' => 200, 'response_headers' => ['Content-Type: text/plain; charset=utf-8']]),
+        ]);
+
+        $notFollowedResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/start');
+        $this->assertTrue($notFollowedResult->isSuccessful());
+        $this->assertSame($refreshPage, $notFollowedResult->body);
+        $this->assertSame(0, $notFollowedResult->metaRefreshCount);
+
+        $followedResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/start', followMetaRefresh: true);
+        $this->assertTrue($followedResult->isSuccessful());
+        $this->assertSame('final', $followedResult->body);
+        $this->assertSame('https://example.com/next?a=1', $followedResult->finalUrl);
+        $this->assertSame(1, $followedResult->redirectCount);
+        $this->assertSame(1, $followedResult->metaRefreshCount);
+        $this->assertSame('utf-8', $followedResult->charset);
+    }
+
+    public function testAMetaRefreshIsGuardedLikeARedirect(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            $this->createRefreshPageResponse('0;url=http://10.0.0.5/admin'),
+            $this->createRefreshPageResponse('0;url=/again'),
+        ]);
+
+        $privateTargetResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/', followMetaRefresh: true);
+        $this->assertSame(GuardedHttpFetchResult::REASON_BLOCKED, $privateTargetResult->refusalReason);
+        $this->assertSame('', $privateTargetResult->body, 'nothing of the refresh page is left in a refused result');
+        $this->assertCount(1, $scriptedGuardedHttpFetchService->pinnedIps, 'the private address is never requested');
+
+        $overLimitResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/', maxRedirects: 0, followMetaRefresh: true);
+        $this->assertSame(GuardedHttpFetchResult::REASON_TOO_MANY_REDIRECTS, $overLimitResult->refusalReason);
+    }
+
+    public function testMetaRefreshesThatAreNoNavigationStayThePage(): void
+    {
+        foreach ([
+            '<meta http-equiv="refresh" content="0;url=javascript:alert(1)">',
+            '<meta http-equiv="refresh" content="0;url=data:text/html,x">',
+            '<meta http-equiv="refresh" content="30;url=/later">',
+            '<meta http-equiv="refresh" content="60">',
+            '<noscript><meta http-equiv="refresh" content="0;url=/no-js"></noscript>',
+            '<meta http-equiv="refresh" content="0;url=https://example.com/">',
+            '<meta name="refresh" content="0;url=/next">',
+        ] as $headMarkup) {
+            $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+                new MockResponse('<html><head>' . $headMarkup . '</head><body>page</body></html>', ['http_code' => 200, 'response_headers' => ['Content-Type: text/html']]),
+            ]);
+            $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/', followMetaRefresh: true);
+            $this->assertTrue($guardedHttpFetchResult->isSuccessful(), $headMarkup);
+            $this->assertSame(0, $guardedHttpFetchResult->metaRefreshCount, $headMarkup);
+            $this->assertCount(1, $scriptedGuardedHttpFetchService->pinnedIps, $headMarkup);
+        }
+    }
+
+    public function testMetaRefreshContentIsParsed(): void
+    {
+        $this->assertSame('/next', GuardedHttpFetchService::parseMetaRefreshTarget('0;url=/next'));
+        $this->assertSame('https://example.org/a b', GuardedHttpFetchService::parseMetaRefreshTarget(' 5 ; URL = "https://example.org/a b" '));
+        $this->assertSame('/x', GuardedHttpFetchService::parseMetaRefreshTarget("1.5, '/x'"));
+        $this->assertNull(GuardedHttpFetchService::parseMetaRefreshTarget('0'));
+        $this->assertNull(GuardedHttpFetchService::parseMetaRefreshTarget('6;url=/later'));
+        $this->assertNull(GuardedHttpFetchService::parseMetaRefreshTarget("0;url=/a\nb"));
+        $this->assertNull(GuardedHttpFetchService::parseMetaRefreshTarget('soon;url=/x'));
+    }
+
+    public function testABatchAnswersOneResultPerUrlInOrderWithTheSameGuards(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            new MockResponse(['first ', '', 'part'], ['http_code' => 200, 'response_headers' => ['Content-Type: text/plain']]),
+            new MockResponse('second', ['http_code' => 200]),
+            new MockResponse('second again', ['http_code' => 200]),
+        ]);
+
+        $guardedHttpFetchResults = $scriptedGuardedHttpFetchService->fetchMultiple(
+            ['https://example.com/1', 'http://127.0.0.1/admin', 'https://example.com/2', 'https://example.com/2'],
+            maxConcurrency: 2
+        );
+
+        $this->assertSame(4, $guardedHttpFetchResults->count());
+        $resultsInOrder = $guardedHttpFetchResults->getElements();
+        $this->assertSame(
+            ['https://example.com/1', 'http://127.0.0.1/admin', 'https://example.com/2', 'https://example.com/2'],
+            array_map(static fn(GuardedHttpFetchResult $guardedHttpFetchResult): string => $guardedHttpFetchResult->requestedUrl, $resultsInOrder)
+        );
+        $this->assertSame('first part', $resultsInOrder[0]->body);
+        $this->assertSame(GuardedHttpFetchResult::REASON_BLOCKED, $resultsInOrder[1]->refusalReason);
+        $this->assertTrue($resultsInOrder[2]->isSuccessful());
+        $this->assertTrue($resultsInOrder[3]->isSuccessful());
+        $this->assertNotSame($resultsInOrder[2], $resultsInOrder[3]);
+        $this->assertSame(3, $guardedHttpFetchResults->getSuccessfulResults()->count());
+        $this->assertSame(GuardedHttpFetchResult::REASON_BLOCKED, $guardedHttpFetchResults->findByRequestedUrl('http://127.0.0.1/admin')?->refusalReason);
+        $this->assertNull($guardedHttpFetchResults->findByRequestedUrl('https://example.com/unknown'));
+    }
+
+    public function testABatchWithoutBudgetLeftAnswersTimeoutForEveryUrl(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([]);
+
+        $guardedHttpFetchResults = $scriptedGuardedHttpFetchService->fetchMultiple(['https://example.com/1', 'https://example.com/2'], totalTimeoutSeconds: 0.0);
+
+        foreach ($guardedHttpFetchResults->getElements() as $guardedHttpFetchResult) {
+            $this->assertSame(GuardedHttpFetchResult::REASON_TIMEOUT, $guardedHttpFetchResult->refusalReason);
+        }
+        $this->assertSame([], $scriptedGuardedHttpFetchService->pinnedIps);
+        $this->assertSame(0, $scriptedGuardedHttpFetchService->fetchMultiple([])->count());
+    }
+
+    protected function createRefreshPageResponse(string $metaRefreshContent): MockResponse
+    {
+        return new MockResponse(
+            '<html><head><meta http-equiv="refresh" content="' . $metaRefreshContent . '"></head><body>refresh</body></html>',
+            ['http_code' => 200, 'response_headers' => ['Content-Type: text/html']]
+        );
+    }
+}

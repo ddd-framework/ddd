@@ -7,7 +7,13 @@ namespace DDD\Infrastructure\Services;
 use DDD\Infrastructure\Http\PublicUrlGuard;
 use DDD\Infrastructure\Untrusted\GuardedHttpConnectFailedException;
 use DDD\Infrastructure\Untrusted\GuardedHttpFetchResult;
+use DDD\Infrastructure\Untrusted\GuardedHttpFetchResults;
+use DDD\Infrastructure\Untrusted\SafeXml;
+use DDD\Infrastructure\Untrusted\UntrustedContentException;
 use DDD\Infrastructure\Untrusted\UntrustedContentHeaders;
+use DOMElement;
+use DOMXPath;
+use Fiber;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\Exception\TimeoutException;
@@ -24,8 +30,13 @@ use Throwable;
  * - the checked addresses are tried IPv4 first, at most MAX_CONNECT_ATTEMPTS of them: when the connect to one fails
  *   (refused, unreachable, connect timeout) and no answer came, the next one is tried within the hop's time budget;
  *   once an address connects, nothing is retried;
- * - redirects are followed by hand, each target guarded and pinned again;
- * - a byte cap, a time cap, an optional Content-Type allow-list (checked before the body is read).
+ * - redirects are followed by hand, each target guarded and pinned again; an HTML meta refresh only on request, as a
+ *   redirect (guarded, pinned, counted against the redirect limit);
+ * - never through a proxy of the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`): a proxy would connect by name
+ *   and bypass the pinned address;
+ * - a byte cap, a time cap per hop and optionally for the whole fetch, an optional Content-Type allow-list (checked
+ *   before the body is read);
+ * - several URLs at once with {@see self::fetchMultiple()} (same guards, bounded concurrency).
  *
  * Our own APIs with configured hosts keep using their own clients; a URL from outside goes through here.
  */
@@ -35,6 +46,30 @@ class GuardedHttpFetchService extends Service
     public const float DEFAULT_TIMEOUT_SECONDS = 10.0;
     public const int DEFAULT_MAX_REDIRECTS = 3;
     public const string DEFAULT_USER_AGENT = 'Mozilla/5.0 (compatible; DDDGuardedFetch/1.0)';
+
+    /** Requests of {@see self::fetchMultiple()} in flight at once by default */
+    public const int DEFAULT_MAX_CONCURRENCY = 4;
+
+    /** Upper bound of the concurrency of {@see self::fetchMultiple()} */
+    public const int MAX_CONCURRENCY = 16;
+
+    /** How long one fetch of a batch waits for its own answer before it lets the others of the batch go on */
+    public const float BATCH_STREAM_SLICE_SECONDS = 0.05;
+
+    /** `no_proxy` of every request: no host is reached through a proxy, whatever the environment says */
+    public const string NO_PROXY_FOR_ANY_HOST = '*';
+
+    /** A meta refresh is followed only when its delay is at most this many seconds */
+    public const int META_REFRESH_MAX_DELAY_SECONDS = 5;
+
+    /** Bytes of an HTML body searched for a meta refresh (it belongs into the head) */
+    public const int META_REFRESH_SCAN_BYTES = 65536;
+
+    /** Content types whose body may carry a meta refresh */
+    public const array META_REFRESH_CONTENT_TYPES = ['text/html', 'application/xhtml+xml'];
+
+    /** Key of a request's `user_data` that carries its idle timeout (read by {@see self::readBody()}) */
+    public const string USER_DATA_IDLE_TIMEOUT_SECONDS = 'guardedFetchIdleTimeoutSeconds';
 
     /** Checked addresses of one hop tried at most (the first that connects is used) */
     public const int MAX_CONNECT_ATTEMPTS = 3;
@@ -54,6 +89,9 @@ class GuardedHttpFetchService extends Service
     /** Total time of the current attempt's request (set around each {@see self::fetchHop()}; null: its timeout) */
     protected ?float $hopMaxDurationSeconds = null;
 
+    /** @var bool[] The fibers of a running {@see self::fetchMultiple()}, by object id: only they are suspended */
+    protected array $batchFetchFiberIds = [];
+
     /**
      * GET of a URL from outside.
      *
@@ -63,6 +101,11 @@ class GuardedHttpFetchService extends Service
      * @param int $maxRedirects
      * @param string[] $allowedContentTypes base types (`text/html`, `image/png`); empty = any
      * @param string[] $requestHeaders header name => value (no Host, no Cookie, no Authorization of ours)
+     * @param float|null $totalTimeoutSeconds time budget of the whole fetch, every hop included (each hop gets at most
+     *                                        what is left of it); null = `$timeoutSeconds` per hop only
+     * @param bool $followMetaRefresh follow an HTML `<meta http-equiv="refresh" content="0;url=…">` (delay up to
+     *                                META_REFRESH_MAX_DELAY_SECONDS) like a redirect: guarded again, counted against
+     *                                `$maxRedirects`
      * @return GuardedHttpFetchResult
      */
     public function fetch(
@@ -71,20 +114,161 @@ class GuardedHttpFetchService extends Service
         float $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS,
         int $maxRedirects = self::DEFAULT_MAX_REDIRECTS,
         array $allowedContentTypes = [],
-        array $requestHeaders = []
+        array $requestHeaders = [],
+        ?float $totalTimeoutSeconds = null,
+        bool $followMetaRefresh = false
+    ): GuardedHttpFetchResult {
+        $deadlineAt = $totalTimeoutSeconds === null ? null : microtime(true) + max(0.0, $totalTimeoutSeconds);
+        return $this->fetchWithHttpClient(
+            $this->createHttpClient(),
+            $url,
+            $maxBytes,
+            $timeoutSeconds,
+            $maxRedirects,
+            $allowedContentTypes,
+            $requestHeaders,
+            $deadlineAt,
+            $followMetaRefresh
+        );
+    }
+
+    /**
+     * GET of several URLs from outside at once, each exactly as {@see self::fetch()} (every guard per hop and per
+     * address, the same caps), at most `$maxConcurrency` in flight. Never throws for a foreign URL.
+     *
+     * @param string[] $urls
+     * @param int $maxBytes body cap per URL
+     * @param float $timeoutSeconds idle and total time per hop
+     * @param int $maxRedirects per URL, meta refreshes included
+     * @param string[] $allowedContentTypes
+     * @param string[] $requestHeaders header name => value, for every request
+     * @param float|null $totalTimeoutSeconds time budget of the whole batch: a URL not done by then answers
+     *                                        REASON_TIMEOUT; null = per hop only
+     * @param bool $followMetaRefresh
+     * @param int $maxConcurrency URLs in flight at once (1 … MAX_CONCURRENCY)
+     * @return GuardedHttpFetchResults one result per URL, in the order of `$urls`
+     */
+    public function fetchMultiple(
+        array $urls,
+        int $maxBytes = self::DEFAULT_MAX_BYTES,
+        float $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS,
+        int $maxRedirects = self::DEFAULT_MAX_REDIRECTS,
+        array $allowedContentTypes = [],
+        array $requestHeaders = [],
+        ?float $totalTimeoutSeconds = null,
+        bool $followMetaRefresh = false,
+        int $maxConcurrency = self::DEFAULT_MAX_CONCURRENCY
+    ): GuardedHttpFetchResults {
+        $deadlineAt = $totalTimeoutSeconds === null ? null : microtime(true) + max(0.0, $totalTimeoutSeconds);
+        $maxConcurrency = max(1, min(static::MAX_CONCURRENCY, $maxConcurrency));
+        // one client for the batch: its requests progress together while any one of them waits
+        $httpClient = $this->createHttpClient();
+        /** @var GuardedHttpFetchResult[] $guardedHttpFetchResultsByIndex */
+        $guardedHttpFetchResultsByIndex = [];
+        /** @var string[] $pendingUrlsByIndex */
+        $pendingUrlsByIndex = array_values(array_map('strval', $urls));
+        /** @var Fiber[] $runningFibersByIndex */
+        $runningFibersByIndex = [];
+        try {
+            while ($pendingUrlsByIndex !== [] || $runningFibersByIndex !== []) {
+                while ($pendingUrlsByIndex !== [] && count($runningFibersByIndex) < $maxConcurrency) {
+                    $urlIndex = array_key_first($pendingUrlsByIndex);
+                    $pendingUrl = $pendingUrlsByIndex[$urlIndex];
+                    unset($pendingUrlsByIndex[$urlIndex]);
+                    $fetchFiber = new Fiber(fn(): GuardedHttpFetchResult => $this->fetchWithHttpClient(
+                        $httpClient,
+                        $pendingUrl,
+                        $maxBytes,
+                        $timeoutSeconds,
+                        $maxRedirects,
+                        $allowedContentTypes,
+                        $requestHeaders,
+                        $deadlineAt,
+                        $followMetaRefresh
+                    ));
+                    $this->batchFetchFiberIds[spl_object_id($fetchFiber)] = true;
+                    $fetchFiber->start();
+                    $runningFibersByIndex[$urlIndex] = $fetchFiber;
+                }
+                foreach ($runningFibersByIndex as $urlIndex => $fetchFiber) {
+                    if (!$fetchFiber->isTerminated()) {
+                        $fetchFiber->resume();
+                    }
+                    if ($fetchFiber->isTerminated()) {
+                        $guardedHttpFetchResultsByIndex[$urlIndex] = $fetchFiber->getReturn();
+                        unset($this->batchFetchFiberIds[spl_object_id($fetchFiber)], $runningFibersByIndex[$urlIndex]);
+                    }
+                }
+            }
+        } finally {
+            foreach ($runningFibersByIndex as $fetchFiber) {
+                unset($this->batchFetchFiberIds[spl_object_id($fetchFiber)]);
+            }
+        }
+        ksort($guardedHttpFetchResultsByIndex);
+        $guardedHttpFetchResults = new GuardedHttpFetchResults();
+        foreach ($guardedHttpFetchResultsByIndex as $guardedHttpFetchResult) {
+            $guardedHttpFetchResults->add($guardedHttpFetchResult);
+        }
+        return $guardedHttpFetchResults;
+    }
+
+    /**
+     * The hops of one fetch on the given client.
+     *
+     * @param HttpClientInterface $httpClient
+     * @param string $url
+     * @param int $maxBytes
+     * @param float $timeoutSeconds time budget per hop
+     * @param int $maxRedirects
+     * @param string[] $allowedContentTypes
+     * @param string[] $requestHeaders
+     * @param float|null $deadlineAt `microtime(true)` by which the fetch ends; null = none
+     * @param bool $followMetaRefresh
+     * @return GuardedHttpFetchResult
+     */
+    protected function fetchWithHttpClient(
+        HttpClientInterface $httpClient,
+        string $url,
+        int $maxBytes,
+        float $timeoutSeconds,
+        int $maxRedirects,
+        array $allowedContentTypes,
+        array $requestHeaders,
+        ?float $deadlineAt,
+        bool $followMetaRefresh
     ): GuardedHttpFetchResult {
         $guardedHttpFetchResult = new GuardedHttpFetchResult();
         $guardedHttpFetchResult->requestedUrl = $url;
         $currentUrl = $url;
-        $httpClient = $this->createHttpClient();
         for ($hop = 0; $hop <= $maxRedirects; $hop++) {
             $guardedHttpFetchResult->finalUrl = $currentUrl;
             $guardedHttpFetchResult->redirectCount = $hop;
+            if ($deadlineAt !== null && $deadlineAt - microtime(true) < static::MIN_CONNECT_ATTEMPT_SECONDS) {
+                $guardedHttpFetchResult->refusalReason = GuardedHttpFetchResult::REASON_TIMEOUT;
+                return $guardedHttpFetchResult;
+            }
             $connectCandidateIps = $this->findGuardedConnectCandidateIps($guardedHttpFetchResult, $currentUrl);
             if ($connectCandidateIps === null) {
                 return $guardedHttpFetchResult;
             }
-            $redirectTarget = $this->fetchHopTryingConnectCandidates($httpClient, $guardedHttpFetchResult, $currentUrl, $connectCandidateIps, $maxBytes, $timeoutSeconds, $allowedContentTypes, $requestHeaders);
+            $hopTimeoutSeconds = $timeoutSeconds;
+            if ($deadlineAt !== null) {
+                $remainingSeconds = $deadlineAt - microtime(true);
+                if ($remainingSeconds < static::MIN_CONNECT_ATTEMPT_SECONDS) {
+                    $guardedHttpFetchResult->refusalReason = GuardedHttpFetchResult::REASON_TIMEOUT;
+                    return $guardedHttpFetchResult;
+                }
+                $hopTimeoutSeconds = min($timeoutSeconds, $remainingSeconds);
+            }
+            $redirectTarget = $this->fetchHopTryingConnectCandidates($httpClient, $guardedHttpFetchResult, $currentUrl, $connectCandidateIps, $maxBytes, $hopTimeoutSeconds, $allowedContentTypes, $requestHeaders);
+            if ($redirectTarget === null && $followMetaRefresh && $guardedHttpFetchResult->isSuccessful()) {
+                $redirectTarget = $this->findMetaRefreshTarget($guardedHttpFetchResult, $currentUrl);
+                if ($redirectTarget !== null) {
+                    $guardedHttpFetchResult->clearAnswerOfLastHop();
+                    $guardedHttpFetchResult->metaRefreshCount++;
+                }
+            }
             if ($redirectTarget === null) {
                 return $guardedHttpFetchResult;
             }
@@ -92,6 +276,74 @@ class GuardedHttpFetchService extends Service
         }
         $guardedHttpFetchResult->refusalReason = GuardedHttpFetchResult::REASON_TOO_MANY_REDIRECTS;
         return $guardedHttpFetchResult;
+    }
+
+    /**
+     * The target of an HTML meta refresh of a read page: `<meta http-equiv="refresh" content="<delay>;url=<target>">`
+     * outside `<noscript>`, delay at most META_REFRESH_MAX_DELAY_SECONDS, an absolute http(s) target other than the
+     * page itself. Only the first META_REFRESH_SCAN_BYTES of the body are parsed, through {@see SafeXml::loadHtml()}.
+     *
+     * @param GuardedHttpFetchResult $guardedHttpFetchResult a successful answer
+     * @param string $pageUrl the URL the body was read from
+     * @return string|null the target to fetch next (it is guarded like a redirect), null = none to follow
+     */
+    protected function findMetaRefreshTarget(GuardedHttpFetchResult $guardedHttpFetchResult, string $pageUrl): ?string
+    {
+        if (!in_array($guardedHttpFetchResult->contentType, static::META_REFRESH_CONTENT_TYPES, true)
+            || stripos($guardedHttpFetchResult->body, 'refresh') === false
+        ) {
+            return null;
+        }
+        try {
+            $domDocument = SafeXml::loadHtml(substr($guardedHttpFetchResult->body, 0, static::META_REFRESH_SCAN_BYTES));
+        } catch (UntrustedContentException) {
+            return null;
+        }
+        $metaRefreshNodes = (new DOMXPath($domDocument))->query(
+            "//meta[translate(@http-equiv, 'REFSH', 'refsh') = 'refresh'][not(ancestor::noscript)]"
+        );
+        foreach ($metaRefreshNodes === false ? [] : $metaRefreshNodes as $metaRefreshNode) {
+            if (!$metaRefreshNode instanceof DOMElement) {
+                continue;
+            }
+            $metaRefreshTarget = static::parseMetaRefreshTarget($metaRefreshNode->getAttribute('content'));
+            if ($metaRefreshTarget === null) {
+                continue;
+            }
+            $absoluteTarget = $this->resolveRedirectTarget(new GuardedHttpFetchResult(), $pageUrl, $metaRefreshTarget);
+            if ($absoluteTarget === null || preg_match('#^https?://#i', $absoluteTarget) !== 1 || $absoluteTarget === $pageUrl) {
+                return null;
+            }
+            return $absoluteTarget;
+        }
+        return null;
+    }
+
+    /**
+     * The target of a meta refresh's `content` (`0; url='/next'`, `3;URL=https://…`): null without a target or with a
+     * delay above META_REFRESH_MAX_DELAY_SECONDS.
+     *
+     * @param string $metaRefreshContent
+     * @return string|null the target as written (relative or absolute)
+     */
+    public static function parseMetaRefreshTarget(string $metaRefreshContent): ?string
+    {
+        if (preg_match('/^\s*(\d+)(?:\.\d*)?\s*[;,]\s*(?:url\s*=\s*)?(.*)$/is', $metaRefreshContent, $metaRefreshMatches) !== 1) {
+            return null;
+        }
+        if ((int)$metaRefreshMatches[1] > static::META_REFRESH_MAX_DELAY_SECONDS) {
+            return null;
+        }
+        $metaRefreshTarget = trim($metaRefreshMatches[2]);
+        if ($metaRefreshTarget !== '' && ($metaRefreshTarget[0] === '"' || $metaRefreshTarget[0] === "'")) {
+            $quoteCharacter = $metaRefreshTarget[0];
+            $closingQuotePosition = strpos($metaRefreshTarget, $quoteCharacter, 1);
+            $metaRefreshTarget = $closingQuotePosition === false
+                ? substr($metaRefreshTarget, 1)
+                : substr($metaRefreshTarget, 1, $closingQuotePosition - 1);
+        }
+        $metaRefreshTarget = trim($metaRefreshTarget);
+        return $metaRefreshTarget === '' || preg_match('/[\x00-\x1f\x7f]/', $metaRefreshTarget) === 1 ? null : $metaRefreshTarget;
     }
 
     /**
@@ -200,6 +452,9 @@ class GuardedHttpFetchService extends Service
                 'timeout' => $timeoutSeconds,
                 'max_duration' => $maxDurationSeconds ?? $timeoutSeconds,
                 'headers' => $headers,
+                // a proxy of the environment would connect by name and bypass the pinned address
+                'no_proxy' => static::NO_PROXY_FOR_ANY_HOST,
+                'user_data' => [static::USER_DATA_IDLE_TIMEOUT_SECONDS => $timeoutSeconds],
             ]);
             $this->waitForResponseHeaders($httpClient, $response, $url, $publicIp, $timeoutSeconds, $connectTimeoutSeconds ?? $timeoutSeconds);
             $statusCode = $response->getStatusCode();
@@ -210,6 +465,7 @@ class GuardedHttpFetchService extends Service
                 return $this->resolveRedirectTarget($guardedHttpFetchResult, $url, (string)($responseHeaders['location'][0] ?? ''));
             }
             $guardedHttpFetchResult->contentType = UntrustedContentHeaders::normalizeContentType((string)($responseHeaders['content-type'][0] ?? ''));
+            $guardedHttpFetchResult->charset = UntrustedContentHeaders::findCharsetOfContentType((string)($responseHeaders['content-type'][0] ?? ''));
             if ($statusCode < 200 || $statusCode >= 300) {
                 $response->cancel();
                 $guardedHttpFetchResult->refusalReason = GuardedHttpFetchResult::REASON_HTTP_ERROR;
@@ -267,8 +523,9 @@ class GuardedHttpFetchService extends Service
                 throw new TimeoutException(sprintf('Idle timeout reached for "%s".', $url));
             }
             try {
-                foreach ($httpClient->stream($response, max(0.01, $waitLimitSeconds - $waitedSeconds)) as $chunk) {
+                foreach ($httpClient->stream($response, max(0.01, $this->findStreamWaitSeconds($waitLimitSeconds - $waitedSeconds))) as $chunk) {
                     if ($chunk->isTimeout()) {
+                        $this->suspendBatchFetchFiber();
                         continue 2;
                     }
                     $chunk->isFirst();
@@ -401,19 +658,69 @@ class GuardedHttpFetchService extends Service
     protected function readBody(HttpClientInterface $httpClient, ResponseInterface $response, GuardedHttpFetchResult $guardedHttpFetchResult, int $maxBytes): void
     {
         $body = '';
-        foreach ($httpClient->stream($response) as $chunk) {
-            if ($chunk->isTimeout()) {
-                throw new TimeoutException('Idle timeout reached while reading the body.');
+        $userData = $response->getInfo('user_data');
+        $idleTimeoutSeconds = is_array($userData) && is_numeric($userData[static::USER_DATA_IDLE_TIMEOUT_SECONDS] ?? null)
+            ? (float)$userData[static::USER_DATA_IDLE_TIMEOUT_SECONDS]
+            : null;
+        $lastActivityAt = microtime(true);
+        while (true) {
+            $streamWaitSeconds = $idleTimeoutSeconds === null
+                ? null
+                : max(0.01, $this->findStreamWaitSeconds($idleTimeoutSeconds - (microtime(true) - $lastActivityAt)));
+            foreach ($httpClient->stream($response, $streamWaitSeconds) as $chunk) {
+                if ($chunk->isTimeout()) {
+                    if ($idleTimeoutSeconds === null || microtime(true) - $lastActivityAt >= $idleTimeoutSeconds) {
+                        throw new TimeoutException('Idle timeout reached while reading the body.');
+                    }
+                    $this->suspendBatchFetchFiber();
+                    continue 2;
+                }
+                $lastActivityAt = microtime(true);
+                $body .= $chunk->getContent();
+                if (strlen($body) > $maxBytes) {
+                    $body = substr($body, 0, $maxBytes);
+                    $guardedHttpFetchResult->isTruncated = true;
+                    $response->cancel();
+                    break 2;
+                }
             }
-            $body .= $chunk->getContent();
-            if (strlen($body) > $maxBytes) {
-                $body = substr($body, 0, $maxBytes);
-                $guardedHttpFetchResult->isTruncated = true;
-                $response->cancel();
-                break;
-            }
+            break;
         }
         $guardedHttpFetchResult->body = $body;
+    }
+
+    /**
+     * How long to wait for one response in a stream call: the whole wait, but inside a fetch of
+     * {@see self::fetchMultiple()} at most BATCH_STREAM_SLICE_SECONDS, so the other fetches of the batch go on.
+     *
+     * @param float $waitSeconds
+     * @return float
+     */
+    protected function findStreamWaitSeconds(float $waitSeconds): float
+    {
+        return $this->isInBatchFetchFiber() ? min($waitSeconds, static::BATCH_STREAM_SLICE_SECONDS) : $waitSeconds;
+    }
+
+    /**
+     * Lets the other fetches of a {@see self::fetchMultiple()} go on; outside one (also inside a fiber of someone
+     * else) nothing happens.
+     *
+     * @return void
+     */
+    protected function suspendBatchFetchFiber(): void
+    {
+        if ($this->isInBatchFetchFiber()) {
+            Fiber::suspend();
+        }
+    }
+
+    /**
+     * @return bool the code runs in a fiber of a running {@see self::fetchMultiple()}
+     */
+    protected function isInBatchFetchFiber(): bool
+    {
+        $currentFiber = Fiber::getCurrent();
+        return $currentFiber !== null && isset($this->batchFetchFiberIds[spl_object_id($currentFiber)]);
     }
 
     /**

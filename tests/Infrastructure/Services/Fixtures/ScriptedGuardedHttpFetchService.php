@@ -20,6 +20,15 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
     /** @var string[] The address each request was pinned to, in order */
     public array $pinnedIps = [];
 
+    /** @var string[] The `timeout` option of each request (seconds), in order */
+    public array $requestTimeouts = [];
+
+    /** @var string[] The `no_proxy` option of each request, in order */
+    public array $requestNoProxyValues = [];
+
+    /** How long each name resolution takes (a slow resolver) */
+    public float $resolveDelaySeconds = 0.0;
+
     public ContextRecordingLogger $contextRecordingLogger;
 
     /**
@@ -32,6 +41,9 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
 
     protected function resolvePublicIps(string $url): ?array
     {
+        if ($this->resolveDelaySeconds > 0) {
+            usleep((int)($this->resolveDelaySeconds * 1000000));
+        }
         return StubDnsPublicUrlGuard::resolvePublicIps($url);
     }
 
@@ -44,6 +56,8 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
     {
         return new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
             $this->pinnedIps[] = (string)reset($options['resolve']);
+            $this->requestTimeouts[] = (string)$options['timeout'];
+            $this->requestNoProxyValues[] = (string)($options['no_proxy'] ?? '');
             return array_shift($this->scriptedResponses) ?? new MockResponse('', ['error' => 'No scripted response left']);
         });
     }
