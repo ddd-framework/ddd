@@ -1,6 +1,6 @@
 ---
 name: ddd-untrusted-input-specialist
-description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, no env proxy, batch), HtmlMarkdownConverter (web page as markdown for a model), SafeXml, ContainedPath, IsolatedProcess (bubblewrap sandbox, read-only root), ArchiveInspector, UntrustedContentResponseDto (nosniff, CSP), ExcelDocument text cells, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer; the sink scan UntrustedSinkScanTestCase and allowlist, the ImageMagick policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL or several at once, turning a fetched page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
+description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, no env proxy, batch), HtmlMarkdownConverter (web page as markdown for a model), SafeXml, ContainedPath, IsolatedProcess (bubblewrap sandbox, read-only root, gVisor), ArchiveInspector, UntrustedContentResponseDto (nosniff, CSP), ExcelDocument text cells, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer; the sink scan UntrustedSinkScanTestCase and allowlist, the ImageMagick policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL or several at once, turning a fetched page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -325,7 +325,8 @@ descriptor above 9 (`IsolatedProcess::findDescriptorClosingShellCommand()`,
 tool starts as before, and `app:untrusted-input:check-runtime` reports `inherited-descriptor-closing` UNAVAILABLE).
 
 `IsolatedProcess::createSandboxed()` (Linux, `bwrap` installed) adds a bubblewrap sandbox
-(`IsolatedProcess::buildBubblewrapArguments()`): fresh user, pid, ipc, mount, uts, net and cgroup namespaces (loopback only, no route),
+(`IsolatedProcess::buildBubblewrapArguments()`): fresh user, pid, ipc, mount, uts, net and cgroup namespaces (cgroup
+only where the kernel has them: `--unshare-cgroup-try`; no address, no route),
 `--disable-userns`, a new session, killed with its parent, no capabilities, a cleared environment, fresh `/proc` and
 `/dev`, the system directories read-only, a tmpfs `/tmp` of `IsolatedSandboxSettings::$tmpfsSizeBytes` (default 64 MiB),
 the working directory read-write, nothing else of the host. The sandbox's root and `/dev` are read-only
@@ -349,9 +350,21 @@ $isolatedSandboxProcess->removeSandboxInfoFile();
 - `IsolatedSandboxProcess`: `getPidNamespaceInode()`, `getNetworkNamespaceInode()`, `getIpcNamespaceInode()`,
   `getSandboxChildProcessId()`; survivors are found by the PID-namespace inode (`/proc/<pid>/ns/pid`), zombies not
   counted.
-- `IsolatedProcess::isSandboxAvailable()`: bubblewrap present and a probe sandbox runs (memoized); a service that must
-  not convert unsandboxed checks it at start. In a container bubblewrap needs user namespaces (Docker: seccomp and
-  AppArmor unconfined or a profile that allows them).
+- **Network namespace:** created by util-linux `unshare --user --map-user=<uid> --map-group=<gid> --net` before
+  bubblewrap (`IsolatedProcess::buildNetworkNamespacePrefix()`, mode `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE`):
+  loopback down, no address, no route; bubblewrap creates the other namespaces and stays in that one. Only where
+  `unshare` cannot (missing, util-linux before 2.38) bubblewrap's own `--unshare-net`
+  (`IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP`: loopback up, 127.0.0.1 only). Never the host's
+  network: both modes create a namespace or the sandbox does not start. `IsolatedProcess::findSandboxNetworkNamespaceMode()`
+  (probed once per process, null = no sandbox); `IsolatedSandboxProcess::$networkNamespaceCreatedBeforeBubblewrap`
+  (then `getNetworkNamespaceInode()` is null: bubblewrap reports only its own namespaces).
+- **gVisor (runsc):** bubblewrap's own loopback setup (`loopback: Failed RTM_NEWADDR`) fails on every start before
+  runsc release-20261109.0 and for a share of sandboxes started at once in every release up to release-20261207.4 at
+  least; the `unshare` mode runs on all of them. No cgroup namespace, no `/proc/sysvipc`. Details and the manual
+  reproduction: [references/sandbox-under-gvisor.md](references/sandbox-under-gvisor.md).
+- `IsolatedProcess::isSandboxAvailable()`: bubblewrap present and a probe sandbox runs in one of the modes (memoized);
+  a service that must not convert unsandboxed checks it at start. In a container bubblewrap needs user namespaces
+  (Docker: seccomp and AppArmor unconfined or a profile that allows them, an unmasked `/proc`).
 - **What it does not enforce by default** (`IsolatedProcess::findSandboxEnforcementGaps($settings, $workingDirectory)`,
   one line per gap): no seccomp filter (Core ships no BPF program — it is specific to the architecture and the tools;
   a deployment compiles one and sets `seccompProgramPath`), no inode cap on `/tmp` (bubblewrap's tmpfs takes a byte size

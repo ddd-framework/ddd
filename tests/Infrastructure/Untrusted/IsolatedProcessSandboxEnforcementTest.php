@@ -75,6 +75,35 @@ class IsolatedProcessSandboxEnforcementTest extends TestCase
         $this->assertContains('--unshare-all', $defaultArguments);
     }
 
+    public function testANetworkNamespaceOfUnshareIsNotUnsharedAgainByBubblewrap(): void
+    {
+        $bubblewrapArguments = IsolatedProcess::buildBubblewrapArguments('/tmp/ddd-job-1', new IsolatedSandboxSettings(), false, true);
+        $this->assertNotContains('--unshare-all', $bubblewrapArguments);
+        $this->assertNotContains('--unshare-net', $bubblewrapArguments);
+        $this->assertNotContains('--share-net', $bubblewrapArguments, 'bubblewrap stays in the namespace unshare created');
+        $this->assertSame(
+            ['--unshare-user', '--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try', '--disable-userns'],
+            array_slice($bubblewrapArguments, 0, 6)
+        );
+        $this->assertNotContains('--unshare-cgroup', $bubblewrapArguments, 'gVisor has no cgroup namespaces: only the -try form');
+
+        $ownNamespaceArguments = IsolatedProcess::buildBubblewrapArguments('/tmp/ddd-job-1', new IsolatedSandboxSettings(), false);
+        $this->assertSame(['--unshare-all', '--unshare-user', '--disable-userns'], array_slice($ownNamespaceArguments, 0, 3));
+        $this->assertSame(
+            array_slice($ownNamespaceArguments, 3),
+            array_slice($bubblewrapArguments, 6),
+            'the modes differ in the namespaces only'
+        );
+    }
+
+    public function testUnshareCreatesTheNetworkNamespaceWithTheCallersIdentity(): void
+    {
+        $this->assertSame(
+            ['/usr/bin/unshare', '--user', '--map-user=33', '--map-group=33', '--net', '--'],
+            IsolatedProcess::buildNetworkNamespacePrefix('/usr/bin/unshare', 33, 33)
+        );
+    }
+
     public function testTheRootAndDevAreRemountedReadOnlyAfterTheLastMount(): void
     {
         $isolatedSandboxSettings = new IsolatedSandboxSettings();

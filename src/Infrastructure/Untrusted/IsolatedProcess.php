@@ -22,7 +22,8 @@ use Symfony\Component\Process\Process;
  *
  * Network isolation is not in reach of {@see self::create()}: a tool that must not reach the network, other processes
  * or the host's files runs through {@see self::createSandboxed()} (bubblewrap: fresh user, pid, ipc, mount, uts, net and
- * cgroup namespaces, explicit binds, a sized tmpfs).
+ * cgroup namespaces, explicit binds, a sized tmpfs; the network namespace is created by `unshare` before bubblewrap
+ * starts, {@see self::findSandboxNetworkNamespaceMode()}).
  */
 class IsolatedProcess
 {
@@ -66,8 +67,27 @@ class IsolatedProcess
     /** @var string[]|null The shell command of the closing step ([] = none usable), found once per process */
     protected static ?array $descriptorClosingShellCommand = null;
 
-    /** @var bool|null Whether {@see self::createSandboxed()} works on this host, probed once per process */
-    protected static ?bool $sandboxAvailable = null;
+    /**
+     * @var string The sandbox's network namespace is created by util-linux `unshare --user --net` (with the caller's
+     *     uid and gid mapped) before bubblewrap starts; bubblewrap creates every other namespace and stays in that one.
+     *     No address, no route, loopback down. The preferred mode: it never asks the runtime's netlink for anything.
+     */
+    public const string SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE = 'unshare';
+
+    /**
+     * @var string The sandbox's network namespace is created by bubblewrap (`--unshare-net`), which then adds
+     *     127.0.0.1 to loopback over netlink and brings it up: loopback only, no route. Used only where `unshare`
+     *     cannot create it (not installed, util-linux before 2.38 without `--map-user`). Under gVisor bubblewrap's
+     *     loopback setup fails (`loopback: Failed RTM_NEWADDR`): always before runsc release-20261109.0, and for some
+     *     of several sandboxes started at once in every release up to release-20261207.4 at least.
+     */
+    public const string SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP = 'bubblewrap';
+
+    /**
+     * @var string|null The network namespace mode the sandbox uses here ({@see self::findSandboxNetworkNamespaceMode()}),
+     *     '' = no sandbox runs; probed once per process
+     */
+    protected static ?string $sandboxNetworkNamespaceMode = null;
     /** @var string PATH of the child */
     public const string SAFE_PATH = '/usr/local/bin:/usr/bin:/bin';
 
@@ -110,7 +130,9 @@ class IsolatedProcess
 
     /**
      * Builds the tool's process inside a bubblewrap sandbox (Linux): fresh user, pid, ipc, mount, uts, net and cgroup
-     * namespaces (`--unshare-all --unshare-user`), no network but loopback, no further user namespaces
+     * namespaces (the cgroup namespace only where the kernel has them: gVisor has none), no network (the network
+     * namespace created by `unshare` before bubblewrap: no address, no route, loopback down; where `unshare` cannot,
+     * bubblewrap's own: loopback only, {@see self::findSandboxNetworkNamespaceMode()}), no further user namespaces
      * (`--disable-userns`), a new session, killed with its parent, no capabilities, a cleared environment (PATH, HOME,
      * TMPDIR, LANG only), a fresh `/proc` and `/dev`, a tmpfs `/tmp` of {@see IsolatedSandboxSettings::$tmpfsSizeBytes},
      * the system directories read-only and only the binds the settings name, plus the working directory read-write.
@@ -160,19 +182,116 @@ class IsolatedProcess
                 throw new InternalErrorException('The sandbox limits are not enforced: ' . implode('; ', $enforcementGaps));
             }
         }
+        // never a sandbox without a network namespace: both modes create one, or the sandbox does not start
+        $networkNamespaceMode = static::findSandboxNetworkNamespaceMode() ?? static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE;
+        return static::buildSandboxedProcess(
+            $bubblewrapBinary,
+            $resolvedBinary,
+            $arguments,
+            $workingDirectory,
+            $isolatedSandboxSettings,
+            $timeoutSeconds,
+            $addressSpaceBytes,
+            $networkNamespaceMode
+        );
+    }
+
+    /**
+     * The sandboxed process of {@see self::createSandboxed()} in one network namespace mode (the checks done by the
+     * caller).
+     *
+     * @param string[] $arguments
+     * @throws InternalErrorException `unshare` is not installed (mode {@see self::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE}),
+     *     the info file cannot be created
+     */
+    protected static function buildSandboxedProcess(
+        string $bubblewrapBinary,
+        string $resolvedBinary,
+        array $arguments,
+        string $workingDirectory,
+        IsolatedSandboxSettings $isolatedSandboxSettings,
+        int $timeoutSeconds,
+        ?int $addressSpaceBytes,
+        string $networkNamespaceMode
+    ): IsolatedSandboxProcess {
+        $networkNamespaceCreatedBeforeBubblewrap = $networkNamespaceMode === static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE;
+        $networkNamespacePrefix = [];
+        if ($networkNamespaceCreatedBeforeBubblewrap) {
+            $unshareBinary = (new ExecutableFinder())->find('unshare');
+            if ($unshareBinary === null) {
+                throw new InternalErrorException('unshare (util-linux) is not installed: the sandbox\'s network namespace cannot be created');
+            }
+            $networkNamespacePrefix = static::buildNetworkNamespacePrefix($unshareBinary, static::findEffectiveUserId(), static::findEffectiveGroupId());
+        }
         $sandboxInfoPath = static::createSandboxInfoFile($workingDirectory);
         $command = array_merge(
-            static::buildDescriptorClosingPrefix($seccompProgramPath, $sandboxInfoPath),
+            static::buildDescriptorClosingPrefix($isolatedSandboxSettings->seccompProgramPath, $sandboxInfoPath),
             static::buildTimeoutPrefix($timeoutSeconds),
             $addressSpaceBytes !== null ? static::buildAddressSpacePrefix($addressSpaceBytes) : [],
+            $networkNamespacePrefix,
             [$bubblewrapBinary],
-            static::buildBubblewrapArguments($workingDirectory, $isolatedSandboxSettings, $seccompProgramPath !== null),
+            static::buildBubblewrapArguments(
+                $workingDirectory,
+                $isolatedSandboxSettings,
+                $isolatedSandboxSettings->seccompProgramPath !== null,
+                $networkNamespaceCreatedBeforeBubblewrap
+            ),
             ['--', $resolvedBinary],
             array_map('strval', array_values($arguments))
         );
         $process = new Process($command, $workingDirectory, static::buildIsolatedEnvironment($workingDirectory));
         $process->setTimeout($timeoutSeconds + 10);
-        return new IsolatedSandboxProcess($process, $sandboxInfoPath);
+        return new IsolatedSandboxProcess($process, $sandboxInfoPath, $networkNamespaceCreatedBeforeBubblewrap);
+    }
+
+    /**
+     * `unshare --user --map-user=<uid> --map-group=<gid> --net --`: a user namespace with the caller's own identity
+     * and, owned by it, a fresh network namespace (no address, no route, loopback down); bubblewrap is exec'ed into it
+     * (no fork) and creates every other namespace. `unshare` either creates both namespaces or exits non-zero without
+     * running bubblewrap: the host's network is never kept. `--map-user` / `--map-group` need util-linux 2.38.
+     *
+     * @return string[]
+     */
+    public static function buildNetworkNamespacePrefix(string $unshareBinary, int $userId, int $groupId): array
+    {
+        return [$unshareBinary, '--user', '--map-user=' . $userId, '--map-group=' . $groupId, '--net', '--'];
+    }
+
+    /**
+     * The effective uid of this process (ext-posix, else `/proc/self/status`)
+     * @throws InternalErrorException Neither is readable (never mapped as 0 by guess)
+     */
+    protected static function findEffectiveUserId(): int
+    {
+        if (function_exists('posix_geteuid')) {
+            return posix_geteuid();
+        }
+        return static::findEffectiveIdOfProcStatus('Uid');
+    }
+
+    /**
+     * The effective gid of this process (ext-posix, else `/proc/self/status`)
+     * @throws InternalErrorException Neither is readable (never mapped as 0 by guess)
+     */
+    protected static function findEffectiveGroupId(): int
+    {
+        if (function_exists('posix_getegid')) {
+            return posix_getegid();
+        }
+        return static::findEffectiveIdOfProcStatus('Gid');
+    }
+
+    /**
+     * The effective id (second field) of the `Uid:` or `Gid:` line of `/proc/self/status`
+     * @throws InternalErrorException The line is not readable
+     */
+    protected static function findEffectiveIdOfProcStatus(string $fieldName): int
+    {
+        $processStatus = @file_get_contents('/proc/self/status');
+        if ($processStatus !== false && preg_match('/^' . $fieldName . ':\s+\d+\s+(\d+)/m', $processStatus, $matches) === 1) {
+            return (int)$matches[1];
+        }
+        throw new InternalErrorException('The effective ' . $fieldName . ' of this process is not readable: the sandbox\'s network namespace cannot be created');
     }
 
     /**
@@ -183,11 +302,17 @@ class IsolatedProcess
     public static function buildBubblewrapArguments(
         string $workingDirectory,
         IsolatedSandboxSettings $isolatedSandboxSettings,
-        bool $withSeccompProgram
+        bool $withSeccompProgram,
+        bool $networkNamespaceCreatedBeforeBubblewrap = false
     ): array {
-        $arguments = [
-            '--unshare-all',
-            '--unshare-user',
+        $arguments = array_merge(
+            $networkNamespaceCreatedBeforeBubblewrap
+                // every namespace of --unshare-all but the network one, which `unshare` created already (bubblewrap
+                // stays in it: without --unshare-net and --share-net it keeps its caller's)
+                ? ['--unshare-user', '--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup-try']
+                // --unshare-all = user (try), ipc, pid, net, uts, cgroup (try)
+                : ['--unshare-all', '--unshare-user'],
+            [
             '--disable-userns',
             '--new-session',
             '--die-with-parent',
@@ -197,7 +322,8 @@ class IsolatedProcess
             '--setenv', 'HOME', $workingDirectory,
             '--setenv', 'TMPDIR', '/tmp',
             '--setenv', 'LANG', 'C.UTF-8',
-        ];
+            ]
+        );
         foreach (IsolatedSandboxSettings::SYSTEM_READ_ONLY_PATHS as $systemPath) {
             if (is_link($systemPath)) {
                 $arguments = array_merge($arguments, ['--symlink', (string)readlink($systemPath), $systemPath]);
@@ -348,22 +474,63 @@ class IsolatedProcess
 
     /**
      * Whether {@see self::createSandboxed()} works on this host: bubblewrap and a descriptor-closing shell are installed
-     * and a probe (`true` in a default sandbox) succeeds. Probed once per process; a start check of a service that must
-     * not run its converters unsandboxed calls it.
+     * and a probe (`true` in a default sandbox) succeeds in one of the network namespace modes. Probed once per process;
+     * a start check of a service that must not run its converters unsandboxed calls it.
      */
     public static function isSandboxAvailable(): bool
     {
-        if (static::$sandboxAvailable !== null) {
-            return static::$sandboxAvailable;
+        return static::findSandboxNetworkNamespaceMode() !== null;
+    }
+
+    /**
+     * How the sandbox's network namespace is created here, probed once per process: {@see self::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE}
+     * when a probe sandbox runs that way, else {@see self::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP} when it runs that
+     * way, else null (no sandbox runs here). Both give the sandbox a network namespace of its own without a route; no
+     * mode shares the host's network.
+     *
+     * Why `unshare` first: bubblewrap's `--unshare-net` sets up loopback over netlink (RTM_NEWADDR 127.0.0.1/8). Under
+     * gVisor that fails — on every start before runsc release-20261109.0 (a new namespace's loopback already carries the
+     * address), and for a share of sandboxes started at once in later releases (netlink port ids not per namespace).
+     * A namespace made by `unshare` needs no netlink request and runs the same on runc and gVisor.
+     */
+    public static function findSandboxNetworkNamespaceMode(): ?string
+    {
+        if (static::$sandboxNetworkNamespaceMode === null) {
+            static::$sandboxNetworkNamespaceMode = '';
+            foreach ([static::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE, static::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP] as $networkNamespaceMode) {
+                if (static::probeSandbox($networkNamespaceMode)) {
+                    static::$sandboxNetworkNamespaceMode = $networkNamespaceMode;
+                    break;
+                }
+            }
+        }
+        return static::$sandboxNetworkNamespaceMode !== '' ? static::$sandboxNetworkNamespaceMode : null;
+    }
+
+    /** Whether a default sandbox runs `true` in this network namespace mode */
+    protected static function probeSandbox(string $networkNamespaceMode): bool
+    {
+        $bubblewrapBinary = (new ExecutableFinder())->find('bwrap');
+        if ($bubblewrapBinary === null || static::findDescriptorClosingShellCommand() === []) {
+            return false;
         }
         $workingDirectory = null;
         try {
             $workingDirectory = static::createWorkingDirectory('sandbox-probe');
-            $isolatedSandboxProcess = static::createSandboxed('true', [], $workingDirectory, null, 10, null);
+            $isolatedSandboxProcess = static::buildSandboxedProcess(
+                $bubblewrapBinary,
+                static::resolveBinary('true'),
+                [],
+                $workingDirectory,
+                new IsolatedSandboxSettings(),
+                10,
+                null,
+                $networkNamespaceMode
+            );
             $isolatedSandboxProcess->process->run();
-            return static::$sandboxAvailable = $isolatedSandboxProcess->process->isSuccessful();
+            return $isolatedSandboxProcess->process->isSuccessful();
         } catch (\Throwable) {
-            return static::$sandboxAvailable = false;
+            return false;
         } finally {
             if ($workingDirectory !== null) {
                 $probeSandboxInfoPath = rtrim($workingDirectory, '/') . '.sandbox-info.json';

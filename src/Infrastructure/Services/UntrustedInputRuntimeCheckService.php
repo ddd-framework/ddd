@@ -121,15 +121,17 @@ class UntrustedInputRuntimeCheckService extends Service
         if (!IsolatedProcess::isSandboxAvailable()) {
             return $this->createCheck('process-sandbox', UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, 'bubblewrap is not installed or does not run here (Linux with user namespaces)');
         }
+        // how the sandbox's own network namespace is created (unshare, else bubblewrap's --unshare-net)
+        $networkNamespaceNote = ' (network namespace by ' . IsolatedProcess::findSandboxNetworkNamespaceMode() . ')';
         $enforcementGaps = IsolatedProcess::findSandboxEnforcementGaps(new IsolatedSandboxSettings());
         if ($enforcementGaps !== []) {
             return $this->createCheck(
                 'process-sandbox',
                 UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE,
-                'bubblewrap runs; not enforced with the default settings: ' . implode('; ', $enforcementGaps)
+                'bubblewrap runs' . $networkNamespaceNote . '; not enforced with the default settings: ' . implode('; ', $enforcementGaps)
             );
         }
-        return $this->createCheck('process-sandbox', UntrustedInputRuntimeCheck::STATUS_SAFE, 'bubblewrap runs with every limit');
+        return $this->createCheck('process-sandbox', UntrustedInputRuntimeCheck::STATUS_SAFE, 'bubblewrap runs with every limit' . $networkNamespaceNote);
     }
 
     /**

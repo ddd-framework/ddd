@@ -7,6 +7,7 @@ namespace DDD\Tests\Infrastructure\Untrusted;
 use DDD\Infrastructure\Untrusted\IsolatedProcess;
 use DDD\Infrastructure\Untrusted\IsolatedSandboxProcess;
 use DDD\Infrastructure\Untrusted\IsolatedSandboxSettings;
+use DDD\Tests\Infrastructure\Untrusted\Fixtures\NetworkNamespaceModeIsolatedProcess;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -46,29 +47,75 @@ class IsolatedProcessSandboxTest extends TestCase
         }
     }
 
-    public function testTheSandboxHasNoNetworkButLoopbackAndCannotReachAHostListener(): void
+    /** @return array<string, string[]> */
+    public static function provideNetworkNamespaceModes(): array
     {
-        $hostListener = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
-        $this->assertNotFalse($hostListener, $errorMessage);
-        $hostPort = (int)substr((string)stream_socket_get_name($hostListener, false), strrpos((string)stream_socket_get_name($hostListener, false), ':') + 1);
-        // precondition: the listener is reachable from an unsandboxed process
-        $hostClient = @stream_socket_client('tcp://127.0.0.1:' . $hostPort, $errorCode, $errorMessage, 2);
-        $this->assertNotFalse($hostClient, 'precondition: the host listener accepts connections');
-        fclose($hostClient);
+        return [
+            'unshare' => [IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE],
+            'bubblewrap' => [IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP],
+        ];
+    }
 
-        $isolatedSandboxProcess = $this->runSandboxed(
+    /**
+     * Both modes: a network namespace of the sandbox's own, no route (IPv4 or IPv6), neither a listener of the host
+     * (on its loopback and on its own address) nor a public address reachable. Only loopback (down in the `unshare`
+     * mode on Linux; under gVisor before runsc release-20261109.0 up with 127.0.0.1) and, when their modules are
+     * loaded, the kernel's fallback tunnel devices (down, no address) exist.
+     *
+     * @dataProvider provideNetworkNamespaceModes
+     */
+    public function testTheSandboxHasNoRouteAndCannotReachAHostListener(string $networkNamespaceMode): void
+    {
+        if (!NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable($networkNamespaceMode)) {
+            $this->markTestSkipped("The network namespace mode {$networkNamespaceMode} does not run here");
+        }
+        $hostListener = stream_socket_server('tcp://0.0.0.0:0', $errorCode, $errorMessage);
+        $this->assertNotFalse($hostListener, $errorMessage);
+        $hostListenerName = (string)stream_socket_get_name($hostListener, false);
+        $hostPort = (int)substr($hostListenerName, strrpos($hostListenerName, ':') + 1);
+        $hostAddresses = ['127.0.0.1'];
+        $hostAddressOutput = (string)@shell_exec('hostname -I 2>/dev/null');
+        foreach (preg_split('/\s+/', trim($hostAddressOutput)) ?: [] as $hostAddress) {
+            if (filter_var($hostAddress, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                $hostAddresses[] = $hostAddress;
+            }
+        }
+        // precondition: the listener is reachable from an unsandboxed process on every address tried
+        foreach ($hostAddresses as $hostAddress) {
+            $hostClient = @stream_socket_client('tcp://' . $hostAddress . ':' . $hostPort, $errorCode, $errorMessage, 2);
+            $this->assertNotFalse($hostClient, "precondition: the host listener accepts connections on {$hostAddress}");
+            fclose($hostClient);
+        }
+
+        $connectScript = '';
+        foreach (array_merge($hostAddresses, ['1.1.1.1']) as $targetAddress) {
+            $targetPort = $targetAddress === '1.1.1.1' ? 80 : $hostPort;
+            $connectScript .= 'if timeout 3 bash -c "exec 5<>/dev/tcp/' . $targetAddress . '/' . $targetPort . '" 2>/dev/null; '
+                . 'then echo CONNECTED ' . $targetAddress . '; else echo REFUSED ' . $targetAddress . '; fi; ';
+        }
+        $workingDirectory = IsolatedProcess::createWorkingDirectory('sandbox-test');
+        $this->workingDirectories[] = $workingDirectory;
+        $isolatedSandboxProcess = NetworkNamespaceModeIsolatedProcess::createSandboxedInNetworkNamespaceMode(
             'bash',
-            ['-c', 'cat /proc/net/dev; echo ROUTES $(( $(wc -l < /proc/net/route) - 1 )); if exec 5<>/dev/tcp/127.0.0.1/' . $hostPort . '; then echo CONNECTED; else echo REFUSED; fi']
+            ['-c', 'cat /proc/net/dev; echo NETNS $(readlink /proc/self/ns/net); '
+                // /proc/net/route is empty without any IPv4 address, else a header line and one line per route
+                . 'echo ROUTES $(grep -v "^Iface" /proc/net/route | wc -l); '
+                . 'echo ROUTES6 $(grep -v " lo$" /proc/net/ipv6_route 2>/dev/null | wc -l); ' . $connectScript],
+            $workingDirectory,
+            $networkNamespaceMode
         );
+        $this->isolatedSandboxProcesses[] = $isolatedSandboxProcess;
+        $isolatedSandboxProcess->process->run();
+        $this->assertTrue($isolatedSandboxProcess->process->isSuccessful(), 'sandboxed run failed: ' . $isolatedSandboxProcess->process->getErrorOutput());
         $output = $isolatedSandboxProcess->process->getOutput();
+        fclose($hostListener);
+
         $interfaceNames = [];
         foreach (explode("\n", $output) as $line) {
             if (preg_match('/^\s*([a-z0-9]+):/', $line, $matches) === 1) {
                 $interfaceNames[] = $matches[1];
             }
         }
-        // a new network namespace has loopback plus, when their modules are loaded, the kernel's fallback tunnel
-        // devices (down, no address, no route); nothing else
         $this->assertContains('lo', $interfaceNames);
         foreach ($interfaceNames as $interfaceName) {
             $this->assertMatchesRegularExpression(
@@ -76,17 +123,61 @@ class IsolatedProcessSandboxTest extends TestCase
                 $interfaceName
             );
         }
-        $this->assertStringContainsString('ROUTES 0', $output);
-        $this->assertStringContainsString('REFUSED', $output);
+        $this->assertMatchesRegularExpression('/^NETNS net:\[\d+\]$/m', $output);
+        $this->assertStringNotContainsString('NETNS ' . readlink('/proc/self/ns/net'), $output, 'the sandbox has a network namespace of its own');
+        $this->assertMatchesRegularExpression('/^ROUTES 0$/m', $output);
+        $this->assertMatchesRegularExpression('/^ROUTES6 0$/m', $output);
         $this->assertStringNotContainsString('CONNECTED', $output);
-        $this->assertNotSame($this->readOwnNamespaceInode('net'), $isolatedSandboxProcess->getNetworkNamespaceInode());
-        fclose($hostListener);
+        foreach (array_merge($hostAddresses, ['1.1.1.1']) as $targetAddress) {
+            $this->assertStringContainsString('REFUSED ' . $targetAddress, $output);
+        }
+        if ($networkNamespaceMode === IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP) {
+            $this->assertNotNull($isolatedSandboxProcess->getNetworkNamespaceInode());
+            $this->assertNotSame($this->readOwnNamespaceInode('net'), $isolatedSandboxProcess->getNetworkNamespaceInode());
+        } else {
+            $this->assertNull($isolatedSandboxProcess->getNetworkNamespaceInode(), 'bubblewrap did not create the network namespace');
+        }
+    }
+
+    public function testTheSandboxPrefersANetworkNamespaceOfUnshare(): void
+    {
+        if (!NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable(IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE)) {
+            $this->markTestSkipped('unshare (util-linux 2.38 or later) does not run here');
+        }
+        $this->assertSame(IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE, IsolatedProcess::findSandboxNetworkNamespaceMode());
+        $isolatedSandboxProcess = $this->runSandboxed('bash', ['-c', 'readlink /proc/self/ns/net']);
+        $this->assertTrue($isolatedSandboxProcess->networkNamespaceCreatedBeforeBubblewrap);
+        $this->assertNotSame(trim($isolatedSandboxProcess->process->getOutput()), readlink('/proc/self/ns/net'));
+    }
+
+    /**
+     * Sandboxes started at once all start (under gVisor bubblewrap's own loopback setup failed for a share of them:
+     * netlink port ids are not per network namespace there).
+     */
+    public function testSandboxesStartedAtOnceAllRun(): void
+    {
+        $isolatedSandboxProcesses = [];
+        for ($sandboxNumber = 0; $sandboxNumber < 16; $sandboxNumber++) {
+            $workingDirectory = IsolatedProcess::createWorkingDirectory('sandbox-test');
+            $this->workingDirectories[] = $workingDirectory;
+            $isolatedSandboxProcess = IsolatedProcess::createSandboxed('true', [], $workingDirectory, null, 20, null);
+            $this->isolatedSandboxProcesses[] = $isolatedSandboxProcess;
+            $isolatedSandboxProcesses[] = $isolatedSandboxProcess;
+            $isolatedSandboxProcess->process->start();
+        }
+        foreach ($isolatedSandboxProcesses as $isolatedSandboxProcess) {
+            $isolatedSandboxProcess->process->wait();
+            $this->assertTrue($isolatedSandboxProcess->process->isSuccessful(), 'sandboxed run failed: ' . $isolatedSandboxProcess->process->getErrorOutput());
+        }
     }
 
     public function testSysVObjectsOfOneSandboxAreAbsentInTheNext(): void
     {
         if (!is_executable('/usr/bin/ipcmk')) {
             $this->markTestSkipped('ipcmk (util-linux) is not installed');
+        }
+        if (!is_readable('/proc/sysvipc/shm')) {
+            $this->markTestSkipped('/proc/sysvipc is missing (gVisor): the SysV objects cannot be counted');
         }
         $countScript = 'echo $(( $(wc -l < /proc/sysvipc/shm) - 1 )) $(( $(wc -l < /proc/sysvipc/msg) - 1 ))';
         // precondition: inside one sandbox the created segment and queue are visible
