@@ -71,6 +71,32 @@ Notes on what applications must do after an upgrade. Every release is described 
   origin on, as browsers do (`GuardedHttpFetchService::isSameOrigin()`). Before, every caller header went to every
   hop: a 302 to another host received the caller's credentials. Host steps: none; a caller that sends an API key in an
   own header names it in `sensitiveRequestHeaderNames`.
+- fix(untrusted, security): `HtmlMarkdownConverter` is safe by construction instead of by repair. All of the page's
+  text, inline `<code>` included, is escaped text: every ASCII punctuation markdown reads as syntax anywhere in a line
+  (`\`, backtick, `*`, `_`, `[`, `]`, `(`, `)`, `<`, `>`, `!`, `|`, `~`, `&`) is escaped everywhere, and a line that
+  would open a block gets its first character escaped after the paragraph is put together. Every block stands on its
+  own lines with blank lines around it, inside lists and quotes too (every line carries the container's marker or
+  indentation); `<pre>` is a backtick fence longer than any backtick run inside; a link target percent-encodes every
+  byte outside the URL characters (`\`, `|`, quotes, parentheses, braces, non-ASCII). Before, split text nodes formed
+  a `~~~` fence that a `<pre>` closed, `|` in text or code forged a table, a table lost its blank line in a list, a link
+  without a target let backtick runs of code spans merge, a target ending in `\` swallowed the next delimiter, and `!`
+  before a link made an image: each gave a `javascript:` link or raw HTML. Host steps: none; the markdown carries more
+  backslashes (`\(`, `\)`, `\!`, `\|`, `\_`), inline code is no longer a code span, emphasis has a space before and after.
+- fix(untrusted, security): `HtmlMarkdownConverter` work is linear in the input. The regular expression that separated
+  adjacent links ran over the rest of the markdown for every `)[` at every quote and list level (98 KB of HTML: 34 s);
+  there is no whole-markdown regular expression any more. `convertPlainTextToMarkdown()` cuts its input at the new
+  `maxTextBytes` (default `DEFAULT_MAX_HTML_BYTES`) and reads it line by line up to the markdown budget (5 MB of line
+  ends: 482 MB and a fatal error at 128 MB before, now 7 MB). Every emitted line break and separator is charged (5 MB of
+  `<ul></ul>` peaked at 107 MB). The parser gets bounded markup only: `DEFAULT_MAX_HTML_BYTES` is 2 MB (was 5 MB), and
+  the HTML is cut before the first tag past `MAX_HTML_TAGS` (100 000), a tag of more than `MAX_TAG_ATTRIBUTES` (256)
+  attributes or past `MAX_HTML_ATTRIBUTES` (200 000) — 5 MB of `<p>` reached 331 MB of parser memory, one tag of 2 MB
+  of attributes ran for minutes; now at most about 35 MB and under 0.2 s. Lists and quotes are written up to
+  `MAX_CONTAINER_DEPTH` (8) levels. Host steps: none; pages beyond these caps are cut (`isTruncated`).
+- fix(untrusted): `HtmlMarkdownConverter` decodes only text encodings (`HtmlMarkdownConverter::TEXT_CHARSETS`); a
+  declared UTF-7, BASE64, HTML-ENTITIES, UUENCODE, Quoted-Printable or UTF-16 reads as UTF-8 (before, `<meta
+  charset="utf-7">` turned `+ADw-b+AD4-x` into markup the page hid from browsers). `HtmlMarkdown::$title` is one line
+  of escaped markdown text like the page's text (before, raw text: a consumer writing `# {title}` re-opened a link).
+  Host steps: a consumer that shows the title as plain text shows its backslashes.
 
 ## 4.1.1
 

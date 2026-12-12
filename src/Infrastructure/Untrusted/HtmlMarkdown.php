@@ -13,7 +13,11 @@ use DDD\Domain\Base\Entities\ValueObject;
  */
 class HtmlMarkdown extends ValueObject
 {
-    /** @var string|null The page's `<title>`, whitespace collapsed, at most HtmlMarkdownConverter::MAX_TITLE_CHARACTERS */
+    /**
+     * @var string|null The page's `<title>` as one line of escaped markdown text (like the page's text in the markdown,
+     *                  safe to put into markdown), at most HtmlMarkdownConverter::MAX_TITLE_CHARACTERS characters before
+     *                  escaping
+     */
     public ?string $title = null;
 
     /** @var string The main content as markdown; links absolute http(s) only */

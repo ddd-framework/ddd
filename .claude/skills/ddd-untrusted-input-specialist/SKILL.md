@@ -145,43 +145,66 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
 - Parsed only through `SafeXml::loadHtml()`; a leading DOCTYPE (internal subset included) is dropped first, entities
   are never expanded (`&secret;` stays text), comments and processing instructions vanish.
 - Charset: the given one (the server's), else a `<meta charset>` in the first
-  `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES` (`HtmlMarkdownConverter::findDeclaredCharsetOfHtml()`), else UTF-8;
-  invalid bytes are replaced, an unknown name reads as UTF-8, `iso-8859-1` as Windows-1252 (as browsers do).
+  `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES` (`HtmlMarkdownConverter::findDeclaredCharsetOfHtml()`), else UTF-8.
+  Only text encodings are decoded (`HtmlMarkdownConverter::TEXT_CHARSETS`: UTF-8, ISO-8859-x, Windows-1251/1252/1254,
+  KOI8, Shift_JIS, EUC-JP, ISO-2022-JP, EUC-KR, GBK, GB18030, Big5); any other name (UTF-7, BASE64, HTML-ENTITIES,
+  UUENCODE, Quoted-Printable, UTF-16, unknown) reads as UTF-8, so a declaration cannot turn text into markup. Invalid
+  bytes are replaced, `iso-8859-1` reads as Windows-1252 (as browsers do).
 - Main region: the first `main`, `[role=main]` or `article` (in that order) that is neither hidden nor inside a
   skipped element and holds at least `HtmlMarkdownConverter::MAIN_REGION_MIN_CHARACTERS` characters of text (the first
-  `HtmlMarkdownConverter::MAX_MAIN_REGION_CANDIDATES` of each kind are measured), else `body`. Title from `<title>` (at most `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS`).
-- Text stays text: every text node goes through `HtmlMarkdownConverter::escapeMarkdownText()` (backslash, backtick,
-  `*`, `[`, `]`, `<`, `>`, an `&` that starts an entity, `_` at a word edge, and at the start a heading `#`, a list
-  marker or a setext / thematic line escaped), so markdown link or image syntax with a `javascript:` target, an
-  autolink `<https://…>` or a decoded `&lt;img onerror&gt;` written as text never become a link, image, autolink or
-  raw HTML. The only links are the
-  page's `<a>` with an http(s) target; the only unescaped markup is the converter's own.
-- Kept: headings, paragraphs, bold / italic, inline code (a delimiter longer than any backtick run inside, CommonMark)
-  and fenced `pre` (a fence longer than any backtick run inside), quotes, nested lists, tables (`|` escaped, nested tables not repeated), links. Dropped with their subtree:
-  `HtmlMarkdownConverter::SKIPPED_ELEMENTS` (script, style, noscript, template, svg, iframe, object, nav, footer, aside, forms,
-  pictures, media) and hidden elements (`hidden`, `aria-hidden="true"`, inline `display:none` / `visibility:hidden`).
+  `HtmlMarkdownConverter::MAX_MAIN_REGION_CANDIDATES` of each kind are measured), else `body`.
+- **Safe by construction.** All of the page's text, inline `<code>` included, is escaped text
+  (`HtmlMarkdownConverter::escapeMarkdownText()`): every ASCII punctuation markdown reads as syntax anywhere in a line
+  (backslash, backtick, `*`, `_`, `[`, `]`, `(`, `)`, `<`, `>`, `!`, `|`, `~`, `&`) is escaped everywhere, and a line
+  that would open a block (`#`, `-`, `+`, `=`, `1.`) gets its first character escaped after the paragraph is put
+  together — so text split over several nodes (`<span>~</span><span>~</span>…`) cannot join into a fence, a table,
+  a code span or a link. The only markup is the converter's own: emphasis (with a space before and after), links,
+  headings, list and quote markers, tables, `***` rules and fences. Every block stands on its own lines with a blank
+  line before and after it, inside lists and quotes too (every line of a block carries the container's marker or
+  indentation, so a table never takes the next line as a row and fenced code never leaves its item).
+- Kept: headings, paragraphs, bold / italic, quotes and lists (at most `HtmlMarkdownConverter::MAX_CONTAINER_DEPTH`
+  levels; deeper ones are written as plain blocks), tables (`|` of the text escaped, nested tables kept as the text of
+  their cell), links, and `pre` as a backtick fence longer than any backtick run inside (never a tilde fence; line ends
+  normalised, controls removed). Inline code, a `pre` inside a line and any block inside a line (a `<div>` in a link)
+  become escaped text. Which elements are part of a line: `HtmlMarkdownConverter::INLINE_ELEMENTS`; every other one is
+  a block. Dropped with their subtree: `HtmlMarkdownConverter::SKIPPED_ELEMENTS` (script, style, noscript, template,
+  svg, iframe, object, nav, footer, aside, forms, pictures, media) and hidden elements (`hidden`, `aria-hidden="true"`,
+  inline `display:none` / `visibility:hidden`).
 - Links: `HtmlMarkdownConverter::resolveHttpUrl()` — absolute http(s) only, resolved against the page URL or an http(s)
   `<base href>` as RFC 3986 5.2 says (`UrlReferenceResolver::resolveReference()`, `UrlReferenceResolver::removeDotSegments()`); `javascript:`, `data:`, `mailto:`, `file:`, fragments, targets with white space
-  or controls and targets over `HtmlMarkdownConverter::MAX_LINK_URL_CHARACTERS` keep their text without a link. Link
-  text is escaped like all text, the target encodes space, parentheses, `<`, `>`, quotes and backticks.
-- Caps: the HTML is cut at `$maxHtmlBytes` (`HtmlMarkdownConverter::DEFAULT_MAX_HTML_BYTES`, 5 MB) before parsing,
-  the markdown at `$maxMarkdownCharacters` (`HtmlMarkdownConverter::DEFAULT_MAX_MARKDOWN_CHARACTERS`, 100 000);
-  either sets `isTruncated`. The markdown cap holds while the markdown is built, not only at the end: every piece that
-  can outgrow its HTML (text, link targets, list and quote indentation, table padding) is charged to an
+  or controls and targets over `HtmlMarkdownConverter::MAX_LINK_URL_CHARACTERS` keep their text (escaped) without a
+  link. The target percent-encodes every byte outside the URL characters (`A-Z a-z 0-9 - . _ ~ : / ? # [ ] @ ! $ & *
+  + , ; = %`): no space, backslash, parenthesis, pipe, quote, backtick, brace, `<`, `>` or non-ASCII byte, so it can
+  neither end early nor run into what follows. A `!` before a link is escaped text: no link becomes an image.
+- Title (`HtmlMarkdown::$title`): one line of escaped markdown text like the page's text, at most
+  `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS` characters before escaping: safe to put into markdown (`# {title}`),
+  and a consumer that shows it as plain text shows the backslashes.
+- Caps: the HTML is cut at `$maxHtmlBytes` (`HtmlMarkdownConverter::DEFAULT_MAX_HTML_BYTES`, 2 MB) before parsing, and
+  before the first tag past `HtmlMarkdownConverter::MAX_HTML_TAGS` (100 000 `<`), a tag of more than
+  `HtmlMarkdownConverter::MAX_TAG_ATTRIBUTES` (256) attributes or past `HtmlMarkdownConverter::MAX_HTML_ATTRIBUTES`
+  (200 000 attributes in all): the parser's memory lies outside PHP's memory limit, and it compares the attributes of
+  one tag with each other (quadratic). Measured: at most about 35 MB of parser memory above the process, under 0.2 s
+  (before: 5 MB of `<p>` reached 331 MB; one tag of 2 MB of attributes ran for minutes). The markdown is cut at
+  `$maxMarkdownCharacters` (`HtmlMarkdownConverter::DEFAULT_MAX_MARKDOWN_CHARACTERS`, 100 000); any cap sets
+  `isTruncated`. The markdown cap holds while the markdown is built: every piece, markup and line breaks included
+  (text, link targets, markers, indentation, table padding, block separators), is charged to an
   `HtmlMarkdownOutputBudget` and the walk stops once it is spent, so a page never costs more memory than its cap
   (`HtmlMarkdownOutputBudget::chargeMarkdown()`, `HtmlMarkdownOutputBudget::chargeCharacters()`,
-  `HtmlMarkdownOutputBudget::isExhausted()`, `HtmlMarkdownOutputBudget::$isTruncated`; text, code and `pre` are read
-  only up to `HtmlMarkdownOutputBudget::findPieceCharacterLimit()`, markup without text is charged too). The cut never
-  splits a construct: no open code span, link, emphasis or dangling backslash (inline code is shortened to fit whole),
-  a cut fenced block is closed within the cap, and a list item that starts with a `pre` gets its fence below the
-  marker (else the code would leave the item and read as markdown). Tables keep at most
+  `HtmlMarkdownOutputBudget::isExhausted()`, `HtmlMarkdownOutputBudget::$isTruncated`; text and `pre` are read only up
+  to `HtmlMarkdownOutputBudget::findPieceCharacterLimit()`). No regular expression runs over the whole markdown: the
+  work is linear in the input. The final cut never splits a construct: no open link, emphasis or dangling backslash,
+  no marker without its content, a cut fenced block is closed within the cap. Tables keep at most
   `HtmlMarkdownConverter::MAX_TABLE_COLUMNS` (64) columns and `HtmlMarkdownConverter::MAX_TABLE_ROWS` (1000) rows,
   bounded before any row is padded. Elements deeper than `HtmlMarkdownConverter::MAX_NESTING_DEPTH` contribute their
   visible text only (walked without recursion).
 - `HtmlMarkdown` (value object): `title`, `markdown`, `baseUrl`, `isTruncated`. The markdown is still foreign text: a
-  model reads it as data, never as instructions; rendered as HTML it goes through `Datafilter::sanitizeHtml()`.
-- `convertPlainTextToMarkdown($text, $baseUrl, $charset)` for a `text/plain` answer (controls removed, line ends
-  normalised, every line through `escapeMarkdownText()`).
+  model reads it as data, never as instructions; rendered as HTML it goes through `Datafilter::sanitizeHtml()`. A
+  renderer that linkifies bare text (GFM autolinks of `www.…`, URLs and e-mail addresses) makes links of text the
+  escapes cannot stop: render with linkify off, or treat those links as foreign.
+- `convertPlainTextToMarkdown($text, $baseUrl, $charset, $maxMarkdownCharacters, $maxTextBytes)` for a `text/plain`
+  answer: the text cut at `$maxTextBytes` (default `DEFAULT_MAX_HTML_BYTES`), read line by line up to the markdown
+  budget (a run of line ends at once), controls removed, every line through `escapeMarkdownText()`, blank runs
+  collapsed. 5 MB of line ends: under 0.01 s and 7 MB (before: 482 MB, a fatal error at 128 MB).
 
 ```php
 $guardedHttpFetchResult = $guardedHttpFetchService->fetch($url, totalTimeoutSeconds: 15.0, followMetaRefresh: true,

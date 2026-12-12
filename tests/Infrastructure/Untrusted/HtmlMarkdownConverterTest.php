@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\Infrastructure\Untrusted;
 
 use DDD\Infrastructure\Untrusted\HtmlMarkdownConverter;
+use DDD\Tests\Infrastructure\Untrusted\Fixtures\ConverterMarkdownChecker;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -96,9 +97,10 @@ class HtmlMarkdownConverterTest extends TestCase
         $this->assertStringNotContainsString('lollol', $markdown);
         $this->assertStringNotContainsString(']>', $markdown);
         // entities of the text become characters of the text, escaped: never markup that a renderer runs
-        $this->assertStringContainsString('text \\<script\\>alert(2)\\</script\\> \\&amp;', $markdown);
+        $this->assertStringContainsString('text \\<script\\>alert\\(2\\)\\</script\\> \\&amp;', $markdown);
         $this->assertStringContainsString('click data', $markdown);
-        $this->assertStringContainsString('[tricky\\](javascript:alert(5))](https://example.com/x%29]%28javascript:alert%284%29)', $markdown);
+        $this->assertStringContainsString('[tricky\\]\\(javascript:alert\\(5\\)\\)](https://example.com/x%29]%28javascript:alert%284%29)', $markdown);
+        $this->assertSame([], ConverterMarkdownChecker::findViolations($markdown), $markdown);
         foreach (['alert(3)', 'alert(6)', 'alert(7)', 'alert(8)', 'evil.example', 'template text', 'no script text', 'a comment', 'php', 'onerror', 'data:'] as $absentText) {
             $this->assertStringNotContainsString($absentText, $markdown);
         }
@@ -114,22 +116,18 @@ class HtmlMarkdownConverterTest extends TestCase
 
         $markdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/')->markdown;
 
-        $this->assertStringContainsString('\\[click\\](javascript:alert%281%29)', $markdown);
-        $this->assertStringContainsString('!\\[img\\](https://evil.example/x.png)', $markdown);
-        $this->assertStringContainsString('\\<img src=x onerror=alert(1)\\>', $markdown);
+        $this->assertStringContainsString('\\[click\\]\\(javascript:alert%281%29\\)', $markdown);
+        $this->assertStringContainsString('\\!\\[img\\]\\(https://evil.example/x.png\\)', $markdown);
+        $this->assertStringContainsString('\\<img src=x onerror=alert\\(1\\)\\>', $markdown);
         $this->assertStringContainsString('\\<https://evil.example/auto\\>', $markdown);
         $this->assertStringContainsString('\\&lt;b\\&gt;', $markdown);
-        // a code span's delimiter is longer than any backtick run inside: the code cannot close it
-        $this->assertStringContainsString('``x`](javascript:alert(2))`y``', $markdown);
-        $this->assertStringContainsString('`` `edge ``', $markdown);
-        $this->assertStringContainsString('\\*not bold\\* \\_not em\\_ snake_case', $markdown);
+        // inline code is text like any other: escaped, no code span whose delimiters could meet a neighbour's
+        $this->assertStringContainsString('a x\\`\\]\\(javascript:alert\\(2\\)\\)\\`y b \\`edge', $markdown);
+        $this->assertStringContainsString('\\*not bold\\* \\_not em\\_ snake\\_case', $markdown);
         $this->assertStringContainsString('\\# not a heading', $markdown);
         $this->assertStringContainsString('1\\. not a list', $markdown);
         $this->assertStringContainsString('[see \\[this\\] \\`code\\`](https://example.com/ok)', $markdown);
-        // outside code spans, every unescaped `[…](` is a link to an absolute http(s) target
-        $markdownWithoutCodeSpans = (string)preg_replace('/(`+).*?\1/s', '', $markdown);
-        $this->assertSame(0, preg_match('/(?<!\\\\)\[(?:[^\]\\\\]|\\\\.)*\]\((?!https?:\/\/)/', $markdownWithoutCodeSpans), $markdown);
-        $this->assertSame(0, preg_match('/(?<!\\\\)</', $markdownWithoutCodeSpans), 'no raw HTML');
+        $this->assertSame([], ConverterMarkdownChecker::findViolations($markdown), $markdown);
     }
 
     public function testHugeNestingIsWalkedWithoutRecursionLimits(): void
@@ -188,7 +186,8 @@ class HtmlMarkdownConverterTest extends TestCase
     {
         $columnCount = HtmlMarkdownConverter::MAX_TABLE_COLUMNS + 10;
         $rowCount = HtmlMarkdownConverter::MAX_TABLE_ROWS + 10;
-        $html = '<body><table>' . str_repeat('<tr>' . str_repeat('<td>c</td>', $columnCount) . '</tr>', $rowCount) . '</table></body>';
+        // cells without end tags: the page stays within MAX_HTML_TAGS
+        $html = '<body><table>' . str_repeat('<tr>' . str_repeat('<td>c', $columnCount), $rowCount) . '</table></body>';
 
         $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/', maxMarkdownCharacters: 10000000);
 
@@ -236,11 +235,7 @@ class HtmlMarkdownConverterTest extends TestCase
                 $caseName = $pageName . ' cut at ' . $maxMarkdownCharacters . ': ' . json_encode($markdown);
                 $this->assertLessThanOrEqual($maxMarkdownCharacters, mb_strlen($markdown), $caseName);
                 $this->assertTrue(mb_check_encoding($markdown, 'UTF-8'), $caseName);
-                foreach ($this->findLinkTargetsOfMarkdown($markdown) as $linkTarget) {
-                    $this->assertMatchesRegularExpression('#^https?://#', $linkTarget, $caseName);
-                }
-                // a fence opened on a list marker line would end with the item, its code read as markdown
-                $this->assertDoesNotMatchRegularExpression('/^\s*(?:-|\d+\.) +`{3,}/m', $markdown, $caseName);
+                $this->assertSame([], ConverterMarkdownChecker::findViolations($markdown), $caseName);
             }
         }
     }
@@ -267,62 +262,6 @@ class HtmlMarkdownConverterTest extends TestCase
             // the input copies before parsing aside, nothing is built beyond the cap
             $this->assertLessThan(12 * 1024 * 1024, $peakGrowthBytes, $pageName . ': ' . round($peakGrowthBytes / 1048576, 1) . ' MB');
         }
-    }
-
-    /**
-     * The link and image targets a CommonMark reader finds in the markdown (a simplified reader: escapes, code spans
-     * as CommonMark pairs them, fenced code blocks), and every raw HTML or autolink start as `<…`.
-     *
-     * @param string $markdown
-     * @return string[]
-     */
-    protected function findLinkTargetsOfMarkdown(string $markdown): array
-    {
-        $proseText = '';
-        $openFenceLength = 0;
-        foreach (explode("\n", $markdown) as $line) {
-            if (preg_match('/^[\s>]*(`{3,})\s*$/', $line, $fenceMatches) === 1) {
-                if ($openFenceLength === 0) {
-                    $openFenceLength = strlen($fenceMatches[1]);
-                    continue;
-                }
-                if (strlen($fenceMatches[1]) >= $openFenceLength) {
-                    $openFenceLength = 0;
-                    continue;
-                }
-            }
-            $proseText .= $openFenceLength === 0 ? $line . "\n" : "\n";
-        }
-        $linkTargets = [];
-        $textLength = strlen($proseText);
-        $position = 0;
-        while ($position < $textLength) {
-            $character = $proseText[$position];
-            if ($character === '\\') {
-                $position += 2;
-                continue;
-            }
-            if ($character === '`') {
-                $runLength = strspn($proseText, '`', $position);
-                // CommonMark: the next run of the same length closes the span (within the paragraph); none = literal
-                $paragraphEnd = strpos($proseText, "\n\n", $position);
-                $searchedText = substr($proseText, $position + $runLength, $paragraphEnd === false ? null : $paragraphEnd - $position - $runLength);
-                if (preg_match('/(?<!`)`{' . $runLength . '}(?!`)/', $searchedText, $closingMatches, PREG_OFFSET_CAPTURE) === 1) {
-                    $position += $runLength + $closingMatches[0][1] + $runLength;
-                } else {
-                    $position += $runLength;
-                }
-                continue;
-            }
-            if ($character === ']' && ($proseText[$position + 1] ?? '') === '(') {
-                preg_match('/[^)\s]*/', $proseText, $targetMatches, 0, $position + 2);
-                $linkTargets[] = $targetMatches[0];
-            } elseif ($character === '<' && preg_match('#[a-z/!?]#i', $proseText[$position + 1] ?? '') === 1) {
-                $linkTargets[] = '<' . substr($proseText, $position + 1, 20);
-            }
-            $position++;
-        }
-        return $linkTargets;
     }
 
     public function testTheCharsetIsHonoured(): void
@@ -361,7 +300,7 @@ class HtmlMarkdownConverterTest extends TestCase
         $htmlMarkdown = HtmlMarkdownConverter::convertPlainTextToMarkdown("Line one\r\n\r\n\r\nLine\x07 two <b>", 'https://example.com/t.txt');
 
         $this->assertSame("Line one\n\nLine two \\<b\\>", $htmlMarkdown->markdown);
-        $this->assertSame('\\[x\\](javascript:alert(1))', HtmlMarkdownConverter::convertPlainTextToMarkdown('[x](javascript:alert(1))', 'https://example.com/t.txt')->markdown);
+        $this->assertSame('\\[x\\]\\(javascript:alert\\(1\\)\\)', HtmlMarkdownConverter::convertPlainTextToMarkdown('[x](javascript:alert(1))', 'https://example.com/t.txt')->markdown);
         $this->assertNull($htmlMarkdown->title);
     }
 }
