@@ -15,6 +15,10 @@ Notes on what applications must do after an upgrade. Every release is described 
   `GuardedHttpFetchResult::$charset` keeps the Content-Type's charset (`UntrustedContentHeaders::findCharsetOfContentType()`).
   New `fetchMultiple(string[] $urls, …, int $maxConcurrency = 4)` fetches several URLs in parallel with the same
   guards and answers `GuardedHttpFetchResults` (one result per URL, in order). Existing calls are unchanged.
+- fix(untrusted): a relative redirect target (`Location`) and a meta refresh target resolve as RFC 3986 5.2 says
+  (`DDD\Infrastructure\Http\UrlReferenceResolver::resolveReference()`, also used for the links of
+  `HtmlMarkdownConverter`): at `/landing?page=1` a `Location: ?page=2` now fetches `/landing?page=2` (before:
+  `/?page=2`), dot segments are removed, a refresh to a fragment of the page itself is not followed. Host steps: none.
 - feat(untrusted): `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown`
   (`title`, `markdown`, `baseUrl`, `isTruncated`): foreign HTML as markdown for a model, parsed only through `SafeXml`
   (main region, links absolute http(s) only, scripts / navigation / hidden elements dropped, HTML, markdown and depth

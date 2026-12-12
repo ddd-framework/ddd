@@ -64,6 +64,9 @@ class HtmlMarkdownConverterTest extends TestCase
         $this->assertSame('https://example.com/a/c?q=1#f', HtmlMarkdownConverter::resolveHttpUrl('../c?q=1#f', $base));
         $this->assertSame('https://example.com/x', HtmlMarkdownConverter::resolveHttpUrl('/../../x', $base));
         $this->assertSame('https://example.com/a/b/page.html?p=2', HtmlMarkdownConverter::resolveHttpUrl('?p=2', $base));
+        $this->assertSame('https://example.com/a/b/page.html?p=2', HtmlMarkdownConverter::resolveHttpUrl('?p=2', $base . '?p=1#old'));
+        $this->assertSame('https://example.com/a/b/page.html?p=1&q', HtmlMarkdownConverter::resolveHttpUrl('page.html?p=1&q', $base . '?p=1'));
+        $this->assertSame('https://example.com/c/g', HtmlMarkdownConverter::resolveHttpUrl('https://example.com/c/./x/../g', $base));
         $this->assertSame('https://cdn.example.com/x', HtmlMarkdownConverter::resolveHttpUrl('//cdn.example.com/x', $base));
         $this->assertSame('http://example.org/', HtmlMarkdownConverter::resolveHttpUrl("  http://example.org/\n", $base));
         foreach ([

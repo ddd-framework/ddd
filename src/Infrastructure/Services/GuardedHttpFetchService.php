@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Infrastructure\Services;
 
 use DDD\Infrastructure\Http\PublicUrlGuard;
+use DDD\Infrastructure\Http\UrlReferenceResolver;
 use DDD\Infrastructure\Untrusted\GuardedHttpConnectFailedException;
 use DDD\Infrastructure\Untrusted\GuardedHttpFetchResult;
 use DDD\Infrastructure\Untrusted\GuardedHttpFetchResults;
@@ -311,7 +312,10 @@ class GuardedHttpFetchService extends Service
                 continue;
             }
             $absoluteTarget = $this->resolveRedirectTarget(new GuardedHttpFetchResult(), $pageUrl, $metaRefreshTarget);
-            if ($absoluteTarget === null || preg_match('#^https?://#i', $absoluteTarget) !== 1 || $absoluteTarget === $pageUrl) {
+            // a refresh to the page itself (a fragment of it included) is no navigation
+            if ($absoluteTarget === null || preg_match('#^https?://#i', $absoluteTarget) !== 1
+                || explode('#', $absoluteTarget, 2)[0] === explode('#', $pageUrl, 2)[0]
+            ) {
                 return null;
             }
             return $absoluteTarget;
@@ -724,32 +728,24 @@ class GuardedHttpFetchService extends Service
     }
 
     /**
+     * The target of a redirect (`Location`) or a meta refresh, resolved against the URL it came from as RFC 3986 5.2
+     * says ({@see UrlReferenceResolver::resolveReference()}: `?page=2` keeps the path, `#top` the whole URL). Whether
+     * the target may be fetched is decided by the guard of the next hop.
+     *
      * @param GuardedHttpFetchResult $guardedHttpFetchResult
      * @param string $baseUrl
      * @param string $location
-     * @return string|null absolute http(s) target, null (with the reason set) when none
+     * @return string|null absolute target, null (with the reason set) when none
      */
     protected function resolveRedirectTarget(GuardedHttpFetchResult $guardedHttpFetchResult, string $baseUrl, string $location): ?string
     {
         $location = trim($location);
-        if ($location === '') {
+        $absoluteTarget = $location === '' ? null : UrlReferenceResolver::resolveReference($baseUrl, $location);
+        if ($absoluteTarget === null) {
             $guardedHttpFetchResult->refusalReason = GuardedHttpFetchResult::REASON_FETCH_FAILED;
             return null;
         }
-        if (preg_match('#^[a-z][a-z0-9+.-]*:#i', $location) === 1) {
-            return $location;
-        }
-        $baseParts = parse_url($baseUrl);
-        $origin = ($baseParts['scheme'] ?? 'https') . '://' . ($baseParts['host'] ?? '') . (isset($baseParts['port']) ? ':' . $baseParts['port'] : '');
-        if (str_starts_with($location, '//')) {
-            return ($baseParts['scheme'] ?? 'https') . ':' . $location;
-        }
-        if (str_starts_with($location, '/')) {
-            return $origin . $location;
-        }
-        $basePath = $baseParts['path'] ?? '/';
-        $baseDirectory = substr($basePath, 0, (int)strrpos($basePath, '/') + 1);
-        return $origin . ($baseDirectory !== '' ? $baseDirectory : '/') . $location;
+        return $absoluteTarget;
     }
 
     /**

@@ -20,6 +20,9 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
     /** @var string[] The address each request was pinned to, in order */
     public array $pinnedIps = [];
 
+    /** @var string[] The URL of each request, in order */
+    public array $requestedUrls = [];
+
     /** @var string[] The `timeout` option of each request (seconds), in order */
     public array $requestTimeouts = [];
 
@@ -55,6 +58,7 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
     protected function createHttpClient(): HttpClientInterface
     {
         return new MockHttpClient(function (string $method, string $url, array $options): MockResponse {
+            $this->requestedUrls[] = $url;
             $this->pinnedIps[] = (string)reset($options['resolve']);
             $this->requestTimeouts[] = (string)$options['timeout'];
             $this->requestNoProxyValues[] = (string)($options['no_proxy'] ?? '');

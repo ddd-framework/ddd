@@ -88,7 +88,10 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
 
 - **Guard per hop:** http/https only, every A / AAAA address of the host public (`PublicUrlGuard::resolvePublicIps()`);
   one private address refuses the host (`REASON_BLOCKED`). Redirects are followed by hand (`max_redirects` 0): each
-  target is guarded again and pinned again.
+  target is guarded again and pinned again. A relative `Location` or meta refresh target resolves against the URL it
+  came from as RFC 3986 5.2 says (`UrlReferenceResolver::resolveReference()` in `DDD\Infrastructure\Http`: at
+  `/landing?page=1`, `?page=2` is `/landing?page=2`; dot segments removed, `//host/x` keeps the scheme); a refresh to a
+  fragment of the page itself is no navigation.
 - **Pinned connect, several addresses:** the checked addresses are tried IPv4 first, resolver order within a family
   (`GuardedHttpFetchService::orderConnectCandidateIps()`), at most `GuardedHttpFetchService::MAX_CONNECT_ATTEMPTS` (3) per hop; each attempt is
   pinned to its one address (`resolve`). The next address is tried only after a failed connect before any answer:
@@ -136,7 +139,7 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   `HtmlMarkdownConverter::SKIPPED_ELEMENTS` (script, style, noscript, template, svg, iframe, object, nav, footer, aside, forms,
   pictures, media) and hidden elements (`hidden`, `aria-hidden="true"`, inline `display:none` / `visibility:hidden`).
 - Links: `HtmlMarkdownConverter::resolveHttpUrl()` — absolute http(s) only, resolved against the page URL or an http(s)
-  `<base href>`, dot segments removed; `javascript:`, `data:`, `mailto:`, `file:`, fragments, targets with white space
+  `<base href>` as RFC 3986 5.2 says (`UrlReferenceResolver::resolveReference()`, `UrlReferenceResolver::removeDotSegments()`); `javascript:`, `data:`, `mailto:`, `file:`, fragments, targets with white space
   or controls and targets over `HtmlMarkdownConverter::MAX_LINK_URL_CHARACTERS` keep their text without a link. Link
   text escapes `[` `]`, the target encodes space, parentheses, `<`, `>`, quotes and backticks.
 - Caps: the HTML is cut at `$maxHtmlBytes` (`HtmlMarkdownConverter::DEFAULT_MAX_HTML_BYTES`, 5 MB) before parsing,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Infrastructure\Untrusted;
 
+use DDD\Infrastructure\Http\UrlReferenceResolver;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -144,29 +145,17 @@ class HtmlMarkdownConverter
             return null;
         }
         if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $href) === 1) {
-            return preg_match('#^https?://[^/?\#]#i', $href) === 1 ? $href : null;
-        }
-        $baseParts = parse_url($baseUrl);
-        if (!is_array($baseParts) || !isset($baseParts['scheme'], $baseParts['host'])) {
+            if (preg_match('#^https?://[^/?\#]#i', $href) !== 1) {
+                return null;
+            }
+        } elseif (!in_array(strtolower((string)parse_url($baseUrl, PHP_URL_SCHEME)), ['http', 'https'], true)
+            || (string)parse_url($baseUrl, PHP_URL_HOST) === ''
+        ) {
             return null;
         }
-        $scheme = strtolower($baseParts['scheme']);
-        if (!in_array($scheme, ['http', 'https'], true)) {
-            return null;
-        }
-        if (str_starts_with($href, '//')) {
-            return preg_match('#^//[^/?\#]#', $href) === 1 ? $scheme . ':' . $href : null;
-        }
-        $origin = $scheme . '://' . $baseParts['host'] . (isset($baseParts['port']) ? ':' . $baseParts['port'] : '');
-        $basePath = $baseParts['path'] ?? '/';
-        if (str_starts_with($href, '?')) {
-            return $origin . $basePath . $href;
-        }
-        if (str_starts_with($href, '/')) {
-            return $origin . static::removeDotSegments($href);
-        }
-        $baseDirectory = str_ends_with($basePath, '/') ? $basePath : (string)preg_replace('#/[^/]*$#', '/', $basePath);
-        return $origin . static::removeDotSegments(($baseDirectory === '' ? '/' : $baseDirectory) . $href);
+        // RFC 3986 5.2: query-only, network-path and dot-segment references resolve as a browser resolves them
+        $absoluteUrl = UrlReferenceResolver::resolveReference($baseUrl, $href);
+        return $absoluteUrl !== null && preg_match('#^https?://[^/?\#]#i', $absoluteUrl) === 1 ? $absoluteUrl : null;
     }
 
     /**
@@ -449,36 +438,6 @@ class HtmlMarkdownConverter
             }
         }
         return $visibleText;
-    }
-
-    /**
-     * Removes `.` and `..` segments of a path (RFC 3986 5.2.4), the query and fragment kept.
-     */
-    protected static function removeDotSegments(string $pathWithQuery): string
-    {
-        $queryStart = strcspn($pathWithQuery, '?#');
-        $path = substr($pathWithQuery, 0, $queryStart);
-        $outputSegments = [];
-        foreach (explode('/', $path) as $segment) {
-            if ($segment === '.') {
-                continue;
-            }
-            if ($segment === '..') {
-                if (count($outputSegments) > 1) {
-                    array_pop($outputSegments);
-                }
-                continue;
-            }
-            $outputSegments[] = $segment;
-        }
-        $normalizedPath = implode('/', $outputSegments);
-        if (preg_match('#/\.\.?$#', $path) === 1) {
-            $normalizedPath .= '/';
-        }
-        if (!str_starts_with($normalizedPath, '/')) {
-            $normalizedPath = '/' . $normalizedPath;
-        }
-        return $normalizedPath . substr($pathWithQuery, $queryStart);
     }
 
     protected static function applyMarkdownCap(HtmlMarkdown $htmlMarkdown, string $markdown, int $maxMarkdownCharacters): void

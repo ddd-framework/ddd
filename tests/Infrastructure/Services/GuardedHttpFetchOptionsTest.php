@@ -163,6 +163,49 @@ class GuardedHttpFetchOptionsTest extends TestCase
         $this->assertNull(GuardedHttpFetchService::parseMetaRefreshTarget('soon;url=/x'));
     }
 
+    public function testRelativeRedirectsAndRefreshesResolveAsRfc3986Says(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location: ?page=2']]),
+            $this->createRefreshPageResponse('0;url=../other/./x?b=1'),
+            new MockResponse('', ['http_code' => 301, 'response_headers' => ['Location: //cdn.example.org/final']]),
+            new MockResponse('final', ['http_code' => 200]),
+        ]);
+
+        $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/docs/landing?page=1', followMetaRefresh: true);
+
+        $this->assertTrue($guardedHttpFetchResult->isSuccessful());
+        $this->assertSame('https://cdn.example.org/final', $guardedHttpFetchResult->finalUrl);
+        $this->assertSame(
+            ['https://example.com/docs/landing?page=1', 'https://example.com/docs/landing?page=2', 'https://example.com/other/x?b=1', 'https://cdn.example.org/final'],
+            $scriptedGuardedHttpFetchService->requestedUrls
+        );
+    }
+
+    public function testAQueryOnlyMetaRefreshKeepsThePath(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
+            $this->createRefreshPageResponse('0;url=?page=2'),
+            new MockResponse('second page', ['http_code' => 200]),
+        ]);
+
+        $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/landing?page=1', followMetaRefresh: true);
+
+        $this->assertSame('https://example.com/landing?page=2', $guardedHttpFetchResult->finalUrl);
+        $this->assertSame('second page', $guardedHttpFetchResult->body);
+    }
+
+    public function testARefreshToAFragmentOfThePageIsNoNavigation(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([$this->createRefreshPageResponse('0;url=#top')]);
+
+        $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/landing', followMetaRefresh: true);
+
+        $this->assertTrue($guardedHttpFetchResult->isSuccessful());
+        $this->assertSame(0, $guardedHttpFetchResult->metaRefreshCount);
+        $this->assertCount(1, $scriptedGuardedHttpFetchService->pinnedIps);
+    }
+
     public function testABatchAnswersOneResultPerUrlInOrderWithTheSameGuards(): void
     {
         $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([
