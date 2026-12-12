@@ -19,7 +19,10 @@ Notes on what applications must do after an upgrade. Every release is described 
   (`IsolatedProcess::isPossiblyRunningUnderGvisor()`). A passing failure of a probe (time-out, `EAGAIN`, `ENOMEM`,
   `ENOSPC`, an unknown error) is retried and never caches the fallback; the probe runs with the sandbox's uid / gid.
 - `IsolatedProcess::findSandboxNetworkNamespaceMode($settings)` (probed once per process and sandbox uid / gid) and
-  `app:untrusted-input:check-runtime` (`process-sandbox`) name the mode; `IsolatedSandboxProcess::$networkNamespaceMode`,
+  `app:untrusted-input:check-runtime` (`process-sandbox`) name the mode: while bubblewrap runs, its detail ends
+  `(network namespace by unshare)` or `(network namespace by bubblewrap)`; when no mode runs (no `unshare` 2.36.1
+  under gVisor included) it stays UNAVAILABLE and the detail names util-linux `unshare` and gVisor. A health check
+  that compares the detail text adapts; the status values are unchanged. `IsolatedSandboxProcess::$networkNamespaceMode`,
   `isNetworkNamespaceCreatedBeforeBubblewrap()`; `getNetworkNamespaceInode()` is null when `unshare` made the
   namespace. `buildBubblewrapArguments()` keeps its signature (an override still applies: the `unshare` mode adapts
   its result, `IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode()`). gVisor has no cgroup namespace:

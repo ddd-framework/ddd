@@ -142,7 +142,7 @@ class IsolatedProcessSandboxTest extends TestCase
     public function testTheSandboxPrefersANetworkNamespaceOfUnshare(): void
     {
         if (!NetworkNamespaceModeIsolatedProcess::isNetworkNamespaceModeAvailable(IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE)) {
-            $this->markTestSkipped('unshare (util-linux 2.37 or later) does not run here');
+            $this->markTestSkipped('unshare (util-linux 2.36.1 or later) does not run here');
         }
         $this->assertSame(IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE, IsolatedProcess::findSandboxNetworkNamespaceMode());
         $isolatedSandboxProcess = $this->runSandboxed('bash', ['-c', 'readlink /proc/self/ns/net']);

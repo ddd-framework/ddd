@@ -438,8 +438,9 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   (static memo); `checkRuntime(probeSvgRasterizerAgain: true)` probes afresh, which the command always does.
   Two more entries, never a failure: `inherited-descriptor-closing` (SAFE when bash or busybox closes the inherited
   descriptors, UNAVAILABLE when isolated processes inherit them as before) and `process-sandbox` (UNAVAILABLE when
-  bubblewrap does not run here, and also when it runs with the default settings' gaps — the detail names them; SAFE only
-  without a gap).
+  bubblewrap does not run here — the detail names util-linux `unshare` 2.36.1 and gVisor —, and also when it runs with
+  the default settings' gaps — the detail names them; SAFE only without a gap; while bubblewrap runs, the detail ends
+  `(network namespace by unshare)` or `(network namespace by bubblewrap)`).
 
 ## The ImageMagick policy (second fence)
 
