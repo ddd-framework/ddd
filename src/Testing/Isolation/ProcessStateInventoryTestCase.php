@@ -44,6 +44,15 @@ abstract class ProcessStateInventoryTestCase extends TestCase
     public const string DEFAULT_SCOPE_DEFINING_FILE_SUFFIX = 'Domain/Base/Repo/DB/Doctrine/EntityManagerFactory.php';
 
     /**
+     * @var string[] `<id>: <exception>: <message>` of every container service the last inventory could not build
+     *      ({@see ProcessStateReflector::getSkippedServiceDescriptions()})
+     */
+    protected array $skippedServiceDescriptions = [];
+
+    /** @var string[] Ids of the services the last inventory could not build */
+    protected array $skippedServiceIds = [];
+
+    /**
      * @return string absolute root of the package or application (holds `src/` and `config/`)
      */
     abstract protected function getPackageRootDirectory(): string;
@@ -142,11 +151,13 @@ abstract class ProcessStateInventoryTestCase extends TestCase
                 $unclassifiedDescriptions[] = $processStateFinding->describe();
             }
         }
+        $this->reportSkippedServices();
         $this->assertSame(
             [],
             $unclassifiedDescriptions,
             "Process state without a classification. Add each to " . self::CLASSIFICATION_FILE . " as one of "
             . implode(', ', ProcessStateClassification::CATEGORIES) . ", with its reason."
+            . $this->describeSkippedServicesForMessage()
         );
     }
 
@@ -196,7 +207,61 @@ abstract class ProcessStateInventoryTestCase extends TestCase
                 static fn (string $entryIdentifier): bool => !str_contains($entryIdentifier, '->$')
             ));
         }
-        $this->assertSame([], $staleEntryIdentifiers, 'Classification entries without matching state: remove them.');
+        // an entry of a service the inventory could not build is not stale: its properties were not read
+        $classNamesOfSkippedServices = $this->findClassNamesOfSkippedServices();
+        $staleEntryIdentifiers = array_values(array_filter(
+            $staleEntryIdentifiers,
+            static fn (string $entryIdentifier): bool => !str_contains($entryIdentifier, '->$')
+                || !isset($classNamesOfSkippedServices[strstr($entryIdentifier, '->$', true)])
+        ));
+        $staleMessage = $this->skippedServiceDescriptions === []
+            ? 'Classification entries without matching state: remove them.'
+            : 'Classification entries without matching state: remove them, unless they belong to a service the inventory '
+                . 'could not build.' . $this->describeSkippedServicesForMessage();
+        $this->assertSame([], $staleEntryIdentifiers, $staleMessage);
+    }
+
+    /** Writes the services the inventory could not build to the test output (stderr): a skip is never silent */
+    protected function reportSkippedServices(): void
+    {
+        if ($this->skippedServiceDescriptions === []) {
+            return;
+        }
+        fwrite(STDERR, PHP_EOL . static::class . ': ' . count($this->skippedServiceDescriptions)
+            . ' service(s) could not be built for the process-state inventory, their properties are not checked:'
+            . PHP_EOL . '  ' . implode(PHP_EOL . '  ', $this->skippedServiceDescriptions) . PHP_EOL);
+    }
+
+    protected function describeSkippedServicesForMessage(): string
+    {
+        if ($this->skippedServiceDescriptions === []) {
+            return '';
+        }
+        return PHP_EOL . 'Services the inventory could not build (their properties are not checked):' . PHP_EOL . '  '
+            . implode(PHP_EOL . '  ', $this->skippedServiceDescriptions);
+    }
+
+    /**
+     * The classes of the skipped services whose id is a class name, with their parents and traits (entries name the
+     * declaring class)
+     *
+     * @return bool[] true by class name
+     */
+    protected function findClassNamesOfSkippedServices(): array
+    {
+        $classNames = [];
+        foreach ($this->skippedServiceIds as $skippedServiceId) {
+            if (!class_exists($skippedServiceId)) {
+                continue;
+            }
+            foreach ([$skippedServiceId, ...array_values(class_parents($skippedServiceId))] as $className) {
+                $classNames[$className] = true;
+                foreach (class_uses($className) as $traitName) {
+                    $classNames[$traitName] = true;
+                }
+            }
+        }
+        return $classNames;
     }
 
     /** Every finding of the scan and the reflection */
@@ -224,6 +289,8 @@ abstract class ProcessStateInventoryTestCase extends TestCase
                 $this->getExcludedNamespacePrefixes()
             );
         }
+        $this->skippedServiceIds = $processStateReflector->getSkippedServiceIds();
+        $this->skippedServiceDescriptions = $processStateReflector->getSkippedServiceDescriptions();
         foreach ($findingSets as $findingSet) {
             foreach ($findingSet->getElements() as $processStateFinding) {
                 $processStateFindings->add($processStateFinding);

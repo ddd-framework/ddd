@@ -20,9 +20,10 @@ Notes on what applications must do after an upgrade. Every release is described 
   the JSON body is unchanged. A package's own 503 exception keeps working as before.
 - fix(testing): `ProcessStateInventoryTestCase` with a container no longer reports a PHP warning from
   `HttpController` (built without a current request, it read `query` of null). `HttpController` builds without a
-  current request; `ProcessStateReflector` skips a service that raises a warning, notice or deprecation while it is
-  built. Check: a module suite whose container holds controllers now inventories their properties (they were skipped
-  before): classify the new findings.
+  current request; `ProcessStateReflector` swallows a warning, notice or deprecation raised while a service is built
+  and still inventories the service. A service that throws while it is built is listed (stderr and failure message,
+  `getSkippedServiceIds()`), and entries of its class are not reported as stale. Check: a module suite whose container
+  holds controllers now inventories their properties (they were skipped before): classify the new findings.
 
 ## 4.2.0
 

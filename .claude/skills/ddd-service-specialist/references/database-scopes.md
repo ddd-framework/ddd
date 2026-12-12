@@ -223,9 +223,12 @@ class ProcessStateInventoryTest extends \DDD\Testing\Isolation\ProcessStateInven
   (class names; read with `ProcessStateReflector::reflectServiceClassProperties()`, never built), e.g. every class below
   a `Services` directory with `findClassNamesBelowServicesDirectories($sourceDirectory, $rootNamespace)`. Core's own suite
   does this, so Core's file classifies the properties of Core's services; a package classifies only its own.
-- The service inventory builds every service outside a request, console or worker run: a service that throws, or raises
-  a PHP warning, notice or deprecation while it is built, is skipped (`ProcessStateReflector::buildServiceForInventory()`)
-  instead of surfacing as a warning of the test run. Controllers (`HttpController`) build without a current request.
+- The service inventory builds every service outside a request, console or worker run
+  (`ProcessStateReflector::buildServiceForInventory()`). A PHP warning, notice or deprecation raised while a service is
+  built is swallowed (an `@`-suppressed one stays suppressed): the service is still built and inventoried, nothing
+  surfaces as a warning of the test run. A service that throws while it is built is skipped and listed: on stderr of the
+  test run and in a failure message (`ProcessStateReflector::getSkippedServiceIds()`, `getSkippedServiceDescriptions()`);
+  entries of its class are not reported as stale. Controllers (`HttpController`) build without a current request.
 - The classification is `config/process-state-classification.php` of the package (Core's own file is always read too):
   categories `resetOnScopeChange`, `keyedByScope`, `tenantNeutral`, `forbiddenInMultiTenant`, each entry
   `identifier => reason` (`ProcessStateClassification`). Identifiers: `Class::$property`, `Class::method()::$variable`,

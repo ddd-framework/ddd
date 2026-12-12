@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace DDD\Testing\Isolation;
 
-use ErrorException;
 use ReflectionClass;
 use ReflectionProperty;
 use Symfony\Component\DependencyInjection\Container;
@@ -20,6 +19,9 @@ use Throwable;
  */
 class ProcessStateReflector
 {
+    /** @var string[] Description by id of every service {@see self::reflectServiceProperties()} could not build */
+    protected array $skippedServiceDescriptionsById = [];
+
     /**
      * @param string[] $namespacePrefixes classes below one of them are reflected (e.g. `DDD\`)
      * @param string[] $excludedNamespacePrefixes classes below one of them are not (e.g. `DDD\Tests\`)
@@ -54,10 +56,11 @@ class ProcessStateReflector
 
     /**
      * The properties of the container's services whose class is below the prefixes (`Class->$property`, by declaring
-     * class). Every service id is fetched once; a service that cannot be built is skipped (it holds no state). A PHP
-     * warning or notice raised while a service is built (a constructor that expects a request, a console or a booted
-     * runtime the inventory does not provide) skips that service too, instead of surfacing as a warning of the test
-     * run ({@see self::buildServiceForInventory()}).
+     * class). Every service id is fetched once. A PHP warning, notice or deprecation raised while a service is built
+     * (a constructor that expects a request, a console or a booted runtime the inventory does not provide) is swallowed:
+     * the service is still built and inventoried, and nothing surfaces as a warning of the test run
+     * ({@see self::buildServiceForInventory()}). A service that throws while it is built is skipped and listed
+     * ({@see self::getSkippedServiceIds()}, {@see self::getSkippedServiceDescriptions()}), never silently.
      *
      * @param string[] $namespacePrefixes
      * @param string[] $excludedNamespacePrefixes
@@ -75,6 +78,22 @@ class ProcessStateReflector
             $this->addServicePropertyFindings(new ReflectionClass($service), $namespacePrefixes, $excludedNamespacePrefixes, $processStateFindings);
         }
         return $processStateFindings;
+    }
+
+    /**
+     * @return string[] ids of the services {@see self::reflectServiceProperties()} could not build (they threw)
+     */
+    public function getSkippedServiceIds(): array
+    {
+        return array_keys($this->skippedServiceDescriptionsById);
+    }
+
+    /**
+     * @return string[] one line per skipped service: `<id>: <exception class>: <message>`
+     */
+    public function getSkippedServiceDescriptions(): array
+    {
+        return array_values($this->skippedServiceDescriptionsById);
     }
 
     /**
@@ -133,20 +152,24 @@ class ProcessStateReflector
     }
 
     /**
-     * The service of the id, or null when it cannot be built here: an exception, or a PHP warning, notice or deprecation
-     * raised while it is built (turned into an exception for the duration of the fetch only).
+     * The service of the id, or null when it cannot be built here (it threw: noted as skipped). PHP warnings, notices
+     * and deprecations raised while it is built are swallowed for the duration of the fetch: one suppressed with `@`
+     * (not in `error_reporting()`) goes to PHP's own handler, which ignores it; any other is dropped, so no test runner
+     * reports it. The service is built and inventoried either way.
      */
     protected function buildServiceForInventory(Container $container, string $serviceId): ?object
     {
         set_error_handler(
-            static function (int $errorLevel, string $errorMessage, string $errorFile, int $errorLine): bool {
-                throw new ErrorException($errorMessage, 0, $errorLevel, $errorFile, $errorLine);
+            static function (int $errorLevel): bool {
+                // `@`-suppressed: PHP's own handler, which honours the suppression; anything else: swallowed
+                return (error_reporting() & $errorLevel) !== 0;
             },
             E_WARNING | E_NOTICE | E_DEPRECATED | E_USER_WARNING | E_USER_NOTICE | E_USER_DEPRECATED
         );
         try {
             return $container->get($serviceId, Container::NULL_ON_INVALID_REFERENCE);
-        } catch (Throwable) {
+        } catch (Throwable $throwable) {
+            $this->skippedServiceDescriptionsById[$serviceId] = $serviceId . ': ' . $throwable::class . ': ' . $throwable->getMessage();
             return null;
         } finally {
             restore_error_handler();

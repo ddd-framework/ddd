@@ -6,13 +6,18 @@ namespace DDD\Tests\Testing\Isolation;
 
 use DDD\Presentation\Base\Controller\HttpController;
 use DDD\Testing\Isolation\ProcessStateFinding;
+use DDD\Testing\Isolation\ProcessStateFindings;
 use DDD\Testing\Isolation\ProcessStateInventoryTestCase;
 use DDD\Testing\Isolation\ProcessStateReflector;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\AbstractStatefulService;
+use DDD\Tests\Testing\Isolation\ReflectorFixtures\DependsOnSuppressedDeprecationService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\Services\DerivedStatefulService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\StatefulService;
+use DDD\Tests\Testing\Isolation\ReflectorFixtures\SuppressedDeprecationService;
+use DDD\Tests\Testing\Isolation\ReflectorFixtures\ThrowingOnConstructionService;
 use DDD\Tests\Testing\Isolation\ReflectorFixtures\WarningOnConstructionService;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -29,7 +34,7 @@ class ProcessStateReflectorTest extends TestCase
         $this->assertInstanceOf(HttpController::class, $httpController);
     }
 
-    public function testTheServiceInventoryRaisesNoWarningAndInventoriesTheControllers(): void
+    public function testTheServiceInventoryRaisesNoWarningAndStillInventoriesTheServiceThatWarned(): void
     {
         $containerBuilder = new ContainerBuilder();
         $containerBuilder->register('request_stack', RequestStack::class)->setPublic(true);
@@ -37,16 +42,21 @@ class ProcessStateReflectorTest extends TestCase
             ->addArgument(new Reference('request_stack'))
             ->setPublic(true);
         $containerBuilder->register(WarningOnConstructionService::class, WarningOnConstructionService::class)->setPublic(true);
+        $containerBuilder->register(SuppressedDeprecationService::class, SuppressedDeprecationService::class)->setPublic(true);
+        $containerBuilder->register(DependsOnSuppressedDeprecationService::class, DependsOnSuppressedDeprecationService::class)
+            ->addArgument(new Reference(SuppressedDeprecationService::class))
+            ->setPublic(true);
         $containerBuilder->register(StatefulService::class, StatefulService::class)->setPublic(true);
         $containerBuilder->compile();
 
+        $processStateReflector = new ProcessStateReflector();
         $raisedErrorMessages = [];
         set_error_handler(static function (int $errorLevel, string $errorMessage) use (&$raisedErrorMessages): bool {
             $raisedErrorMessages[] = $errorMessage;
             return true;
         });
         try {
-            $processStateFindings = (new ProcessStateReflector())->reflectServiceProperties(
+            $processStateFindings = $processStateReflector->reflectServiceProperties(
                 $containerBuilder,
                 ['DDD\\Tests\\Testing\\Isolation\\ReflectorFixtures\\', 'DDD\\Presentation\\']
             );
@@ -55,12 +65,78 @@ class ProcessStateReflectorTest extends TestCase
         }
 
         $this->assertSame([], $raisedErrorMessages, 'no PHP warning leaves the inventory');
+        $identifiers = $this->listIdentifiers($processStateFindings);
+        $this->assertContains(StatefulService::class . '->$cachedRowsById', $identifiers);
+        $this->assertContains(WarningOnConstructionService::class . '->$rowsById', $identifiers, 'a service that warns while built is still inventoried');
+        $this->assertContains(SuppressedDeprecationService::class . '->$rowsByTenantId', $identifiers);
+        $this->assertContains(DependsOnSuppressedDeprecationService::class . '->$tokensByAccountId', $identifiers);
+        $this->assertSame([], $processStateReflector->getSkippedServiceIds());
+    }
+
+    public function testAServiceThatThrowsWhileBuiltIsListedAsSkipped(): void
+    {
+        $containerBuilder = new ContainerBuilder();
+        $containerBuilder->register(ThrowingOnConstructionService::class, ThrowingOnConstructionService::class)->setPublic(true);
+        $containerBuilder->register(StatefulService::class, StatefulService::class)->setPublic(true);
+        $containerBuilder->compile();
+
+        $processStateReflector = new ProcessStateReflector();
+        $identifiers = $this->listIdentifiers($processStateReflector->reflectServiceProperties(
+            $containerBuilder,
+            ['DDD\\Tests\\Testing\\Isolation\\ReflectorFixtures\\']
+        ));
+
+        $this->assertSame([StatefulService::class . '->$cachedRowsById'], $identifiers);
+        $this->assertSame([ThrowingOnConstructionService::class], $processStateReflector->getSkippedServiceIds());
+        $this->assertSame(
+            [ThrowingOnConstructionService::class . ': RuntimeException: needs a booted runtime'],
+            $processStateReflector->getSkippedServiceDescriptions()
+        );
+    }
+
+    public function testAnEntryOfASkippedServiceIsNotStale(): void
+    {
+        $inventoryTestCase = new class ('inventory') extends ProcessStateInventoryTestCase {
+            protected function getPackageRootDirectory(): string
+            {
+                return __DIR__ . '/InventoryFixturePackage';
+            }
+
+            protected function getReflectedNamespacePrefixes(): array
+            {
+                return ['DDD\\Tests\\Testing\\Isolation\\ReflectorFixtures\\'];
+            }
+
+            protected function getExcludedNamespacePrefixes(): array
+            {
+                return [];
+            }
+
+            protected function getContainerForInventory(): ?Container
+            {
+                $containerBuilder = new ContainerBuilder();
+                $containerBuilder->register(ThrowingOnConstructionService::class, ThrowingOnConstructionService::class)->setPublic(true);
+                $containerBuilder->compile();
+                return $containerBuilder;
+            }
+
+            protected function reportSkippedServices(): void
+            {
+            }
+        };
+        $inventoryTestCase->testEveryClassificationEntryOfThisPackageStillMatches();
+        $this->addToAssertionCount(1);
+    }
+
+    /** @return string[] */
+    protected function listIdentifiers(ProcessStateFindings $processStateFindings): array
+    {
         $identifiers = array_map(
             static fn (ProcessStateFinding $processStateFinding): string => $processStateFinding->identifier,
             $processStateFindings->getElements()
         );
-        $this->assertContains(StatefulService::class . '->$cachedRowsById', $identifiers);
-        $this->assertNotContains(WarningOnConstructionService::class . '->$rowsById', $identifiers, 'a service that warns while built is skipped');
+        sort($identifiers);
+        return $identifiers;
     }
 
     public function testServiceClassesAreInventoriedWithoutAContainer(): void
