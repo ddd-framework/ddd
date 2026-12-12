@@ -34,8 +34,11 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
     /** @var string[] The `no_proxy` option of each request, in order */
     public array $requestNoProxyValues = [];
 
-    /** How long each name resolution takes (a slow resolver) */
+    /** How long each name resolution takes (a slow resolver), also the second one that classifies a refused host */
     public float $resolveDelaySeconds = 0.0;
+
+    /** Name resolutions so far (the guard's and the classification's) */
+    public int $resolveCount = 0;
 
     public ContextRecordingLogger $contextRecordingLogger;
 
@@ -49,6 +52,7 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
 
     protected function resolvePublicIps(string $url): ?array
     {
+        $this->resolveCount++;
         if ($this->resolveDelaySeconds > 0) {
             usleep((int)($this->resolveDelaySeconds * 1000000));
         }
@@ -57,6 +61,10 @@ class ScriptedGuardedHttpFetchService extends GuardedHttpFetchService
 
     protected function classifyHost(string $url): string
     {
+        $this->resolveCount++;
+        if ($this->resolveDelaySeconds > 0) {
+            usleep((int)($this->resolveDelaySeconds * 1000000));
+        }
         return StubDnsPublicUrlGuard::$resolvedIps === [] ? PublicUrlGuard::HOST_UNRESOLVABLE : PublicUrlGuard::HOST_PRIVATE;
     }
 

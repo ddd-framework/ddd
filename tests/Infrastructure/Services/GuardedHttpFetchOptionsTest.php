@@ -92,6 +92,40 @@ class GuardedHttpFetchOptionsTest extends TestCase
         }
     }
 
+    public function testASlowResolverOverrunsTheBudgetByOneResolutionAtMost(): void
+    {
+        // an unresolvable name: its reason would cost a second slow resolution after the deadline
+        StubDnsPublicUrlGuard::$resolvedIps = [];
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([]);
+        $scriptedGuardedHttpFetchService->resolveDelaySeconds = 0.4;
+
+        $startedAt = microtime(true);
+        $guardedHttpFetchResult = $scriptedGuardedHttpFetchService->fetch('https://example.com/', totalTimeoutSeconds: 0.3);
+
+        $this->assertSame(GuardedHttpFetchResult::REASON_TIMEOUT, $guardedHttpFetchResult->refusalReason);
+        $this->assertSame(1, $scriptedGuardedHttpFetchService->resolveCount, 'no second resolution past the deadline');
+        $this->assertLessThan(0.3 + 0.4 + 0.2, microtime(true) - $startedAt);
+    }
+
+    public function testASlowResolverInABatchStartsNoResolutionPastTheBudget(): void
+    {
+        $scriptedGuardedHttpFetchService = new ScriptedGuardedHttpFetchService([]);
+        $scriptedGuardedHttpFetchService->resolveDelaySeconds = 0.4;
+
+        $startedAt = microtime(true);
+        $guardedHttpFetchResults = $scriptedGuardedHttpFetchService->fetchMultiple(
+            ['https://example.com/1', 'https://example.org/2', 'https://example.net/3'],
+            totalTimeoutSeconds: 0.3
+        );
+
+        foreach ($guardedHttpFetchResults->getElements() as $guardedHttpFetchResult) {
+            $this->assertSame(GuardedHttpFetchResult::REASON_TIMEOUT, $guardedHttpFetchResult->refusalReason);
+        }
+        $this->assertSame(1, $scriptedGuardedHttpFetchService->resolveCount, 'only the resolution started within the budget ran');
+        $this->assertLessThan(0.3 + 0.4 + 0.2, microtime(true) - $startedAt);
+        $this->assertSame([], $scriptedGuardedHttpFetchService->pinnedIps);
+    }
+
     public function testAMetaRefreshIsFollowedOnlyOnRequestAndCountsAsRedirect(): void
     {
         $refreshPage = '<html><head><meta http-equiv="Refresh" content="0; URL=\'/next?a=1\'"></head><body>moved</body></html>';

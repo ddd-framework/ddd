@@ -91,6 +91,13 @@ class GuardedHttpFetchService extends Service
     /** Total time of the current attempt's request (set around each {@see self::fetchHop()}; null: its timeout) */
     protected ?float $hopMaxDurationSeconds = null;
 
+    /**
+     * Deadline of the fetch whose hop is being guarded (set around {@see self::findGuardedConnectCandidateIps()},
+     * which runs without suspending; null: none): a refused name is not resolved a second time for its reason once
+     * the deadline passed.
+     */
+    protected ?float $guardDeadlineAt = null;
+
     /** @var bool[] The fibers of a running {@see self::fetchMultiple()}, by object id: only they are suspended */
     protected array $batchFetchFiberIds = [];
 
@@ -104,7 +111,10 @@ class GuardedHttpFetchService extends Service
      * @param string[] $allowedContentTypes base types (`text/html`, `image/png`); empty = any
      * @param string[] $requestHeaders header name => value (no Host, no Cookie, no Authorization of ours)
      * @param float|null $totalTimeoutSeconds time budget of the whole fetch, every hop included (each hop gets at most
-     *                                        what is left of it); null = `$timeoutSeconds` per hop only
+     *                                        what is left of it); null = `$timeoutSeconds` per hop only. Name
+     *                                        resolution (DNS) runs synchronously in this process and cannot be
+     *                                        interrupted: a resolution starts only while budget is left, and the
+     *                                        fetch may end up to one resolution later than the budget says
      * @param bool $followMetaRefresh follow an HTML `<meta http-equiv="refresh" content="0;url=…">` (delay up to
      *                                META_REFRESH_MAX_DELAY_SECONDS) like a redirect: guarded again, counted against
      *                                `$maxRedirects`
@@ -247,7 +257,13 @@ class GuardedHttpFetchService extends Service
                 $guardedHttpFetchResult->refusalReason = GuardedHttpFetchResult::REASON_TIMEOUT;
                 return $guardedHttpFetchResult;
             }
-            $connectCandidateIps = $this->findGuardedConnectCandidateIps($guardedHttpFetchResult, $currentUrl);
+            // name resolution is synchronous and cannot be interrupted: the deadline is checked before and after it
+            $this->guardDeadlineAt = $deadlineAt;
+            try {
+                $connectCandidateIps = $this->findGuardedConnectCandidateIps($guardedHttpFetchResult, $currentUrl);
+            } finally {
+                $this->guardDeadlineAt = null;
+            }
             if ($connectCandidateIps === null) {
                 return $guardedHttpFetchResult;
             }
@@ -777,6 +793,11 @@ class GuardedHttpFetchService extends Service
         }
         $publicIps = $this->resolvePublicIps($url);
         if ($publicIps === null) {
+            if ($this->guardDeadlineAt !== null && microtime(true) >= $this->guardDeadlineAt) {
+                // the reason would cost a second resolution of the name: past the deadline the fetch ends as a timeout
+                $guardedHttpFetchResult->refusalReason = GuardedHttpFetchResult::REASON_TIMEOUT;
+                return null;
+            }
             $guardedHttpFetchResult->refusalReason = $this->classifyHost($url) === PublicUrlGuard::HOST_UNRESOLVABLE
                 ? GuardedHttpFetchResult::REASON_UNRESOLVABLE
                 : GuardedHttpFetchResult::REASON_BLOCKED;

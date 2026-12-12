@@ -61,10 +61,18 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
   `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` of the environment are ignored by the curl, native and amp clients. A proxy
   connects by name and would bypass the pinned, checked address. (The `proxy` option cannot do it: `null` means "from
   the environment", and an empty proxy fails on the native client.)
-- **Total time:** `$totalTimeoutSeconds` (null = none) is the budget of the whole fetch, every hop and the name
-  resolution included: each hop gets at most what is left (`min($timeoutSeconds, remaining)`), a hop that would start
-  with less than `GuardedHttpFetchService::MIN_CONNECT_ATTEMPT_SECONDS` left answers `REASON_TIMEOUT` without a request. Without it,
+- **Total time:** `$totalTimeoutSeconds` (null = none) is the budget of the whole fetch, every hop included: each hop
+  gets at most what is left (`min($timeoutSeconds, remaining)`), a hop that would start with less than
+  `GuardedHttpFetchService::MIN_CONNECT_ATTEMPT_SECONDS` left answers `REASON_TIMEOUT` without a request. Without it,
   `$timeoutSeconds` per hop only (hops × timeout).
+- **DNS is outside the hard bound:** the guard resolves names synchronously in the PHP process (`dns_get_record()`,
+  `gethostbyname()` through the system resolver); PHP cannot interrupt them or give them a timeout. So a resolution
+  starts only while at least `MIN_CONNECT_ATTEMPT_SECONDS` of the budget are left, a refused name past the deadline
+  is not resolved a second time for its reason (`REASON_TIMEOUT` instead of `REASON_UNRESOLVABLE` /
+  `REASON_BLOCKED`), and nothing is requested after a resolution that ended past the deadline. A fetch (or a batch)
+  therefore ends at most one resolution after its budget; one resolution lasts at most the system resolver's limit
+  (`options timeout:` × `attempts:` per nameserver in `resolv.conf`; glibc default 5 s × 2). A host that needs a
+  tighter bound sets e.g. `options timeout:1 attempts:2` (Docker `dns_opt`, Kubernetes `dnsConfig.options`).
 - **Charset:** `GuardedHttpFetchResult::$charset` is the `charset` parameter of the last hop's Content-Type, lower case,
   null when none or not a plain name (`UntrustedContentHeaders::findCharsetOfContentType()`); `contentType` stays the
   base type.
@@ -81,7 +89,7 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
   `GuardedHttpFetchService::DEFAULT_MAX_CONCURRENCY` 4, at most `GuardedHttpFetchService::MAX_CONCURRENCY` 16); answers
   `GuardedHttpFetchResults` (an `ObjectSet`, one result per URL in the order given, a URL asked twice has two;
   `findByRequestedUrl()`, `getSuccessfulResults()`). Each URL runs exactly the single-URL fetch in its own fiber: while one waits (`GuardedHttpFetchService::BATCH_STREAM_SLICE_SECONDS`), the others progress. Name resolution
-  (DNS) is still one after another. `$totalTimeoutSeconds` there is the budget of the whole batch: a URL not done
+  (DNS) runs one after another and blocks the other fetches of the batch while it runs. `$totalTimeoutSeconds` there is the budget of the whole batch: a URL not done
   by then answers `REASON_TIMEOUT`. Only fibers of the batch are suspended; a fetch inside a fiber of someone else (an
   event loop) blocks as before.
 

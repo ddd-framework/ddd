@@ -15,6 +15,11 @@ Notes on what applications must do after an upgrade. Every release is described 
   `GuardedHttpFetchResult::$charset` keeps the Content-Type's charset (`UntrustedContentHeaders::findCharsetOfContentType()`).
   New `fetchMultiple(string[] $urls, …, int $maxConcurrency = 4)` fetches several URLs in parallel with the same
   guards and answers `GuardedHttpFetchResults` (one result per URL, in order). Existing calls are unchanged.
+- fix(untrusted): `totalTimeoutSeconds` cannot interrupt name resolution (PHP's resolver calls are synchronous and
+  have no timeout), now documented precisely: a resolution starts only while budget is left, a refused name past the
+  deadline is not resolved again for its reason (answers `REASON_TIMEOUT`), so a fetch or batch ends at most one
+  resolution after its budget; a host bounds one resolution with `resolv.conf` `options timeout: attempts:`. Host
+  steps: none.
 - fix(untrusted, security): every pinned request of `GuardedHttpFetchService` runs on an HTTP client of its own (each
   connect attempt, each redirect hop, each URL of `fetchMultiple()`). A shared client could serve a request pinned to
   address B on a kept-alive connection to address A of the same host name (curl matches connections by name; the
