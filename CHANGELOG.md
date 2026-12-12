@@ -32,6 +32,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   (`retryAfterSeconds:` / `setRetryAfterSeconds()`). `ExceptionListener` adds the response headers of an exception that
   implements the new `ExceptionWithResponseHeadersInterface`: a 503 with a retry-after answers `Retry-After: <seconds>`;
   the JSON body is unchanged. A package's own 503 exception keeps working as before.
+- fix(http): `CorsListener` exposes `Retry-After` to cross-origin browser clients (`Access-Control-Expose-Headers`:
+  `Content-Disposition,Content-Length,Retry-After`, `CorsListener::EXPOSED_RESPONSE_HEADERS`), so a web client reads
+  the delay of a 503 or 429.
 - fix(testing): `ProcessStateInventoryTestCase` with a container no longer reports a PHP warning from
   `HttpController` (built without a current request, it read `query` of null). `HttpController` builds without a
   current request; `ProcessStateReflector` swallows a warning, notice or deprecation raised while a service is built

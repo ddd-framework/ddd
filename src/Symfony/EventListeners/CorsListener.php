@@ -17,6 +17,12 @@ use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 
 class CorsListener implements EventSubscriberInterface
 {
+    /**
+     * @var string Response headers a cross-origin browser client may read: file downloads (`Content-Disposition`,
+     *      `Content-Length`) and when to retry a 429 or 503 (`Retry-After`)
+     */
+    public const string EXPOSED_RESPONSE_HEADERS = 'Content-Disposition,Content-Length,Retry-After';
+
     public static function getSubscribedEvents(): array
     {
         return [
@@ -42,7 +48,7 @@ class CorsListener implements EventSubscriberInterface
             $response->headers->set('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
             $response->headers->set('Access-Control-Allow-Credentials', 'true');
             $response->headers->set('Access-Control-Allow-Headers', $allowed);
-            $response->headers->set('Access-Control-Expose-Headers', 'Content-Disposition,Content-Length');
+            $response->headers->set('Access-Control-Expose-Headers', self::EXPOSED_RESPONSE_HEADERS);
         }
     }
 
@@ -64,7 +70,7 @@ class CorsListener implements EventSubscriberInterface
             $response->headers->set('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
             $response->headers->set('Access-Control-Allow-Credentials', 'true');
             $response->headers->set('Access-Control-Allow-Headers', $requestedHeaders);
-            $response->headers->set('Access-Control-Expose-Headers', 'Content-Disposition,Content-Length');
+            $response->headers->set('Access-Control-Expose-Headers', self::EXPOSED_RESPONSE_HEADERS);
             $event->setResponse($response);
         }
     }
@@ -84,7 +90,7 @@ class CorsListener implements EventSubscriberInterface
             $response->headers->set('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
             $response->headers->set('Access-Control-Allow-Credentials', 'true');
             $response->headers->set('Access-Control-Allow-Headers', $allowed);
-            $response->headers->set('Access-Control-Expose-Headers', 'Content-Disposition,Content-Length');
+            $response->headers->set('Access-Control-Expose-Headers', self::EXPOSED_RESPONSE_HEADERS);
         }
     }
 }

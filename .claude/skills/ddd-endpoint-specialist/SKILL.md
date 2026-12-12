@@ -609,7 +609,9 @@ throw (new ServiceUnavailableException('Maintenance'))->setRetryAfterSeconds(120
 Without a retry-after no header is sent. The seconds are not part of the body (`getRetryAfterSeconds()`); a negative
 value throws `InvalidArgumentException`. A package's own 503 exception (a subclass of `Exception` with `$defaultCode`
 503) keeps working; it gains the header by implementing the interface or by extending `ServiceUnavailableException`.
-The issues capture logs a 503 like every status of 500 and above (CRITICAL).
+The issues capture logs a 503 like every status of 500 and above (CRITICAL). `CorsListener` exposes `Retry-After`
+to cross-origin browser clients (`Access-Control-Expose-Headers`, `CorsListener::EXPOSED_RESPONSE_HEADERS`), so a
+web client reads the delay of a 503 and of a 429.
 
 `throwErrors = true` auto-throws `NotFoundException` from `find()`, `BadRequestException` for validation.
 DTO validation is handled automatically by the framework before the controller method executes.
