@@ -351,25 +351,22 @@ $isolatedSandboxProcess->removeSandboxInfoFile();
   `getSandboxChildProcessId()`; survivors are found by the PID-namespace inode (`/proc/<pid>/ns/pid`), zombies not
   counted.
 - **Network namespace** (`IsolatedProcess::findSandboxNetworkNamespaceMode($settings)`, probed once per process and
-  seccomp program; null = no sandbox): (1) `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE` — util-linux
-  `unshare --user --map-user=<uid> --map-group=<gid> --net` (2.37+, `IsolatedProcess::buildNetworkNamespacePrefix()`)
+  sandbox uid / gid, the probe with that identity; null = no sandbox): (1) `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE`
+  — util-linux `unshare --user --map-user=<uid> --map-group=<gid> --net` (2.36.1+, `IsolatedProcess::buildNetworkNamespacePrefix()`)
   before bubblewrap, which nests its user namespace with `--disable-userns`; loopback down, no address, no route.
-  (2) `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE` — where the runtime refuses
-  that nested user namespace (gVisor release-20261102.0 on x86_64 / kvm): no inner user namespace, the identity mapped
-  by `unshare`; ONLY with `IsolatedSandboxSettings::$seccompProgramPath` set to a program that refuses new user
-  namespaces, and only when the probe with that program sees `unshare --user` refused inside. (3)
-  `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP` — bubblewrap's own `--unshare-net` (loopback up, 127.0.0.1
-  only), never under gVisor (`IsolatedProcess::isRunningUnderGvisor()`). A mode is passed over only for a lasting
-  refusal; a passing failure (`IsolatedProcess::SANDBOX_PROBE_TRANSIENT`: time-out, `EAGAIN`, `ENOMEM`, `ENOSPC`,
-  an unknown text) is retried and never caches a later mode. Never the host's network, never a user namespace for the
-  tool. Arguments: `IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode()` adapts
-  `buildBubblewrapArguments()` (the method a subclass overrides). `IsolatedSandboxProcess::$networkNamespaceMode`,
-  `IsolatedSandboxProcess::isNetworkNamespaceCreatedBeforeBubblewrap()` (then `getNetworkNamespaceInode()` is null; for a mode:
-  `IsolatedProcess::isNetworkNamespaceCreatedBeforeBubblewrap()`).
+  (2) `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP` — bubblewrap's own `--unshare-net` (loopback up,
+  127.0.0.1 only) where `unshare` is missing or too old; never where gVisor runs or cannot be ruled out
+  (`IsolatedProcess::isPossiblyRunningUnderGvisor()`). A mode is passed over only for a lasting refusal
+  (`IsolatedProcess::SANDBOX_PROBE_REFUSED`); a passing failure (`IsolatedProcess::SANDBOX_PROBE_TRANSIENT`: time-out,
+  `EAGAIN`, `ENOMEM`, `ENOSPC`, an unknown text) is retried (`IsolatedProcess::SANDBOX_PROBE_ATTEMPTS`) and never
+  caches the fallback. Never the host's network. Arguments: `IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode()`
+  adapts `buildBubblewrapArguments()` (the method a subclass overrides). `IsolatedSandboxProcess::$networkNamespaceMode`,
+  `IsolatedSandboxProcess::isNetworkNamespaceCreatedBeforeBubblewrap()` (then `getNetworkNamespaceInode()` is null; for
+  a mode: `IsolatedProcess::isNetworkNamespaceCreatedBeforeBubblewrap()`).
 - **gVisor (runsc):** bubblewrap's own loopback setup (`loopback: Failed RTM_NEWADDR`) fails on every start before
-  runsc release-20261109.0 and for a share of concurrent sandboxes in every release up to release-20261207.4 at least.
-  No cgroup namespace, no `/proc/sysvipc`. What the seccomp program of mode 2 must deny, details and the manual
-  reproduction: [references/sandbox-under-gvisor.md](references/sandbox-under-gvisor.md).
+  runsc release-20261109.0 and for a share of concurrent sandboxes in every release up to release-20261207.4 at least;
+  the `unshare` mode runs (arm64 / systrap and x86_64 / kvm). No cgroup namespace, no `/proc/sysvipc`. Details and the
+  manual reproduction: [references/sandbox-under-gvisor.md](references/sandbox-under-gvisor.md).
 - `IsolatedProcess::isSandboxAvailable()`: bubblewrap present and a probe sandbox runs in one of the modes (memoized);
   a service that must not convert unsandboxed checks it at start. In a container bubblewrap needs user namespaces
   (Docker: seccomp and AppArmor unconfined or a profile that allows them, an unmasked `/proc`).

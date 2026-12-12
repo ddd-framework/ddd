@@ -8,26 +8,22 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 - fix(untrusted): the `IsolatedProcess::createSandboxed()` sandbox runs under gVisor (runsc). Its network namespace is
   now created by util-linux `unshare --user --map-user --map-group --net` before bubblewrap
-  (`IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE`): bubblewrap's own `--unshare-net` sets up loopback over
-  netlink, which gVisor refuses on every start before runsc release-20261109.0 (`loopback: Failed RTM_NEWADDR`) and for
-  a share of sandboxes started at once in every later release up to release-20261207.4 at least. The sandbox still has
-  a network namespace of its own without address or route; loopback is now down on runc (before: up, 127.0.0.1 only).
-  A tool that needs TCP on 127.0.0.1 inside the sandbox no longer gets it. Hosts install util-linux 2.37 or later
-  (`--map-user`).
-- Where the runtime refuses a user namespace nested in the one `unshare` made (gVisor release-20261102.0 on x86_64 /
-  kvm), the sandbox runs without it (`IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE`)
-  ONLY when `IsolatedSandboxSettings::$seccompProgramPath` names a program that refuses new user namespaces
-  (`unshare` / `clone` with `CLONE_NEWUSER`, `clone3` as `ENOSYS`) and a probe with that program proves it; otherwise
-  no sandbox runs there (fail closed). An application on such a runtime sets a seccomp program.
+  (`IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE`; bubblewrap still nests a user namespace with
+  `--disable-userns`): bubblewrap's own `--unshare-net` sets up loopback over netlink, which gVisor refuses on every
+  start before runsc release-20261109.0 (`loopback: Failed RTM_NEWADDR`) and for a share of sandboxes started at once
+  in every later release up to release-20261207.4 at least. The sandbox still has a network namespace of its own
+  without address or route; loopback is now down on runc (before: up, 127.0.0.1 only). A tool that needs TCP on
+  127.0.0.1 inside the sandbox no longer gets it. Hosts install util-linux 2.36.1 or later (`--map-user`).
 - bubblewrap's own network namespace (`IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP`) stays the fallback
-  where `unshare` is missing or too old, never under gVisor (`IsolatedProcess::isRunningUnderGvisor()`). A passing
-  failure of a probe (time-out, `EAGAIN`, `ENOMEM`, an unknown error) is retried and never caches a later mode.
-- `IsolatedProcess::findSandboxNetworkNamespaceMode($settings)` (probed once per process and seccomp program) and
+  where `unshare` is missing or too old, never where gVisor runs or cannot be ruled out
+  (`IsolatedProcess::isPossiblyRunningUnderGvisor()`). A passing failure of a probe (time-out, `EAGAIN`, `ENOMEM`,
+  `ENOSPC`, an unknown error) is retried and never caches the fallback; the probe runs with the sandbox's uid / gid.
+- `IsolatedProcess::findSandboxNetworkNamespaceMode($settings)` (probed once per process and sandbox uid / gid) and
   `app:untrusted-input:check-runtime` (`process-sandbox`) name the mode; `IsolatedSandboxProcess::$networkNamespaceMode`,
   `isNetworkNamespaceCreatedBeforeBubblewrap()`; `getNetworkNamespaceInode()` is null when `unshare` made the
-  namespace. `buildBubblewrapArguments()` keeps its signature (an override still applies: the modes adapt its result,
-  `IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode()`). gVisor has no cgroup namespace: the sandbox
-  keeps `--unshare-cgroup-try`. Skill `ddd-untrusted-input-specialist` › `references/sandbox-under-gvisor.md`.
+  namespace. `buildBubblewrapArguments()` keeps its signature (an override still applies: the `unshare` mode adapts
+  its result, `IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode()`). gVisor has no cgroup namespace:
+  the sandbox keeps `--unshare-cgroup-try`. Skill `ddd-untrusted-input-specialist` › `references/sandbox-under-gvisor.md`.
 
 ## 4.3.1
 

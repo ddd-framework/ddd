@@ -122,9 +122,8 @@ class UntrustedInputRuntimeCheckService extends Service
             return $this->createCheck(
                 'process-sandbox',
                 UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE,
-                'bubblewrap is not installed or does not run here with the default settings (Linux with user namespaces; '
-                . 'where nested user namespaces are refused, a sandbox with a seccomp program that refuses new user '
-                . 'namespaces may still run: IsolatedProcess::findSandboxNetworkNamespaceMode($isolatedSandboxSettings))'
+                'bubblewrap is not installed or does not run here (Linux with user namespaces; util-linux unshare 2.36.1 '
+                . 'or later; under gVisor only with unshare)'
             );
         }
         // how the sandbox's own network namespace is created (unshare, else bubblewrap's --unshare-net)

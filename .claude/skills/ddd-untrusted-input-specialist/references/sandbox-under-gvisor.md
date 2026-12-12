@@ -39,57 +39,41 @@ What the tool sees inside (each a network namespace of its own, never the host's
 A tool that needs TCP on 127.0.0.1 inside the sandbox does not get it on runc (LibreOffice headless conversion does
 not need it).
 
-## The three modes and how one is chosen
+## How the mode is chosen
 
-`IsolatedProcess::findSandboxNetworkNamespaceMode($isolatedSandboxSettings)` probes once per process and seccomp
-program (cached by the program's sha256), in this order:
+`IsolatedProcess::findSandboxNetworkNamespaceMode($isolatedSandboxSettings)` probes once per process and sandbox
+identity (the settings' uid / gid, else the caller's; the probe runs with that identity), in this order:
 
-1. `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE`: `unshare` (util-linux 2.37 or later: `--map-user`,
+1. `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE`: `unshare` (util-linux 2.36.1 or later: `--map-user`,
    `--map-group`) makes user + network namespace, bubblewrap nests a further user namespace and closes it with
-   `--disable-userns`. The strongest; runs on runc and on gVisor systrap / arm64 in every release tested.
-2. `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE_WITHOUT_NESTED_USER_NAMESPACE`: for a runtime that refuses
-   the nested user namespace. Field fact: gVisor release-20261102.0, platform kvm, x86_64 (k3s / containerd, www-data,
-   CapEff 0, NoNewPrivs 1) answers bubblewrap's nested `--unshare-user` with `No permissions to create new namespace`,
-   while `unshare --user --net` + bubblewrap without `--unshare-user` runs (40 at once without a failure; uid 33
-   inside, no route, only lo). There bubblewrap cannot set `--disable-userns` (it takes it only with
-   `--unshare-user`), and a further `unshare --user true` inside SUCCEEDS (`max_user_namespaces` 2147483647). So this
-   mode is chosen only with `IsolatedSandboxSettings::$seccompProgramPath` set, and only when the probe, run with that
-   very program, sees `unshare --user true` refused inside (exit 1, `unshare: unshare failed`). Without a program it
-   is never tried; with a program that lets a user namespace through it is refused. The tool's uid / gid are mapped by
-   `unshare` (the settings' `uid` / `gid`, else the caller's).
-3. `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP`: bubblewrap's own `--unshare-net` (loopback up,
-   127.0.0.1 only), where `unshare` is missing or too old. Never chosen under gVisor (`IsolatedProcess::isRunningUnderGvisor()`:
-   `/proc/version` names gVisor, e.g. `4.19.0-gvisor`, else `dmesg` starts with `Starting gVisor...` — gVisor's
-   sentry answers the kernel log itself, readable without privileges).
+   `--disable-userns`. Runs on runc and on gVisor (arm64 / systrap in every release tested; field: x86_64 / kvm,
+   release-20261102.0).
+2. `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP`: bubblewrap's own `--unshare-net` (loopback up,
+   127.0.0.1 only), where `unshare` is missing or too old. Never chosen where gVisor runs or cannot be ruled out
+   (`IsolatedProcess::isPossiblyRunningUnderGvisor()`: `/proc/version` names gVisor, e.g. `4.19.0-gvisor`;
+   `/proc/self/ns/cgroup` is missing; `dmesg` starts with `Starting gVisor...` — gVisor's sentry answers the kernel log
+   itself, readable without privileges; or neither `/proc/version` nor `dmesg` answered).
 
-A probe answers `IsolatedProcess::SANDBOX_PROBE_RUNS`, refused or transient. A mode is passed over only for a lasting refusal (`IsolatedProcess::SANDBOX_PROBE_REFUSED`: a missing tool or option,
-`Operation not permitted`, `Permission denied`, `Invalid argument`, `No permissions to create new namespace`, …,
+A probe answers `IsolatedProcess::SANDBOX_PROBE_RUNS`, refused or transient. A mode is passed over only for a lasting
+refusal (`IsolatedProcess::SANDBOX_PROBE_REFUSED`: a missing tool or option, `Operation not permitted`, `Permission
+denied`, `Invalid argument`, `No permissions to create new namespace`, …,
 `IsolatedProcess::SANDBOX_PROBE_LASTING_FAILURE_MARKERS`). A passing failure (`IsolatedProcess::SANDBOX_PROBE_TRANSIENT`:
 a time-out, a signal, `Resource temporarily unavailable`, `Cannot allocate memory`, `No space left on device`, or a
 text not recognised as lasting; `IsolatedProcess::SANDBOX_PROBE_TRANSIENT_FAILURE_MARKERS`) is probed again
 (`IsolatedProcess::SANDBOX_PROBE_ATTEMPTS`), then the choice stays open: nothing is cached, `createSandboxed()` uses
-mode 1 and fails closed if it still fails, the next call probes again. A later mode is never chosen because an earlier
-one failed by chance. The modes adapt `buildBubblewrapArguments()` option by option (values never read as options:
-`IsolatedProcess::BUBBLEWRAP_OPTION_VALUE_COUNTS`). `app:untrusted-input:check-runtime` (`process-sandbox`) names the mode of the default settings.
+mode 1 and fails closed if it still fails, the next call probes again. The fallback is never chosen because the
+preferred mode failed by chance. The `unshare` mode adapts `buildBubblewrapArguments()` option by option (values never
+read as options: `IsolatedProcess::BUBBLEWRAP_OPTION_VALUE_COUNTS`). `app:untrusted-input:check-runtime`
+(`process-sandbox`) names the mode of the default settings.
 
-### The seccomp program of mode 2
+## Field facts (x86_64, kvm, runsc release-20261102.0)
 
-It replaces `--disable-userns`, so it must refuse every way to a new user namespace (Core ships no program; it is
-specific to the architecture):
-
-- `unshare(2)` with `CLONE_NEWUSER` in its flags: `EPERM`;
-- `clone(2)` with `CLONE_NEWUSER` in its flags (the first argument on x86_64 and aarch64): `EPERM`;
-- `clone3(2)` entirely: `ENOSYS` (its flags sit in a struct a filter cannot read; glibc then falls back to `clone`,
-  which the rule above checks);
-- for the other architecture of a multi-arch host (x32, i386 on x86_64), the same or a refusal of the whole ABI.
-
-Besides, the program may deny what the deployment needs denied (the drive image's program refuses SysV IPC and
-`memfd_create`). `setns(2)` into a user namespace needs a descriptor of one the sandbox cannot see.
-
-Observed, not relied on: inside the namespace `unshare --user --map-root-user` makes, writing `0` to
-`/proc/sys/user/max_user_namespaces` makes a further `unshare --user` fail (`No space left on device`) on runc and on
-runsc release-20261102.0 / release-20261207.4 (systrap, arm64). Core does not use it: it needs root inside that
-namespace, and whether the kvm platform accepts it is unknown.
+k3s / containerd, www-data (uid 33), CapEff 0, NoNewPrivs 1, util-linux 2.38.1, bubblewrap 0.8.0:
+`unshare --user --map-current-user --net` + `bwrap --unshare-user --disable-userns --unshare-pid --unshare-ipc
+--unshare-uts --unshare-cgroup-try …` runs: a nested user namespace of its own, inside `unshare --user true` is refused
+(`No space left on device`: `--disable-userns` takes effect although `/proc/sys/user/max_user_namespaces` reads
+2147483647), no route, 40 started at once without a failure. A run without the uid mapping (`unshare` without
+`--map-user` / `--map-current-user`) fails at bubblewrap's nested user namespace; Core always maps the uid.
 
 ## Other differences under gVisor
 
@@ -107,9 +91,7 @@ namespace, and whether the kvm platform accepts it is unknown.
 The field report came from k3s/containerd, runsc release-20261102.0, platform `kvm`, x86_64. Reproduced: platform
 systrap, arm64, `runsc do` in a privileged container. Not reproduced: the kvm platform, x86_64, and a containerd
 shim. The loopback failures sit in gVisor's netstack and netlink (the same code on every platform); the error texts
-match the field report. The refused nested user namespace of the field (mode 2) did not occur locally (systrap / arm64
-allows it in every release tested): mode 2 itself ran locally with a test seccomp program (no route, `unshare --user`
-refused inside, identity mapped), its choice is covered by simulated probes.
+match the field report; the `unshare` mode was confirmed in the field (above).
 
 ## Manual reproduction
 

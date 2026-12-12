@@ -8,10 +8,11 @@ use DDD\Infrastructure\Untrusted\IsolatedProcess;
 use DDD\Infrastructure\Untrusted\IsolatedSandboxProcess;
 use DDD\Infrastructure\Untrusted\IsolatedSandboxSettings;
 use Symfony\Component\Process\ExecutableFinder;
+use Symfony\Component\Process\Process;
 
 /**
  * Builds a sandbox in a given network namespace mode (the production code picks the mode itself), so the Linux tests
- * check both modes on the same host.
+ * check both modes on the same host; exposes the probe failure classification.
  */
 class NetworkNamespaceModeIsolatedProcess extends IsolatedProcess
 {
@@ -37,21 +38,15 @@ class NetworkNamespaceModeIsolatedProcess extends IsolatedProcess
         );
     }
 
-    /** Whether a default sandbox (with the seccomp program, if given) runs in this network namespace mode here */
-    public static function isNetworkNamespaceModeAvailable(string $networkNamespaceMode, ?string $seccompProgramPath = null): bool
+    /** Whether a default sandbox runs in this network namespace mode here */
+    public static function isNetworkNamespaceModeAvailable(string $networkNamespaceMode): bool
     {
-        return static::probeSandbox($networkNamespaceMode, $seccompProgramPath);
+        return static::probeSandbox($networkNamespaceMode);
     }
 
     /** {@see IsolatedProcess::classifyProbeFailure()} of an ended process */
-    public static function classifyProbeFailureOf(\Symfony\Component\Process\Process $probeProcess, bool $userNamespaceProbe): string
+    public static function classifyProbeFailureOf(Process $probeProcess): string
     {
-        return static::classifyProbeFailure($probeProcess, $userNamespaceProbe);
-    }
-
-    /** Whether `unshare --user true` fails inside a sandbox of this mode and seccomp program */
-    public static function isUserNamespaceRefusedInSandboxOfMode(string $networkNamespaceMode, ?string $seccompProgramPath): bool
-    {
-        return static::isUserNamespaceRefusedInSandbox($networkNamespaceMode, $seccompProgramPath);
+        return static::classifyProbeFailure($probeProcess);
     }
 }
