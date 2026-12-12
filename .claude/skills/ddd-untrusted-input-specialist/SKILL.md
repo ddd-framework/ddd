@@ -146,8 +146,9 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   `HtmlMarkdownConverter::MAX_MAIN_REGION_CANDIDATES` of each kind are measured), else `body`. Title from `<title>` (at most `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS`).
 - Text stays text: every text node goes through `HtmlMarkdownConverter::escapeMarkdownText()` (backslash, backtick,
   `*`, `[`, `]`, `<`, `>`, an `&` that starts an entity, `_` at a word edge, and at the start a heading `#`, a list
-  marker or a setext / thematic line escaped), so `[x](javascript:…)`, `![…](…)`, `<https://…>` or decoded
-  `&lt;img onerror&gt;` written as text never become a link, image, autolink or raw HTML. The only links are the
+  marker or a setext / thematic line escaped), so markdown link or image syntax with a `javascript:` target, an
+  autolink `<https://…>` or a decoded `&lt;img onerror&gt;` written as text never become a link, image, autolink or
+  raw HTML. The only links are the
   page's `<a>` with an http(s) target; the only unescaped markup is the converter's own.
 - Kept: headings, paragraphs, bold / italic, inline code (a delimiter longer than any backtick run inside, CommonMark)
   and fenced `pre` (a fence longer than any backtick run inside), quotes, nested lists, tables (`|` escaped, nested tables not repeated), links. Dropped with their subtree:
