@@ -1,80 +1,64 @@
-# Knowledge check 4.3.2
+# Knowledge check 4.3.3
 
-Version: 4.3.2
-Since: v4.3.1
+Version: 4.3.3
+Since: v4.3.2
 
 ## Changelog entries
 
-- fix(untrusted): the `IsolatedProcess::createSandboxed()` sandbox runs under gVisor (runsc). Its network namespace is now created by util-linux `unshare --user --map-user --map-group --net` before bubblewrap (`IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE`; bubblewrap still nests a user namespace with `--disable-userns`): bubblewrap's own `--unshare-net` sets up loopback over netlink, which gVisor refuses on every start before runsc release-20261109.0 (`loopback: Failed RTM_NEWADDR`) and for a share of sandboxes started at once in every later release up to release-20261207.4 at least. The sandbox still has a network namespace of its own without address or route; loopback is now down on runc (before: up, 127.0.0.1 only). A tool that needs TCP on 127.0.0.1 inside the sandbox no longer gets it. Hosts install util-linux 2.36.1 or later (`--map-user`). — `ddd-untrusted-input-specialist` › SKILL.md (Processes: sandbox namespaces, "Network namespace" and "gVisor (runsc)" bullets) and `references/sandbox-under-gvisor.md` (Network namespace, what the tool sees inside, field facts)
-- bubblewrap's own network namespace (`IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP`) stays the fallback where `unshare` is missing or too old, never where gVisor runs or cannot be ruled out (`IsolatedProcess::isPossiblyRunningUnderGvisor()`). A passing failure of a probe (time-out, `EAGAIN`, `ENOMEM`, `ENOSPC`, an unknown error) is retried and never caches the fallback; the probe runs with the sandbox's uid / gid. — `ddd-untrusted-input-specialist` › SKILL.md ("Network namespace" bullet: the order, `isPossiblyRunningUnderGvisor()`, lasting vs passing probe failures) and `references/sandbox-under-gvisor.md` (How the mode is chosen)
-- `IsolatedProcess::findSandboxNetworkNamespaceMode($settings)` (probed once per process and sandbox uid / gid) and `app:untrusted-input:check-runtime` (`process-sandbox`) name the mode; `IsolatedSandboxProcess::$networkNamespaceMode`, `isNetworkNamespaceCreatedBeforeBubblewrap()`; `getNetworkNamespaceInode()` is null when `unshare` made the namespace. `buildBubblewrapArguments()` keeps its signature (an override still applies: the `unshare` mode adapts its result, `IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode()`). gVisor has no cgroup namespace: the sandbox keeps `--unshare-cgroup-try`. Skill `ddd-untrusted-input-specialist` › `references/sandbox-under-gvisor.md`. — `ddd-untrusted-input-specialist` › SKILL.md ("Network namespace" bullet: `findSandboxNetworkNamespaceMode()`, `IsolatedSandboxSettings` identity, `IsolatedSandboxProcess` members, the argument adapter; Enforcement: the `process-sandbox` detail) and `references/sandbox-under-gvisor.md` (How the mode is chosen, Other differences under gVisor)
+- fix(untrusted): `app:untrusted-input:check-runtime` and `UntrustedInputRuntimeCheckService::checkRuntime()` read each interpreter coder probe (PS, EPS, PDF, SVG, MVG, MSL, TEXT) in a PHP child process of its own (`IsolatedProcess`, `UntrustedInputRuntimeCheckService::CODER_PROBE_CHILD_CODE`). An open coder that crashes natively no longer kills the command (before: exit 139, no output): with ImageMagick 6.9.11 under Debian's default policy (refuses PS/EPS/PDF/XPS only) MSL segfaulted and TEXT aborted; both are now reported UNSAFE (`ImageMagick crashed while reading MSL (signal 11)`), MVG UNSAFE as decoded. Without a PHP CLI binary, or with no imagick in the child's PHP, the probe runs in the process as before. "Unable to set format" (the coder is not installed) now counts as refused. The coder probes run once per process like the renderer probe; `checkRuntime(probeImageMagickCodersAgain: true)` probes afresh (the command does). Nothing changes for an image with an allow-list `policy.xml`. — `ddd-untrusted-input-specialist` › SKILL.md (Enforcement › Runtime check: the child process per coder, the answer constants, the crash text, the fallback, the per-process memo and `probeImageMagickCodersAgain`) and `references/imagemagick-policy.md` (ImageMagick 6 / Debian default policy: MVG decodes, MSL and TEXT kill the process; replace it); README › Untrusted input step 3 (the coders the check fails on)
+- docs(untrusted): under gVisor release-20261102.0 the sandbox's network namespace has its own loopback up (gVisor brings it up itself; down from release-20261109.0 on, as on runc); still no route and no host access. — `ddd-untrusted-input-specialist` › SKILL.md ("Network namespace" bullet) and `references/sandbox-under-gvisor.md` (What the tool sees inside, per runtime)
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `IsolatedProcess::BUBBLEWRAP_OPTION_VALUE_COUNTS` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/references/sandbox-under-gvisor.md |
-| `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::SANDBOX_PROBE_ATTEMPTS` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::SANDBOX_PROBE_LASTING_FAILURE_MARKERS` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/references/sandbox-under-gvisor.md |
-| `IsolatedProcess::SANDBOX_PROBE_REFUSED` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::SANDBOX_PROBE_RUNS` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/references/sandbox-under-gvisor.md |
-| `IsolatedProcess::SANDBOX_PROBE_TRANSIENT` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::SANDBOX_PROBE_TRANSIENT_FAILURE_MARKERS` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/references/sandbox-under-gvisor.md |
-| `IsolatedProcess::buildBubblewrapArgumentsForNetworkNamespaceMode()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::buildNetworkNamespacePrefix()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::findSandboxNetworkNamespaceMode()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::isNetworkNamespaceCreatedBeforeBubblewrap()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::isPossiblyRunningUnderGvisor()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedSandboxProcess::$networkNamespaceMode` | src/Infrastructure/Untrusted/IsolatedSandboxProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedSandboxProcess::isNetworkNamespaceCreatedBeforeBubblewrap()` | src/Infrastructure/Untrusted/IsolatedSandboxProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_DECODED` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_IMAGICK_MISSING` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_PREFIX` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_THREW` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `UntrustedInputRuntimeCheckService::CODER_PROBE_CHILD_CODE` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `UntrustedInputRuntimeCheckService::CODER_PROBE_TIMEOUT_SECONDS` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change since v4.3.1 (commits `651f5ee`, `da4d0e2`, `44fed41`;
-  `44fed41` reverts the middle commit's extra sandbox mode). Loaded `ddd-composer-update-version` (Step 5a),
-  `ddd-standards`, `ddd-untrusted-input-specialist`; read the `## Unreleased` entry, the net diff `v4.3.1..HEAD` and
-  the docs that teach it.
-- Verified against code: `IsolatedProcess::findSandboxNetworkNamespaceMode()` probes `unshare` first, then bubblewrap's
-  `--unshare-net` (skipped when `isPossiblyRunningUnderGvisor()`), caches per sandbox uid / gid, caches nothing after a
-  passing failure (`SANDBOX_PROBE_TRANSIENT` after `SANDBOX_PROBE_ATTEMPTS`); `createSandboxed()` then falls back to the
-  `unshare` mode and fails closed. `buildNetworkNamespacePrefix()` maps the effective uid / gid (`--map-user`,
-  `--map-group`, util-linux 2.36.1). `buildBubblewrapArgumentsForNetworkNamespaceMode()` replaces `--unshare-all` by
-  ipc, pid, uts, cgroup-try and drops `--unshare-net`, keeps `--unshare-user` and `--disable-userns`, never reads an
-  option value as an option (`BUBBLEWRAP_OPTION_VALUE_COUNTS`). `IsolatedSandboxProcess::getNetworkNamespaceInode()`
-  is null in the `unshare` mode (bubblewrap reports only its own namespaces). `UntrustedInputRuntimeCheckService`
-  appends `(network namespace by <mode>)` to the `process-sandbox` detail and names `unshare` 2.36.1 and gVisor in the
-  UNAVAILABLE text. The changelog entry matches the code.
-- Changelog sharpened in this pass: the third entry now says what `check-runtime` shows (detail suffix, the
-  UNAVAILABLE text; status values unchanged). The behaviour changes for applications were already named: loopback down
-  on runc (no TCP on 127.0.0.1 inside the sandbox), util-linux 2.36.1 or later for the `unshare` mode.
-- Removed mode (`da4d0e2`, reverted by `44fed41`): no trace left of the mode without a nested user namespace, the
-  seccomp-program certification, its per-program cache, `isRunningUnderGvisor()` or `UserNamespaceRefusingSeccompProgram`
-  in code, skill, reference, changelog or tests. One leftover fixed in this pass: a test skip text said util-linux
-  2.37 (`IsolatedProcessSandboxTest::testTheSandboxPrefersANetworkNamespaceOfUnshare()`), now 2.36.1.
+- Checked by: a fresh session that did not build the change since v4.3.2 (commits `5841079`, `ef69bb5`, `cd3f0d0`).
+  Loaded `ddd-composer-update-version` (Step 5a), `ddd-standards`, `ddd-untrusted-input-specialist`; read the
+  `## Unreleased` entries, the net diff `v4.3.2..HEAD` and the docs that teach it.
+- Verified against code: `UntrustedInputRuntimeCheckService::checkCoderIsRefused()` starts one `IsolatedProcess` PHP
+  child per interpreter coder (`php -r CODER_PROBE_CHILD_CODE -- <autoload.php> <coder> <base64 body>`, stripped
+  environment, closed descriptors, `CODER_PROBE_TIMEOUT_SECONDS`, no address-space cap); a child without an answer line
+  is UNSAFE with how it ended (`signal N`, exit code above 128 read as a signal, 124 as the time limit, else the exit
+  code); `IMAGICK_MISSING` or no PHP CLI / no Composer autoloader falls back to the in-process probe; `THREW` goes
+  through the same classification as in-process (`REFUSAL_MESSAGE_PATTERN`, now with "unable to set format").
+  `checkRuntime()` memoizes the coder checks per coder in `$memoizedCoderChecksByCoder` and hands out copies; the
+  command passes `probeImageMagickCodersAgain: true`. The changelog entry matches the code.
+- Process state: `$memoizedCoderChecksByCoder` is covered by the widened entry
+  `UntrustedInputRuntimeCheckService::$*` ("probes of the host") in `config/process-state-classification.php`; a host
+  probe, not scope-bound.
+- Tests: `UntrustedInputRuntimeCoderProbeTest` (7 tests: crash by signal, abort and exit without answer, answer
+  classification, fallbacks, memo, child code, a real child reading every probe here with imagick) green;
+  `vendor/bin/phpunit` 1925 tests, 23 skipped, green; `php -l` clean. One class per file, no `private` / `final`.
 - Skills new or updated, their `description` triggers: no new skill. `ddd-untrusted-input-specialist` description
-  names "IsolatedProcess (bubblewrap sandbox, read-only root, gVisor)", so a gVisor / runsc question routes there (1017
-  characters, double-quoted, no `#`; SKILL.md 480 lines). Its Enforcement section now names the `process-sandbox`
-  detail with the mode.
-- References and READMEs updated: new `references/sandbox-under-gvisor.md` (runsc releases measured, what the tool
-  sees per runtime, how the mode is chosen, field facts, manual reproduction script
-  `tests/Infrastructure/Untrusted/Gvisor/run-sandbox-tests-under-gvisor.sh`), linked from SKILL.md. AGENTS.md › Untrusted
-  Input names `createSandboxed()` for bubblewrap only; README names `IsolatedProcess` in the helper list only: no
-  detail to correct.
+  names "the ImageMagick policy.xml and app:untrusted-input:check-runtime", so a crashing or exit-139 check-runtime
+  routes there (description at the 1024-character limit: no room for a further trigger; SKILL.md 489 lines). Its
+  Enforcement section names every new constant and the crash text.
+- References and READMEs updated: `references/imagemagick-policy.md` (ImageMagick 6 / Debian default policy, in the
+  change). In this pass: README › Untrusted input step 3 listed only PS/PDF/SVG/MVG as failing coders; now
+  PS/EPS/PDF/SVG/MVG/MSL/TEXT and a crashing coder.
 - Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no public symbol
-  renamed or removed (`$sandboxAvailable` was a protected cache). SKILL.md's "loopback only" replaced by the per-mode
-  text. A package outside Core that builds on the sandbox describes it as "no network but loopback" in a class comment;
-  that package's own docs follow its next release (not part of Core's knowledge).
-- Standards (`ddd-standards`): no token, secret, setting or env variable involved; the mode is probed, not configured.
-  No finding.
-- Verified by tests in this pass: `vendor/bin/phpunit` (1914 tests, 22 skipped, green). The Linux sandbox tests need
-  bubblewrap and are skipped on macOS; the argument, mode-choice, probe-classification and gVisor-detection tests run
-  on simulated probes everywhere.
-- Behaviour change an application checks: a sandboxed tool that used TCP on 127.0.0.1 fails on runc (loopback down);
-  hosts install util-linux 2.36.1 or later (Debian bookworm 2.38.1, Ubuntu 22.04 2.37.2); under gVisor without such an
-  `unshare` the sandbox is UNAVAILABLE rather than flaky; a health check that matches the `process-sandbox` detail text
-  sees the new suffix.
+  renamed or removed (`checkRuntime()` gained an optional parameter). Contradiction fixed in this pass: the docs commit
+  said loopback is "up under gVisor" in general, while `references/sandbox-under-gvisor.md` measured it up only on
+  release-20261102.0 and down from release-20261109.0 on; SKILL.md and the changelog entry now follow the measured
+  table. The docblocks of `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE`, `buildBubblewrapArguments()` and
+  `buildNetworkNamespacePrefix()` still say "up under gVisor" without the release (code comments, not changed in this
+  pass).
+- Standards (`ddd-standards`): no token, secret, setting or env variable involved; the probe child gets a stripped
+  environment. No finding.
+- Behaviour an application checks: a host whose image still runs the distribution's ImageMagick policy now sees
+  check-runtime end with exit 1 and UNSAFE lines (MVG decoded, MSL / TEXT crashed) instead of exit 139 without
+  output; a health check that calls `checkRuntime()` repeatedly no longer re-reads the coders (pass
+  `probeImageMagickCodersAgain: true` for a fresh probe). A child that dies for another reason before answering
+  (a fatal error loading the autoloader) is reported UNSAFE too: fail closed.
 
 ## Trigger questions
 
@@ -82,5 +66,5 @@ A session given only the skill descriptions; the skill it picked:
 
 | Question | Picked | Expected |
 |---|---|---|
-| Our converter sandbox fails under gVisor with `bwrap: loopback: Failed RTM_NEWADDR`. What changes in Core, and what does the host need? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
-| Which runsc version do we need for the bubblewrap sandbox of `IsolatedProcess::createSandboxed()`, and how does `app:untrusted-input:check-runtime` show which network namespace mode it uses? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| `php bin/console app:untrusted-input:check-runtime` segfaults with exit 139 and prints nothing in our Debian image. What is wrong and what fixes it? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| check-runtime reports `imagemagick-reads-msl`, `-mvg` and `-text` UNSAFE (`crashed while reading MSL (signal 11)`). Which policy.xml do we need for ImageMagick 6? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |

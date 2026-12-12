@@ -14,8 +14,8 @@ Notes on what applications must do after an upgrade. Every release is described 
   installed) now counts as refused. The coder probes run once per process like the renderer probe;
   `checkRuntime(probeImageMagickCodersAgain: true)` probes afresh (the command does). Nothing changes for an image
   with an allow-list `policy.xml`.
-- docs(untrusted): under gVisor the sandbox's network namespace has its own loopback up (gVisor brings it up itself);
-  still no route and no host access. "Loopback down" holds on runc only.
+- docs(untrusted): under gVisor release-20261102.0 the sandbox's network namespace has its own loopback up (gVisor
+  brings it up itself; down from release-20261109.0 on, as on runc); still no route and no host access.
 
 ## 4.3.2
 

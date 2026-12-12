@@ -353,7 +353,7 @@ $isolatedSandboxProcess->removeSandboxInfoFile();
 - **Network namespace** (`IsolatedProcess::findSandboxNetworkNamespaceMode($settings)`, probed once per process and
   sandbox uid / gid, the probe with that identity; null = no sandbox): (1) `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_UNSHARE`
   — util-linux `unshare --user --map-user=<uid> --map-group=<gid> --net` (2.36.1+, `IsolatedProcess::buildNetworkNamespacePrefix()`)
-  before bubblewrap, which nests its user namespace with `--disable-userns`; no route; loopback down on runc, up under gVisor (the new namespace's own, which gVisor brings up itself).
+  before bubblewrap, which nests its user namespace with `--disable-userns`; no route; loopback down on runc and gVisor release-20261109.0+, up under release-20261102.0 (the new namespace's own, not the host's; [references/sandbox-under-gvisor.md](references/sandbox-under-gvisor.md)).
   (2) `IsolatedProcess::SANDBOX_NETWORK_NAMESPACE_BY_BUBBLEWRAP` — bubblewrap's own `--unshare-net` (loopback up,
   127.0.0.1 only) where `unshare` is missing or too old; never where gVisor runs or cannot be ruled out
   (`IsolatedProcess::isPossiblyRunningUnderGvisor()`). A mode is passed over only for a lasting refusal
