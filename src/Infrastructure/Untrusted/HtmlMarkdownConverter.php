@@ -57,6 +57,12 @@ class HtmlMarkdownConverter
     /** @var int Candidates per main-region query (`main`, `[role=main]`, `article`) whose text is measured at most */
     public const int MAX_MAIN_REGION_CANDIDATES = 32;
 
+    /** @var int Bytes of a long text collapsed at a time while it is read up to the markdown budget */
+    protected const int WHITE_SPACE_COLLAPSE_CHUNK_BYTES = 65536;
+
+    /** @var string A fence line of the converter's markdown (after quote markers, indentation, a list marker); group 2 = the fence */
+    protected const string FENCE_LINE_PATTERN = '/^((?:\s|>|-\s|\d{1,9}\.\s)*)(`{3,})$/';
+
     /** @var string[] Elements whose whole subtree is dropped */
     public const array SKIPPED_ELEMENTS = [
         'script', 'style', 'noscript', 'template', 'svg', 'math', 'canvas', 'iframe', 'frame', 'frameset', 'object',
@@ -314,7 +320,8 @@ class HtmlMarkdownConverter
         HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget
     ): string {
         if ($domNode instanceof DOMText) {
-            $text = (string)preg_replace('/\s+/u', ' ', $domNode->data);
+            // no more of a long text is read than the budget can still take
+            $text = static::collapseWhiteSpaceUpTo($domNode->data, $htmlMarkdownOutputBudget->findPieceCharacterLimit());
             // white space between tags collapses away later: only text with content is charged
             if (trim($text) === '') {
                 return $text;
@@ -332,8 +339,13 @@ class HtmlMarkdownConverter
             return '';
         }
         if ($nestingDepth > static::MAX_NESTING_DEPTH) {
-            $deepText = static::escapeMarkdownText(static::collapseInline(static::findVisibleText($domNode)));
-            $htmlMarkdownOutputBudget->chargeMarkdown($deepText);
+            $deepText = static::escapeMarkdownText(static::collapseInline(
+                static::findVisibleText($domNode, $htmlMarkdownOutputBudget->findPieceCharacterLimit(), true)
+            ));
+            if ($deepText === '') {
+                return '';
+            }
+            $htmlMarkdownOutputBudget->chargeCharacters(mb_strlen($deepText) + 2);
             return ' ' . $deepText . ' ';
         }
         switch ($tagName) {
@@ -344,21 +356,26 @@ class HtmlMarkdownConverter
             case 'h5':
             case 'h6':
                 $headingText = static::collapseInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget));
-                return $headingText === '' ? '' : "\n\n" . str_repeat('#', (int)substr($tagName, 1)) . ' ' . $headingText . "\n\n";
+                if ($headingText === '') {
+                    return '';
+                }
+                $htmlMarkdownOutputBudget->chargeCharacters((int)substr($tagName, 1) + 3);
+                return "\n\n" . str_repeat('#', (int)substr($tagName, 1)) . ' ' . $headingText . "\n\n";
             case 'br':
+                // markup without text is charged too: a page of empty breaks or rules ends at the cap like any other
+                $htmlMarkdownOutputBudget->chargeCharacters(1);
                 return "\n";
             case 'hr':
+                $htmlMarkdownOutputBudget->chargeCharacters(5);
                 return "\n\n---\n\n";
             case 'strong':
             case 'b':
-                return static::wrapInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget), '**');
+                return static::wrapInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget), '**', $htmlMarkdownOutputBudget);
             case 'em':
             case 'i':
-                return static::wrapInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget), '*');
+                return static::wrapInline(static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget), '*', $htmlMarkdownOutputBudget);
             case 'code':
-                $codeText = static::findVisibleText($domNode);
-                $htmlMarkdownOutputBudget->chargeMarkdown($codeText);
-                return static::wrapCodeSpan($codeText);
+                return static::convertCode($domNode, $htmlMarkdownOutputBudget);
             case 'pre':
                 return static::convertPreformatted($domNode, $htmlMarkdownOutputBudget);
             case 'blockquote':
@@ -372,23 +389,59 @@ class HtmlMarkdownConverter
             case 'ol':
                 return static::convertList($domNode, $baseUrl, $listDepth, $nestingDepth, $tagName === 'ol', $htmlMarkdownOutputBudget);
             case 'li':
-                $htmlMarkdownOutputBudget->chargeCharacters(2 * $listDepth);
-                return "\n" . str_repeat('  ', $listDepth) . '- ' . trim(static::convertChildren($domNode, $baseUrl, $listDepth + 1, $nestingDepth, $htmlMarkdownOutputBudget)) . "\n";
+                $itemText = static::moveLeadingFenceOffMarkerLine(trim(static::convertChildren($domNode, $baseUrl, $listDepth + 1, $nestingDepth, $htmlMarkdownOutputBudget)));
+                if ($itemText === '') {
+                    return '';
+                }
+                $htmlMarkdownOutputBudget->chargeCharacters(2 * $listDepth + 4);
+                return "\n" . str_repeat('  ', $listDepth) . '- ' . $itemText . "\n";
             case 'table':
                 return static::convertTable($domNode, $baseUrl, $nestingDepth, $htmlMarkdownOutputBudget);
             default:
                 $childrenMarkdown = static::convertChildren($domNode, $baseUrl, $listDepth, $nestingDepth, $htmlMarkdownOutputBudget);
-                return in_array($tagName, static::BLOCK_ELEMENTS, true) ? "\n\n" . $childrenMarkdown . "\n\n" : $childrenMarkdown;
+                if (!in_array($tagName, static::BLOCK_ELEMENTS, true)) {
+                    return $childrenMarkdown;
+                }
+                // an empty block adds nothing (its blank lines would collapse anyway); a block with text pays its break
+                if (trim($childrenMarkdown) === '') {
+                    return '';
+                }
+                $htmlMarkdownOutputBudget->chargeCharacters(2);
+                return "\n\n" . $childrenMarkdown . "\n\n";
         }
+    }
+
+    /**
+     * Inline code, read only up to the budget (the delimiter search never runs over more than the cap) and shortened
+     * until the whole span fits what the budget has left: a code span is never cut by the markdown cap, whose cut
+     * would let its content be read as markdown.
+     */
+    protected static function convertCode(DOMElement $codeElement, HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget): string
+    {
+        $codeText = static::collapseInline(static::findVisibleText($codeElement, $htmlMarkdownOutputBudget->findPieceCharacterLimit(), true));
+        $codeSpan = static::wrapCodeSpan($codeText);
+        $remainingCharacters = max(0, $htmlMarkdownOutputBudget->remainingCharacters);
+        $isShortened = false;
+        while ($codeSpan !== '' && mb_strlen($codeSpan) > $remainingCharacters) {
+            $codeText = rtrim(mb_substr($codeText, 0, max(0, mb_strlen($codeText) - (mb_strlen($codeSpan) - $remainingCharacters))));
+            $codeSpan = static::wrapCodeSpan($codeText);
+            $isShortened = true;
+        }
+        $htmlMarkdownOutputBudget->chargeMarkdown($codeSpan);
+        if ($isShortened) {
+            // the rest of the code is left out: the budget is spent
+            $htmlMarkdownOutputBudget->chargeCharacters(max(0, $htmlMarkdownOutputBudget->remainingCharacters) + 1);
+        }
+        return $codeSpan;
     }
 
     protected static function convertPreformatted(DOMElement $preElement, HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget): string
     {
-        $preformattedText = trim(static::findVisibleText($preElement), "\n");
+        $preformattedText = trim(static::findVisibleText($preElement, $htmlMarkdownOutputBudget->findPieceCharacterLimit(), false), "\n");
         if (trim($preformattedText) === '') {
             return '';
         }
-        $htmlMarkdownOutputBudget->chargeMarkdown($preformattedText);
+        $htmlMarkdownOutputBudget->chargeCharacters(mb_strlen($preformattedText) + 10);
         // a fence longer than any backtick run inside, so the content cannot close it
         preg_match_all('/`+/', $preformattedText, $backtickRunMatches);
         $longestBacktickRun = max([0, ...array_map('strlen', $backtickRunMatches[0])]);
@@ -412,8 +465,13 @@ class HtmlMarkdownConverter
             return $linkText;
         }
         $escapedUrl = str_replace([' ', '(', ')', '<', '>', '"', '`'], ['%20', '%28', '%29', '%3C', '%3E', '%22', '%60'], $absoluteUrl);
+        // a link that no longer fits keeps its text: the markdown cap would otherwise cut it off with its text
+        $linkFits = !$htmlMarkdownOutputBudget->isExhausted() && $htmlMarkdownOutputBudget->remainingCharacters >= strlen($escapedUrl) + 4;
         // a short relative href becomes a long absolute target: the target is charged, not the href
         $htmlMarkdownOutputBudget->chargeCharacters(strlen($escapedUrl) + 4);
+        if (!$linkFits) {
+            return $linkText;
+        }
         // the link text is converted markdown whose text is escaped already: no `]` of the page closes the link early
         return '[' . $linkText . '](' . $escapedUrl . ')';
     }
@@ -446,6 +504,7 @@ class HtmlMarkdownConverter
             if ($itemText === '') {
                 continue;
             }
+            $itemText = static::moveLeadingFenceOffMarkerLine($itemText);
             $itemNumber++;
             $marker = $isOrdered ? $itemNumber . '.' : '-';
             // the marker and the indent of every line of the item (a nested list is indented again at each level)
@@ -453,6 +512,18 @@ class HtmlMarkdownConverter
             $markdown .= str_repeat('  ', $listDepth) . $marker . ' ' . str_replace("\n", "\n" . str_repeat('  ', $listDepth + 1), $itemText) . "\n";
         }
         return $listDepth === 0 ? "\n" . $markdown . "\n" : $markdown;
+    }
+
+    /**
+     * An item that starts with a fenced code block gets it on the line after its marker. The item's further lines lose
+     * their indentation when the markdown is normalised: a fence opened on the marker line would end with the item
+     * after its first line, and the rest of the code would be read as markdown (a `[x](javascript:…)` in a `<pre>`
+     * becoming a link). Below the marker the whole block stands outside the list, still code.
+     */
+    protected static function moveLeadingFenceOffMarkerLine(string $itemText): string
+    {
+        $firstLine = explode("\n", $itemText, 2)[0];
+        return preg_match(static::FENCE_LINE_PATTERN, $firstLine) === 1 ? "\n" . $itemText : $itemText;
     }
 
     protected static function convertTable(DOMElement $tableElement, string $baseUrl, int $nestingDepth, HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget): string
@@ -523,26 +594,38 @@ class HtmlMarkdownConverter
 
     /**
      * The text of an element without the text of skipped or hidden descendants (walked without recursion: a deeply
-     * nested subtree costs no stack).
+     * nested subtree costs no stack), at most $maxCharacters characters of it: the walk stops there.
+     *
+     * @param DOMElement $domElement
+     * @param int $maxCharacters
+     * @param bool $collapsesWhiteSpace white space runs become one space while reading (inline code, deep text), so
+     *                                  white space cannot use up the characters read
+     * @return string
      */
-    protected static function findVisibleText(DOMElement $domElement): string
+    protected static function findVisibleText(DOMElement $domElement, int $maxCharacters, bool $collapsesWhiteSpace): string
     {
         $visibleText = '';
-        $pendingNodes = [$domElement];
-        while ($pendingNodes !== []) {
-            $pendingNode = array_pop($pendingNodes);
-            if ($pendingNode instanceof DOMText) {
-                $visibleText .= $pendingNode->data;
-                continue;
-            }
-            if (!$pendingNode instanceof DOMElement
-                || ($pendingNode !== $domElement && (in_array(strtolower($pendingNode->tagName), static::SKIPPED_ELEMENTS, true) || static::isHidden($pendingNode)))
+        $visibleCharacterCount = 0;
+        // walked by sibling and parent pointers: neither a deep nor a wide subtree costs stack or a list of its nodes
+        $currentNode = $domElement->firstChild;
+        while ($currentNode !== null && $visibleCharacterCount < $maxCharacters) {
+            if ($currentNode instanceof DOMText) {
+                $remainingCharacterCount = $maxCharacters - $visibleCharacterCount;
+                $textPiece = $collapsesWhiteSpace
+                    ? static::collapseWhiteSpaceUpTo($currentNode->data, $remainingCharacterCount)
+                    : mb_substr($currentNode->data, 0, $remainingCharacterCount);
+                $visibleText .= $textPiece;
+                $visibleCharacterCount += mb_strlen($textPiece);
+            } elseif ($currentNode instanceof DOMElement && $currentNode->firstChild !== null
+                && !in_array(strtolower($currentNode->tagName), static::SKIPPED_ELEMENTS, true) && !static::isHidden($currentNode)
             ) {
+                $currentNode = $currentNode->firstChild;
                 continue;
             }
-            for ($childNode = $pendingNode->lastChild; $childNode !== null; $childNode = $childNode->previousSibling) {
-                $pendingNodes[] = $childNode;
+            while ($currentNode !== null && $currentNode !== $domElement && $currentNode->nextSibling === null) {
+                $currentNode = $currentNode->parentNode;
             }
+            $currentNode = $currentNode === null || $currentNode === $domElement ? null : $currentNode->nextSibling;
         }
         return $visibleText;
     }
@@ -550,10 +633,189 @@ class HtmlMarkdownConverter
     protected static function applyMarkdownCap(HtmlMarkdown $htmlMarkdown, string $markdown, int $maxMarkdownCharacters): void
     {
         if (mb_strlen($markdown) > $maxMarkdownCharacters) {
-            $markdown = rtrim(mb_substr($markdown, 0, max(0, $maxMarkdownCharacters)));
+            $markdown = static::truncateMarkdownAtBalancedBoundary($markdown, max(0, $maxMarkdownCharacters));
             $htmlMarkdown->isTruncated = true;
         }
         $htmlMarkdown->markdown = $markdown;
+    }
+
+    /**
+     * The converter's markdown cut to at most $maxCharacters without cutting a construct in half: the cut never lies
+     * inside a code span, a link (text or target), an emphasis or an escape (a dangling backslash), so the rest of a
+     * cut code span can never be read as markdown (a `[x](javascript:…)` that was code becomes no link). A cut fenced
+     * code block is closed. Relies on the converter's own output: every inline construct sits on one line, text is
+     * escaped, the only unescaped `[`, `]`, `*` and backticks are its own markup.
+     *
+     * @param string $markdown
+     * @param int $maxCharacters
+     * @return string
+     */
+    protected static function truncateMarkdownAtBalancedBoundary(string $markdown, int $maxCharacters): string
+    {
+        if (mb_strlen($markdown) <= $maxCharacters) {
+            return $markdown;
+        }
+        $cutMarkdown = mb_substr($markdown, 0, max(0, $maxCharacters));
+        $closingFenceLine = static::findClosingLineOfOpenFence($cutMarkdown);
+        if ($closingFenceLine === null) {
+            // outside a fenced code block every construct sits on one line: only the last line can hold a cut one
+            $lastLineStart = strrpos($cutMarkdown, "\n");
+            $lastLineStart = $lastLineStart === false ? 0 : $lastLineStart + 1;
+            $lastLine = substr($cutMarkdown, $lastLineStart);
+            return rtrim(substr($cutMarkdown, 0, $lastLineStart) . substr($lastLine, 0, static::findBalancedPrefixLengthOfLine($lastLine)));
+        }
+        // inside a fenced code block the cut line is code; the closing fence must fit under the cap too
+        $shorterMaxCharacters = $maxCharacters - mb_strlen($closingFenceLine) - 1;
+        if ($shorterMaxCharacters <= 0) {
+            return '';
+        }
+        $shorterCutMarkdown = mb_substr($markdown, 0, $shorterMaxCharacters);
+        if (static::findClosingLineOfOpenFence($shorterCutMarkdown) !== $closingFenceLine) {
+            // the shorter cut lies before this block
+            return static::truncateMarkdownAtBalancedBoundary($markdown, $shorterMaxCharacters);
+        }
+        $codeLines = explode("\n", $shorterCutMarkdown);
+        if (preg_match(static::FENCE_LINE_PATTERN, (string)end($codeLines)) === 1) {
+            // a closing fence cut short
+            array_pop($codeLines);
+        }
+        return rtrim(implode("\n", $codeLines)) . "\n" . $closingFenceLine;
+    }
+
+    /**
+     * The line that closes the fenced code block the converter's markdown ends inside of (the fence with the
+     * opener's quote markers and indentation, not its list marker); null when it ends outside any.
+     *
+     * @param string $markdown
+     * @return string|null
+     */
+    protected static function findClosingLineOfOpenFence(string $markdown): ?string
+    {
+        $openFence = null;
+        $openFencePrefix = '';
+        foreach (explode("\n", $markdown) as $line) {
+            if (preg_match(static::FENCE_LINE_PATTERN, $line, $fenceMatches) !== 1) {
+                continue;
+            }
+            if ($openFence === null) {
+                $openFence = $fenceMatches[2];
+                $openFencePrefix = (string)preg_replace('/[^\s>]/', ' ', $fenceMatches[1]);
+            } elseif (strlen($fenceMatches[2]) >= strlen($openFence)) {
+                // content never holds a backtick run as long as its fence
+                $openFence = null;
+            }
+        }
+        return $openFence === null ? null : $openFencePrefix . $openFence;
+    }
+
+    /**
+     * The length in bytes of the longest start of one line of the converter's markdown that holds only whole
+     * constructs: no open code span, link or emphasis, no dangling backslash.
+     *
+     * @param string $line
+     * @return int
+     */
+    protected static function findBalancedPrefixLengthOfLine(string $line): int
+    {
+        $lineLength = strlen($line);
+        $position = 0;
+        $balancedPosition = 0;
+        $openLinkCount = 0;
+        $emphasisDepth = 0;
+        while ($position < $lineLength) {
+            $character = $line[$position];
+            if ($character === '\\') {
+                if ($position + 1 >= $lineLength) {
+                    // a backslash whose character was cut off
+                    break;
+                }
+                $position += 2;
+            } elseif ($character === '`') {
+                $openingRunLength = strspn($line, '`', $position);
+                $closingRunPosition = static::findBacktickRunOfLength($line, $position + $openingRunLength, $openingRunLength);
+                if ($closingRunPosition === null) {
+                    // a code span whose end was cut off: its content would be read as markdown
+                    break;
+                }
+                $position = $closingRunPosition + $openingRunLength;
+            } elseif ($character === '[') {
+                $openLinkCount++;
+                $position++;
+            } elseif ($character === ']' && $openLinkCount > 0) {
+                $closingParenthesisPosition = ($line[$position + 1] ?? '') === '(' ? strpos($line, ')', $position + 2) : false;
+                if ($closingParenthesisPosition === false) {
+                    // a link whose target was cut off
+                    break;
+                }
+                $openLinkCount--;
+                $position = $closingParenthesisPosition + 1;
+            } elseif ($character === '*') {
+                $markerRunLength = strspn($line, '*', $position);
+                $followingCharacter = $line[$position + $markerRunLength] ?? '';
+                // the converter's emphasis: an opener precedes its text, a closer ends it (then a space, `]` or the line end)
+                $emphasisDepth += in_array($followingCharacter, ['', ' ', ']'], true) ? -$markerRunLength : $markerRunLength;
+                if ($emphasisDepth < 0) {
+                    break;
+                }
+                $position += $markerRunLength;
+            } else {
+                $position++;
+            }
+            if ($openLinkCount === 0 && $emphasisDepth === 0) {
+                $balancedPosition = $position;
+            }
+        }
+        return $balancedPosition;
+    }
+
+    /**
+     * The position of the next run of exactly $runLength backticks at or after $offset (CommonMark closes a code span
+     * only with a run of its opener's length); null when there is none.
+     */
+    protected static function findBacktickRunOfLength(string $line, int $offset, int $runLength): ?int
+    {
+        $lineLength = strlen($line);
+        while ($offset < $lineLength) {
+            $runPosition = strpos($line, '`', $offset);
+            if ($runPosition === false) {
+                return null;
+            }
+            $foundRunLength = strspn($line, '`', $runPosition);
+            if ($foundRunLength === $runLength) {
+                return $runPosition;
+            }
+            $offset = $runPosition + $foundRunLength;
+        }
+        return null;
+    }
+
+    /**
+     * White space runs of foreign text as one space, read only until the result holds more than $maxCharacters
+     * characters (it is cut there): a long text costs no more than the characters it may still bring in.
+     *
+     * @param string $text valid UTF-8
+     * @param int $maxCharacters
+     * @return string
+     */
+    protected static function collapseWhiteSpaceUpTo(string $text, int $maxCharacters): string
+    {
+        $textLength = strlen($text);
+        if ($textLength <= static::WHITE_SPACE_COLLAPSE_CHUNK_BYTES) {
+            return mb_substr((string)preg_replace('/\s+/u', ' ', $text), 0, $maxCharacters);
+        }
+        $collapsedText = '';
+        $offset = 0;
+        while ($offset < $textLength && mb_strlen($collapsedText) <= $maxCharacters) {
+            $chunkEnd = min($textLength, $offset + static::WHITE_SPACE_COLLAPSE_CHUNK_BYTES);
+            // never inside a UTF-8 sequence
+            while ($chunkEnd < $textLength && (ord($text[$chunkEnd]) & 0xC0) === 0x80) {
+                $chunkEnd++;
+            }
+            $collapsedText .= (string)preg_replace('/\s+/u', ' ', substr($text, $offset, $chunkEnd - $offset));
+            $offset = $chunkEnd;
+        }
+        // a white space run across two chunks
+        return mb_substr((string)preg_replace('/\s+/u', ' ', $collapsedText), 0, $maxCharacters);
     }
 
     /**
@@ -572,10 +834,18 @@ class HtmlMarkdownConverter
         return $delimiter . $padding . $collapsedCode . $padding . $delimiter . ' ';
     }
 
-    protected static function wrapInline(string $text, string $marker): string
+    protected static function wrapInline(string $text, string $marker, HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget): string
     {
         $collapsedText = static::collapseInline($text);
-        return $collapsedText === '' ? '' : $marker . $collapsedText . $marker . ' ';
+        if ($collapsedText === '') {
+            return '';
+        }
+        // text cut by the budget keeps its words without the emphasis the markdown cap would cut in half
+        if ($htmlMarkdownOutputBudget->isExhausted()) {
+            return $collapsedText . ' ';
+        }
+        $htmlMarkdownOutputBudget->chargeCharacters(2 * strlen($marker) + 1);
+        return $marker . $collapsedText . $marker . ' ';
     }
 
     protected static function collapseInline(string $text): string

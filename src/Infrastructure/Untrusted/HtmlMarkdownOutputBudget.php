@@ -48,6 +48,17 @@ class HtmlMarkdownOutputBudget
     }
 
     /**
+     * The characters a piece of text may still bring in before it is converted: one more than the budget has left, so
+     * a piece cut to it spends the budget (and marks the result truncated) without building more than that.
+     *
+     * @return int
+     */
+    public function findPieceCharacterLimit(): int
+    {
+        return max(0, $this->remainingCharacters) + 1;
+    }
+
+    /**
      * @return bool the budget is spent: the walk produces nothing more
      */
     public function isExhausted(): bool

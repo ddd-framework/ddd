@@ -218,6 +218,113 @@ class HtmlMarkdownConverterTest extends TestCase
         $this->assertLessThan(24 * 1024 * 1024, memory_get_peak_usage() - $memoryBefore);
     }
 
+    public function testTheMarkdownCapNeverCutsAConstructInHalf(): void
+    {
+        $htmlPages = [
+            // the rest of a cut code span would be read as markdown: a live javascript: link
+            'code span' => '<body><p>Intro text <code>[x](javascript:alert(1))</code> after</p></body>',
+            'long code delimiter' => '<body><p>Intro <code>``[v](javascript:alert(5))``</code> after</p></body>',
+            'link text' => '<body><p>See <a href="https://example.com/a">text with [y](javascript:alert(2)) <code>[c](javascript:c)</code></a> end</p></body>',
+            'escapes and emphasis' => '<body><p>back\\slash [z](javascript:alert(3)) <b>bold <code>[w](javascript:alert(4))</code></b> <i>it</i> &lt;img&gt;</p></body>',
+            'fenced code in lists and quotes' => '<body><ol><li><pre>[u](javascript:alert(6))' . "\n" . '[t](javascript:alert(7))</pre></li></ol>'
+                . '<blockquote><pre>[q](javascript:q)' . "\n" . '[r](javascript:r)</pre></blockquote><p>tail</p></body>',
+        ];
+        foreach ($htmlPages as $pageName => $html) {
+            $fullMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/')->markdown;
+            for ($maxMarkdownCharacters = 0; $maxMarkdownCharacters <= mb_strlen($fullMarkdown) + 1; $maxMarkdownCharacters++) {
+                $markdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/', maxMarkdownCharacters: $maxMarkdownCharacters)->markdown;
+                $caseName = $pageName . ' cut at ' . $maxMarkdownCharacters . ': ' . json_encode($markdown);
+                $this->assertLessThanOrEqual($maxMarkdownCharacters, mb_strlen($markdown), $caseName);
+                $this->assertTrue(mb_check_encoding($markdown, 'UTF-8'), $caseName);
+                foreach ($this->findLinkTargetsOfMarkdown($markdown) as $linkTarget) {
+                    $this->assertMatchesRegularExpression('#^https?://#', $linkTarget, $caseName);
+                }
+                // a fence opened on a list marker line would end with the item, its code read as markdown
+                $this->assertDoesNotMatchRegularExpression('/^\s*(?:-|\d+\.) +`{3,}/m', $markdown, $caseName);
+            }
+        }
+    }
+
+    public function testWorkStopsWithTheMarkdownBudget(): void
+    {
+        $htmlPages = [
+            'long code with backticks' => '<body><code>' . str_repeat('x`', 600000) . '</code></body>',
+            'many rules' => '<body>' . str_repeat('<hr>', 200000) . '</body>',
+            'many breaks' => '<body>' . str_repeat('<br>', 200000) . '</body>',
+            'many empty paragraphs' => '<body>' . str_repeat('<p></p>', 200000) . '</body>',
+            'many empty items' => '<body>' . str_repeat('<li></li>', 200000) . '</body>',
+            'long text' => '<body><p>' . str_repeat('a* ', 400000) . '</p></body>',
+            'wide subtree below the walked depth' => '<body>' . str_repeat('<span>', HtmlMarkdownConverter::MAX_NESTING_DEPTH + 4) . str_repeat('<i></i>', 200000) . '</body>',
+        ];
+        foreach ($htmlPages as $pageName => $html) {
+            gc_collect_cycles();
+            memory_reset_peak_usage();
+            $memoryBefore = memory_get_usage();
+            $htmlMarkdown = HtmlMarkdownConverter::convertHtmlToMarkdown($html, 'https://example.com/', maxMarkdownCharacters: 100);
+            $peakGrowthBytes = memory_get_peak_usage() - $memoryBefore;
+
+            $this->assertLessThanOrEqual(100, mb_strlen($htmlMarkdown->markdown), $pageName);
+            // the input copies before parsing aside, nothing is built beyond the cap
+            $this->assertLessThan(12 * 1024 * 1024, $peakGrowthBytes, $pageName . ': ' . round($peakGrowthBytes / 1048576, 1) . ' MB');
+        }
+    }
+
+    /**
+     * The link and image targets a CommonMark reader finds in the markdown (a simplified reader: escapes, code spans
+     * as CommonMark pairs them, fenced code blocks), and every raw HTML or autolink start as `<…`.
+     *
+     * @param string $markdown
+     * @return string[]
+     */
+    protected function findLinkTargetsOfMarkdown(string $markdown): array
+    {
+        $proseText = '';
+        $openFenceLength = 0;
+        foreach (explode("\n", $markdown) as $line) {
+            if (preg_match('/^[\s>]*(`{3,})\s*$/', $line, $fenceMatches) === 1) {
+                if ($openFenceLength === 0) {
+                    $openFenceLength = strlen($fenceMatches[1]);
+                    continue;
+                }
+                if (strlen($fenceMatches[1]) >= $openFenceLength) {
+                    $openFenceLength = 0;
+                    continue;
+                }
+            }
+            $proseText .= $openFenceLength === 0 ? $line . "\n" : "\n";
+        }
+        $linkTargets = [];
+        $textLength = strlen($proseText);
+        $position = 0;
+        while ($position < $textLength) {
+            $character = $proseText[$position];
+            if ($character === '\\') {
+                $position += 2;
+                continue;
+            }
+            if ($character === '`') {
+                $runLength = strspn($proseText, '`', $position);
+                // CommonMark: the next run of the same length closes the span (within the paragraph); none = literal
+                $paragraphEnd = strpos($proseText, "\n\n", $position);
+                $searchedText = substr($proseText, $position + $runLength, $paragraphEnd === false ? null : $paragraphEnd - $position - $runLength);
+                if (preg_match('/(?<!`)`{' . $runLength . '}(?!`)/', $searchedText, $closingMatches, PREG_OFFSET_CAPTURE) === 1) {
+                    $position += $runLength + $closingMatches[0][1] + $runLength;
+                } else {
+                    $position += $runLength;
+                }
+                continue;
+            }
+            if ($character === ']' && ($proseText[$position + 1] ?? '') === '(') {
+                preg_match('/[^)\s]*/', $proseText, $targetMatches, 0, $position + 2);
+                $linkTargets[] = $targetMatches[0];
+            } elseif ($character === '<' && preg_match('#[a-z/!?]#i', $proseText[$position + 1] ?? '') === 1) {
+                $linkTargets[] = '<' . substr($proseText, $position + 1, 20);
+            }
+            $position++;
+        }
+        return $linkTargets;
+    }
+
     public function testTheCharsetIsHonoured(): void
     {
         $latin1Html = "<html><head><title>Gr\xFC\xDFe</title></head><body><p>K\xE4se</p></body></html>";

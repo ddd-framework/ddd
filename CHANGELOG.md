@@ -45,6 +45,11 @@ Notes on what applications must do after an upgrade. Every release is described 
   code a delimiter longer than any backtick run inside. Before, `<p>[click](javascript:alert(1))</p>` came out as a
   markdown link, a backtick in `<code>` closed the code span, and `&lt;img onerror&gt;` became raw HTML: the "http(s)
   links only" guarantee did not hold. Host steps: none; text with markdown characters now carries backslashes.
+- fix(untrusted, security): the markdown cap of `HtmlMarkdownConverter` never cuts a construct in half (no open code
+  span, link, emphasis or dangling backslash; a cut fenced block is closed), a list item that starts with a fenced
+  block gets it below its marker, and markup without text (rules, breaks, emphasis markers, block breaks) is charged.
+  Before, a cap inside `<code>[x](javascript:…)</code>` left a live `javascript:` link, so did a `<pre>` opening a list
+  item, and a 1.2 MB `<code>` or 200 000 `<hr>` peaked at 50 to 60 MB with a cap of 100 (now under 5 MB). Host steps: none.
 - feat(database): `EntityManagerFactory::requireActiveScopeForProcess()` requires an active scope for every database
   access of the rest of the process, whatever `Base.Database.requireActiveScope` says (a multi-tenant process decides
   at boot, e.g. when its tenant file is present); one way, nothing switches it off. `isActiveScopeRequired()` answers
