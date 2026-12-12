@@ -145,10 +145,16 @@ $followMetaRefresh)` (container service) answers a `GuardedHttpFetchResult`; it 
 HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `GuardedHttpFetchResult`, with its
 `finalUrl` and `charset`) into markdown a model reads:
 
-- Parsed only through `SafeXml::loadHtml()`; a leading DOCTYPE (internal subset included) is dropped first, entities
-  are never expanded (`&secret;` stays text), comments and processing instructions vanish.
+- Tokenized once by the converter, the way an HTML5 tokenizer reads a page, and handed to `SafeXml::loadHtml()` as
+  plain tags and text only: comments (`<!--` … `-->`), DOCTYPEs (internal subset included), `<![CDATA[`, processing
+  instructions, `<meta>` and the raw text of `HtmlMarkdownConverter::DROPPED_RAW_TEXT_ELEMENTS` (script, style,
+  textarea, iframe, noembed, noframes) never reach the parser; `<title>` and `<xmp>` content is text. So what the caps
+  count is exactly what the parser sees, whatever its own lexing (before, `<!-- <x a=" -->` hid every later attribute
+  from the count: 208 s, 203 MB). Entities are never expanded (`&secret;` stays text).
 - Charset: the given one (the server's), else a `<meta charset>` in the first
-  `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES` (`HtmlMarkdownConverter::findDeclaredCharsetOfHtml()`), else UTF-8.
+  `HtmlMarkdownConverter::CHARSET_PRESCAN_BYTES` (`HtmlMarkdownConverter::findDeclaredCharsetOfHtml()`, a forward scan),
+  else UTF-8; the parser then reads the converted UTF-8 and ignores every declaration (`<meta>` dropped,
+  `SafeXml::HTML_PARSE_IGNORE_ENCODING`), also one written with entities (`charset="&#117;tf-7"`).
   Only text encodings are decoded (`HtmlMarkdownConverter::TEXT_CHARSETS`: UTF-8, ISO-8859-x, Windows-1251/1252/1254,
   KOI8, Shift_JIS, EUC-JP, ISO-2022-JP, EUC-KR, GBK, GB18030, Big5); any other name (UTF-7, BASE64, HTML-ENTITIES,
   UUENCODE, Quoted-Printable, UTF-16, unknown) reads as UTF-8, so a declaration cannot turn text into markup. Invalid
@@ -158,10 +164,14 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   `HtmlMarkdownConverter::MAX_MAIN_REGION_CANDIDATES` of each kind are measured), else `body`.
 - **Safe by construction.** All of the page's text, inline `<code>` included, is escaped text
   (`HtmlMarkdownConverter::escapeMarkdownText()`): every ASCII punctuation markdown reads as syntax anywhere in a line
-  (backslash, backtick, `*`, `_`, `[`, `]`, `(`, `)`, `<`, `>`, `!`, `|`, `~`, `&`) is escaped everywhere, and a line
-  that would open a block (`#`, `-`, `+`, `=`, `1.`) gets its first character escaped after the paragraph is put
-  together — so text split over several nodes (`<span>~</span><span>~</span>…`) cannot join into a fence, a table,
-  a code span or a link. The only markup is the converter's own: emphasis (with a space before and after), links,
+  (backslash, backtick, `*`, `_`, `[`, `]`, `(`, `)`, `!`, `|`, `~`, `$`) is backslash-escaped everywhere; `<`, `>`
+  and `&` are the entities `&lt;`, `&gt;`, `&amp;` (a GFM autolink runs up to the next `<` and swallowed the backslash
+  of `\<`: raw HTML and a `javascript:` link in cmark-gfm and pandoc); the triggers of GFM autolinks are broken by
+  entities across the nodes of a line (`www&#46;`, `ftp&#58;//` — every `scheme://` but exactly `http` / `https` —,
+  `@&#8203;` before anything but white space, `HtmlMarkdownConverter::AUTOLINK_BREAKING_AT_SIGN`), so no `www.`,
+  `ftp:`, `mailto:` or `xmpp:` link comes out of text; and a line that would open a block (`#`, `-`, `+`, `=`, `1.`,
+  `:-` of a table delimiter row) gets its first character escaped after the paragraph is put together — so text split
+  over several nodes (`<span>~</span><span>~</span>…`) cannot join into a fence, a table, a code span or a link. The only markup is the converter's own: emphasis (with a space before and after), links,
   headings, list and quote markers, tables, `***` rules and fences. Every block stands on its own lines with a blank
   line before and after it, inside lists and quotes too (every line of a block carries the container's marker or
   indentation, so a table never takes the next line as a row and fenced code never leaves its item).
@@ -178,16 +188,20 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   or controls and targets over `HtmlMarkdownConverter::MAX_LINK_URL_CHARACTERS` keep their text (escaped) without a
   link. The target percent-encodes every byte outside the URL characters (`A-Z a-z 0-9 - . _ ~ : / ? # [ ] @ ! $ & *
   + , ; = %`): no space, backslash, parenthesis, pipe, quote, backtick, brace, `<`, `>` or non-ASCII byte, so it can
-  neither end early nor run into what follows. A `!` before a link is escaped text: no link becomes an image.
+  neither end early nor run into what follows; `&` is written `&amp;`, so a renderer, which decodes entities in a
+  target, gets the page's URL back (`&#64;` of the page never becomes an `@` that changes the host). A `!` before a
+  link is escaped text: no link becomes an image.
 - Title (`HtmlMarkdown::$title`): one line of escaped markdown text like the page's text, at most
   `HtmlMarkdownConverter::MAX_TITLE_CHARACTERS` characters before escaping: safe to put into markdown (`# {title}`),
-  and a consumer that shows it as plain text shows the backslashes.
+  and a consumer that shows it as plain text shows the backslashes and entities.
 - Caps: the HTML is cut at `$maxHtmlBytes` (`HtmlMarkdownConverter::DEFAULT_MAX_HTML_BYTES`, 2 MB) before parsing, and
-  before the first tag past `HtmlMarkdownConverter::MAX_HTML_TAGS` (100 000 `<`), a tag of more than
+  before the markup past `HtmlMarkdownConverter::MAX_HTML_TAGS` (100 000 `<`), a tag of more than
   `HtmlMarkdownConverter::MAX_TAG_ATTRIBUTES` (256) attributes or past `HtmlMarkdownConverter::MAX_HTML_ATTRIBUTES`
   (200 000 attributes in all): the parser's memory lies outside PHP's memory limit, and it compares the attributes of
-  one tag with each other (quadratic). Measured: at most about 35 MB of parser memory above the process, under 0.2 s
-  (before: 5 MB of `<p>` reached 331 MB; one tag of 2 MB of attributes ran for minutes). The markdown is cut at
+  one tag with each other (quadratic). Measured on 2 MB pages: under 0.35 s and 75 MB of process memory (before: 5 MB
+  of `<p>` reached 331 MB; one tag of 2 MB of attributes ran for minutes). No regular expression runs over the whole
+  HTML (a charset pattern and a DOCTYPE pattern backtracked over white space: 61 s and 13 s); a regular expression
+  that fails anyway (a PCRE limit) never lets text through: the result is then empty and marked truncated. The markdown is cut at
   `$maxMarkdownCharacters` (`HtmlMarkdownConverter::DEFAULT_MAX_MARKDOWN_CHARACTERS`, 100 000); any cap sets
   `isTruncated`. The markdown cap holds while the markdown is built: every piece, markup and line breaks included
   (text, link targets, markers, indentation, table padding, block separators), is charged to an
@@ -201,9 +215,13 @@ HtmlMarkdown` (pure, static) turns a foreign page (typically the body of a `Guar
   bounded before any row is padded. Elements deeper than `HtmlMarkdownConverter::MAX_NESTING_DEPTH` contribute their
   visible text only (walked without recursion).
 - `HtmlMarkdown` (value object): `title`, `markdown`, `baseUrl`, `isTruncated`. The markdown is still foreign text: a
-  model reads it as data, never as instructions; rendered as HTML it goes through `Datafilter::sanitizeHtml()`. A
-  renderer that linkifies bare text (GFM autolinks of `www.…`, URLs and e-mail addresses) makes links of text the
-  escapes cannot stop: render with linkify off, or treat those links as foreign.
+  model reads it as data, never as instructions; rendered as HTML it goes through `Datafilter::sanitizeHtml()`.
+  Checked with markdown-it (CommonMark + tables), cmark-gfm (unsafe, autolink extension) and pandoc's gfm: no link to
+  anything but http(s), no image, no raw HTML, no code span, no forged table. What GFM renderers still do with text: an
+  `http(s)://` in text is an autolink (target http(s); its trailing `~`, `*`, `_` lose their backslash and may format
+  as strikethrough or emphasis), and pandoc shows `:x:` shortcodes as emoji. A linkify plugin that finds more than GFM
+  (linkify-it: bare domains, e-mail addresses with other characters) makes links the escapes cannot stop: render with
+  it off, or treat those links as foreign.
 - `convertPlainTextToMarkdown($text, $baseUrl, $charset, $maxMarkdownCharacters, $maxTextBytes)` for a `text/plain`
   answer: the text cut at `$maxTextBytes` (default `DEFAULT_MAX_HTML_BYTES`), read line by line up to the markdown
   budget (a run of line ends at once), controls removed, every line through `escapeMarkdownText()`, blank runs

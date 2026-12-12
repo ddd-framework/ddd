@@ -672,8 +672,9 @@ connect, an HTTP client of its own per pinned attempt, never a proxy of the envi
 and per fetch, the Content-Type charset, an opt-in HTML meta refresh followed as a redirect, relative targets resolved
 as RFC 3986 5.2 by `UrlReferenceResolver`, `fetchMultiple()` for several URLs in parallel), `SafeXml`,
 `HtmlMarkdownConverter` (foreign HTML as markdown for a model: main region, absolute http(s) links only, the page's
-text escaped so it never becomes a link or raw HTML, nothing active or hidden, size, table and depth caps, the
-markdown cap held while building and never cutting a construct in half; parsed through `SafeXml`),
+text escaped so it never becomes a link (GFM autolinks included) or raw HTML, nothing active or hidden, size, table and
+depth caps, the markdown cap held while building and never cutting a construct in half; tokenized once and parsed
+through `SafeXml` as plain tags and text, so the markup caps count what the parser gets),
 `ContainedPath`, `IsolatedProcess`, `ArchiveInspector`, `UntrustedContentResponseDto` (attachment, `nosniff`,
 `CSP: sandbox`), `UnsafeNameCharacters` (refuses a new name with a control, text-direction or invisible character,
 reason code `NAME_UNSAFE_CHARACTERS`, and writes such characters as `<U+202E>` on lines people read),

@@ -10,24 +10,35 @@ namespace DDD\Tests\Infrastructure\Untrusted\Fixtures;
  * (backtick and tilde fences), tables, headings, rules and inline text with backslash escapes, and answers every place
  * where a CommonMark or GFM renderer could make something else than text of it:
  *
- * - raw HTML or an autolink: an unescaped `<` outside code;
+ * - raw HTML or an autolink: a `<` outside code, also a backslash-escaped one (a GFM autolink swallows the backslash);
+ * - an `&` that is not one of the converter's entities (`&lt;`, `&gt;`, `&amp;`, `&#46;`, `&#58;`, `&#8203;`): text
+ *   that a renderer would decode into other characters;
+ * - a GFM extended autolink (cmark-gfm, pandoc's gfm): `www.` and `http(s)://` run to the next white space or `<` and
+ *   must not end at a `<`; any other `scheme://` (`ftp://`) and an e-mail address (found after entities and escapes are
+ *   decoded, as cmark-gfm does; also `mailto:` and `xmpp:`) is a link to a target that is not http(s);
  * - a link or an image: an unescaped `[` or `]` other than a link `[…](http(s)://…)` with a target of URL characters
  *   only, an unescaped `!`;
  * - a code span or a fence the converter did not write: an unescaped backtick or tilde in a text line;
  * - a table row the converter did not write: an unescaped `|` outside a table line, a line that follows a table row
- *   without a blank line;
+ *   without a blank line, a delimiter row (`:--`, `--- | ---`) that is not the converter's under its header row;
  * - a fence that a renderer would not close where the converter did (content holding a run as long as the fence,
  *   content lines leaving the container, no blank line around it);
  * - a block opened by text: a line of text starting with `#`, `-`, `+`, `=`, `>`, `1.` or `1)`.
  *
  * Everything it accepts is text, the converter's emphasis, a link to an http(s) target, a heading, a rule, a list or
  * quote marker, a table or a fenced block; so markdown it accepts renders no link or image to another target and no
- * raw HTML in any CommonMark or GFM renderer (linkified bare URLs and e-mail addresses aside).
+ * raw HTML in any CommonMark or GFM renderer (GFM autolinks included; linkify plugins that find more than GFM aside).
  */
 class ConverterMarkdownChecker
 {
     /** @var string A link target as the converter writes it */
-    public const string LINK_TARGET_PATTERN = '#^https?://[A-Za-z0-9\-._~:/?\#\[\]@!$&*+,;=%]+$#';
+    public const string LINK_TARGET_PATTERN = '#^https?://(?:[A-Za-z0-9\-._~:/?\#\[\]@!$*+,;=%]|&amp;)+$#';
+
+    /** @var string[] The entities the converter writes in text */
+    public const array CONVERTER_ENTITIES = ['&lt;', '&gt;', '&amp;', '&#46;', '&#58;', '&#8203;'];
+
+    /** @var string A GFM table delimiter row */
+    public const string DELIMITER_ROW_PATTERN = '/^\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/';
 
     /** @var string ASCII punctuation: what a backslash escapes */
     protected const string ASCII_PUNCTUATION = '!"#$%&\'()*+,-./:;<=>?@[\]^_`{|}~';
@@ -102,6 +113,14 @@ class ConverterMarkdownChecker
             if ($previousLineWasTableRow && $strippedLine !== '' && !$isTableRow) {
                 $violations[] = $lineName . ': a line runs into the table above it';
             }
+            // the converter's delimiter row (`| --- |`, maybe cut by the cap) under its header row; text never starts with `|`
+            $isConverterDelimiterRow = $previousLineWasTableRow && $isTableRow;
+            if (!$isConverterDelimiterRow && preg_match(static::DELIMITER_ROW_PATTERN, $strippedLine) === 1) {
+                $violations[] = $lineName . ': a delimiter row the converter did not write (a forged table)';
+            }
+            foreach (static::findAutolinkViolations($strippedLine) as $autolinkViolation) {
+                $violations[] = $lineName . ': ' . $autolinkViolation;
+            }
             foreach ($converterMarkdownChecker->findViolationsOfTextLine($strippedLine, $isTableRow) as $textViolation) {
                 $violations[] = $lineName . ': ' . $textViolation;
             }
@@ -152,7 +171,17 @@ class ConverterMarkdownChecker
                 $this->violations[] = 'a backslash ends the line (a hard line break)';
                 return $position + 1;
             }
+            if ($text[$position + 1] === '<' || $text[$position + 1] === '>') {
+                $this->violations[] = 'a backslash-escaped ' . $text[$position + 1] . ' at ' . $position . ' (a GFM autolink swallows the backslash)';
+            }
             return str_contains(static::ASCII_PUNCTUATION, $text[$position + 1]) ? $position + 2 : $position + 1;
+        }
+        if ($character === '&') {
+            foreach (static::CONVERTER_ENTITIES as $converterEntity) {
+                if (substr_compare($text, $converterEntity, $position, strlen($converterEntity)) === 0) {
+                    return $position + strlen($converterEntity);
+                }
+            }
         }
         if ($character === '[' && !$isLinkText) {
             return $this->readLink($text, $position, $isTableRow);
@@ -191,6 +220,68 @@ class ConverterMarkdownChecker
             $this->violations[] = 'a link target that is no encoded http(s) URL: ' . $linkTarget;
         }
         return $targetEnd + 1;
+    }
+
+    /**
+     * The GFM extended autolinks of a line of text (the converter's link targets left out) that a renderer would make
+     * a link to a target other than http(s), or that end at a `<` (whose escape they swallowed).
+     *
+     * @param string $line
+     * @return string[]
+     */
+    public static function findAutolinkViolations(string $line): array
+    {
+        $violations = [];
+        $text = static::removeConverterLinkTargets($line);
+        // `www.` and http(s):// run to the next white space or `<`; cmark-gfm and pandoc read them in the source
+        preg_match_all('#www\.|https?://#i', $text, $autolinkMatches, PREG_OFFSET_CAPTURE);
+        foreach ($autolinkMatches[0] as [$autolinkStart, $autolinkOffset]) {
+            $autolinkLength = strcspn($text, " \t<", $autolinkOffset);
+            if (($text[$autolinkOffset + $autolinkLength] ?? '') === '<') {
+                $violations[] = 'an autolink at ' . $autolinkOffset . ' runs into a <';
+            }
+        }
+        // cmark-gfm takes the letters before `://` as the scheme, other readers may take digits, `+`, `.`, `-` too
+        preg_match_all('#(?<![a-z0-9+.\-])([a-z0-9+.\-]*)://#i', $text, $schemeMatches);
+        foreach ($schemeMatches[1] as $scheme) {
+            preg_match('/[a-z]*$/i', $scheme, $letterSchemeMatches);
+            if (!in_array(strtolower($scheme), ['http', 'https'], true) || !in_array(strtolower($letterSchemeMatches[0]), ['http', 'https'], true)) {
+                $violations[] = 'a ' . $scheme . ':// autolink';
+            }
+        }
+        // cmark-gfm finds e-mail addresses (and `mailto:`, `xmpp:`) in the text after escapes and entities are decoded
+        $decodedText = html_entity_decode(
+            (string)preg_replace('/\\\\([!-\/:-@\[-`{-~])/', '$1', $text),
+            ENT_QUOTES | ENT_HTML5,
+            'UTF-8'
+        );
+        if (preg_match('/[A-Za-z0-9._+\-]@[A-Za-z0-9_\-]/', $decodedText) === 1) {
+            $violations[] = 'an e-mail autolink (mailto:)';
+        }
+        return $violations;
+    }
+
+    /**
+     * A line without the converter's link targets (`](…)` after an unescaped `]`): their characters are no text.
+     */
+    public static function removeConverterLinkTargets(string $line): string
+    {
+        $text = '';
+        $offset = 0;
+        $lineLength = strlen($line);
+        while ($offset < $lineLength) {
+            $targetStart = strpos($line, '](', $offset);
+            while ($targetStart !== false && strspn(strrev(substr($line, 0, $targetStart)), '\\') % 2 === 1) {
+                $targetStart = strpos($line, '](', $targetStart + 1);
+            }
+            if ($targetStart === false) {
+                return $text . substr($line, $offset);
+            }
+            $text .= substr($line, $offset, $targetStart - $offset) . '] ';
+            $targetEnd = strpos($line, ')', $targetStart);
+            $offset = $targetEnd === false ? $lineLength : $targetEnd + 1;
+        }
+        return $text;
     }
 
     /**

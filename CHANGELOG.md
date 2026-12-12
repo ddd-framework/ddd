@@ -113,6 +113,26 @@ Notes on what applications must do after an upgrade. Every release is described 
   the bytes as UTF-8 whatever the document declares (`SafeXml::HTML_PARSE_IGNORE_ENCODING`): before, a `<meta
   charset>` written with entities (`&#117;tf-7`) made libxml decode the page as UTF-7. Host steps: none; a caller that
   passed non-UTF-8 HTML converts it first, errors a caller collected before a parse are discarded as before.
+- fix(untrusted, security): `HtmlMarkdownConverter` text is safe under GFM renderers too. `<`, `>` and `&` of text
+  are the entities `&lt;`, `&gt;`, `&amp;` (in text, former code, table cells, the title, plain text): cmark-gfm and
+  pandoc's gfm run a `www.` or URL autolink up to the next `<` and swallowed the backslash of `\<`, so
+  `www.x.example&lt;javascript:…&gt;` became a `javascript:` link and `&lt;img onerror&gt;` raw HTML. The triggers of
+  GFM autolinks are broken across the nodes of a line (`www&#46;`, `ftp&#58;//` for every scheme but `http` / `https`,
+  `@&#8203;`): no `www.`, `ftp:`, `mailto:` or `xmpp:` link of the page's text. `$` is escaped (pandoc's math), a line
+  starting `:-` too (a one-column delimiter row made a table, also after the cap cut a longer line). A link target
+  writes `&` as `&amp;`: a renderer decoded the page's `&#64;` into an `@` and the link went to another host. Checked
+  with markdown-it, cmark-gfm (unsafe, autolink) and pandoc gfm. Host steps: none; the markdown carries `&lt;`,
+  `&gt;`, `&amp;` instead of `\<`, `\>`, `\&`, and `&#46;`, `&#58;`, `&#8203;` in addresses of the text.
+- fix(untrusted, security): `HtmlMarkdownConverter` tokenizes the page once itself and gives the parser plain tags and
+  text only (`HtmlMarkdownConverter::DROPPED_RAW_TEXT_ELEMENTS`, `HtmlMarkdownConverter::DROPPED_ELEMENTS`): comments,
+  DOCTYPEs, CDATA, processing instructions, `<meta>` and script / style / textarea content never reach it, so the tag
+  and attribute caps count exactly what it parses. Before, a 15-byte `<!-- <x a=" -->` hid every later attribute from
+  the prescan: 208 s of CPU and 203 MB for 2 MB (now under 0.35 s). No regular expression runs over the whole HTML any
+  more: the `<meta charset>` rewrite and the DOCTYPE strip backtracked over white space (61 s and 13 s for 2 MB) and,
+  at the PCRE limit, silently emptied the page; `findDeclaredCharsetOfHtml()` is a forward scan, and a failing regular
+  expression gives an empty result marked truncated, never unchecked text. A charset the converter did not read
+  (`<meta charset="&#117;tf-7">`) no longer switches libxml to UTF-7. Host steps: none; `META_CHARSET_PATTERN` is gone
+  (unreleased).
 
 ## 4.1.1
 

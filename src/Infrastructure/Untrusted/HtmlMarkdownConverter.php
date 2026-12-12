@@ -17,16 +17,21 @@ use DOMXPath;
  * http(s) targets only. Scripts, styles, navigation, footers, forms, frames, pictures and hidden elements are dropped.
  *
  * The markdown is safe by construction, not by repair: the page's text (inline code included) is always escaped text
- * ({@see self::escapeMarkdownText()}), the only markup is the converter's own (emphasis, links with an encoded http(s)
+ * ({@see self::escapeMarkdownText()}: markdown punctuation backslash-escaped, `<`, `>` and `&` written as entities, the
+ * triggers of GFM autolinks broken), the only markup is the converter's own (emphasis, links with an encoded http(s)
  * target, headings, list and quote markers, tables, fences), and every block stands on its own lines with a blank line
  * before and after it. A `<pre>` is a backtick fence longer than any backtick run inside it, so nothing of the page can
  * open or close a construct.
  *
- * The HTML is parsed only through {@see SafeXml::loadHtml()} (no network, no DTD, no entity expansion); nothing of it
- * is executed or followed. Caps: the HTML bytes and tags before parsing, the nesting depth walked (deeper content
- * becomes plain text), the quote and list levels written, the markdown's length — enforced while the markdown is built
- * ({@see HtmlMarkdownOutputBudget}), not only at the end — and the rows and columns of a table. No regular expression
- * runs over the whole markdown: the work is linear in the input.
+ * The HTML is tokenized once by the converter itself ({@see self::rewriteHtmlForParser()}) and handed to
+ * {@see SafeXml::loadHtml()} (no network, no DTD, no entity expansion) as plain tags and text only: comments, doctypes,
+ * processing instructions, `<meta>` and the raw text of scripts and styles never reach the parser, so the caps on tags
+ * and attributes count exactly what the parser gets; nothing of the page is executed or followed. Caps: the HTML bytes,
+ * tags and attributes before parsing, the nesting depth walked (deeper content becomes plain text), the quote and list
+ * levels written, the markdown's length — enforced while the markdown is built ({@see HtmlMarkdownOutputBudget}), not
+ * only at the end — and the rows and columns of a table. No regular expression runs over the whole HTML or the whole
+ * markdown, none backtracks: the work is linear in the input. A regular expression that fails anyway (a PCRE limit) never
+ * lets text through unescaped: the result is then empty and marked truncated.
  */
 class HtmlMarkdownConverter
 {
@@ -34,8 +39,9 @@ class HtmlMarkdownConverter
     public const int DEFAULT_MAX_HTML_BYTES = 2097152;
 
     /**
-     * @var int Tags (every `<`) of the HTML parsed at most; the HTML is cut before the next one. The parser's memory
-     *          grows with its nodes, outside PHP's memory limit: this, MAX_HTML_ATTRIBUTES and the byte cap bound it
+     * @var int Markup (every `<`: tags, comments, declarations, a `<` of text) of the HTML read at most; the HTML is cut
+     *          before the next one. The parser's memory grows with its nodes, outside PHP's memory limit: this,
+     *          MAX_HTML_ATTRIBUTES and the byte cap bound it
      */
     public const int MAX_HTML_TAGS = 100000;
 
@@ -67,10 +73,22 @@ class HtmlMarkdownConverter
     public const int CHARSET_PRESCAN_BYTES = 1024;
 
     /**
-     * @var string A charset a `<meta>` declares (`charset="…"` or the `http-equiv` Content-Type form); group 2 = the
-     *             name. The attribute run is bounded, so the pattern never scans the rest of a page
+     * @var string[] Elements whose content is raw text (it ends only at the element's end tag) and whose tag and content
+     *               never reach the parser: their content is never shown
      */
-    public const string META_CHARSET_PATTERN = '/(<meta\s[^>]{0,1024}?charset\s*=\s*["\']?\s*)([a-z0-9][a-z0-9._:+-]{0,39})/i';
+    public const array DROPPED_RAW_TEXT_ELEMENTS = ['script', 'style', 'textarea', 'iframe', 'noembed', 'noframes'];
+
+    /**
+     * @var string[] Elements whose tag never reaches the parser: a `<meta>` could make it switch the charset, and the
+     *               converter reads nothing of it
+     */
+    public const array DROPPED_ELEMENTS = ['meta'];
+
+    /**
+     * @var string The entity the converter writes after an `@` in text: a zero-width space, so no GFM renderer makes an
+     *             e-mail (`mailto:`) or `xmpp:` link of an address in the page's text
+     */
+    public const string AUTOLINK_BREAKING_AT_SIGN = '@&#8203;';
 
     /**
      * @var string[] Text encodings read (lower-case label => mbstring name); any other declared charset (UTF-7,
@@ -109,6 +127,15 @@ class HtmlMarkdownConverter
 
     /** @var int Bytes of a long text collapsed at a time while it is read up to the markdown budget */
     protected const int WHITE_SPACE_COLLAPSE_CHUNK_BYTES = 65536;
+
+    /** @var string Characters a valid tag name of the parser's HTML is made of (after a leading letter) */
+    protected const string TAG_NAME_CHARACTERS = 'abcdefghijklmnopqrstuvwxyz0123456789-';
+
+    /** @var string Characters a valid attribute name of the parser's HTML is made of */
+    protected const string ATTRIBUTE_NAME_CHARACTERS = 'abcdefghijklmnopqrstuvwxyz0123456789-_:.';
+
+    /** @var string White space between the parts of a tag */
+    protected const string TAG_WHITE_SPACE = " \t\n\r\f";
 
     /** @var string A fence line of the converter's markdown (after quote markers, indentation, a list marker); group 2 = the fence */
     protected const string FENCE_LINE_PATTERN = '/^((?:\s|>|-\s|\d{1,9}\.\s)*)(`{3,})$/';
@@ -156,30 +183,43 @@ class HtmlMarkdownConverter
     ): HtmlMarkdown {
         $htmlMarkdown = new HtmlMarkdown();
         $htmlMarkdown->baseUrl = $baseUrl;
+        try {
+            static::convertHtmlIntoMarkdown($htmlMarkdown, $html, $baseUrl, $charset, $maxHtmlBytes, $maxMarkdownCharacters);
+        } catch (UntrustedContentException) {
+            // a regular expression failed or the parser refused: nothing unchecked is given out
+            $htmlMarkdown->title = null;
+            $htmlMarkdown->markdown = '';
+            $htmlMarkdown->isTruncated = true;
+        }
+        return $htmlMarkdown;
+    }
+
+    /**
+     * Fills $htmlMarkdown with the markdown of foreign HTML ({@see self::convertHtmlToMarkdown()}).
+     *
+     * @throws UntrustedContentException a regular expression failed, or the parser refused the HTML
+     */
+    protected static function convertHtmlIntoMarkdown(
+        HtmlMarkdown $htmlMarkdown,
+        string $html,
+        string $baseUrl,
+        ?string $charset,
+        int $maxHtmlBytes,
+        int $maxMarkdownCharacters
+    ): void {
         if (strlen($html) > $maxHtmlBytes) {
             $html = substr($html, 0, max(0, $maxHtmlBytes));
             $htmlMarkdown->isTruncated = true;
         }
-        $tagLimitedLength = static::findLengthWithinMarkupLimits($html);
-        if ($tagLimitedLength !== null) {
-            $html = substr($html, 0, $tagLimitedLength);
-            $htmlMarkdown->isTruncated = true;
-        }
         $html = static::convertToUtf8($html, $charset ?? static::findDeclaredCharsetOfHtml($html));
-        // the bytes are UTF-8 now: a charset the page declares must not make the parser decode them again
-        $html = (string)preg_replace(static::META_CHARSET_PATTERN, '${1}utf-8', $html);
-        // a DOCTYPE (with an internal subset) is never needed for the text, and the parser would leave its rest as text
-        $html = (string)preg_replace('/^\s*<!DOCTYPE[^\[>]*(\[[^\]]*\])?\s*>/i', '', $html);
-        try {
-            $domDocument = SafeXml::loadHtml($html, max($maxHtmlBytes, strlen($html)));
-        } catch (UntrustedContentException) {
-            return $htmlMarkdown;
-        }
+        // the parser gets tags and text only, within the markup caps; no `<meta>` that could switch its charset
+        $parserHtml = static::rewriteHtmlForParser($html, $htmlMarkdown);
+        $domDocument = SafeXml::loadHtml($parserHtml, max($maxHtmlBytes, strlen($parserHtml)));
         $htmlMarkdown->title = static::findTitle($domDocument);
         $linkBaseUrl = static::findLinkBaseUrl($domDocument, $baseUrl);
         $contentRoot = static::findContentRoot($domDocument);
         if ($contentRoot === null) {
-            return $htmlMarkdown;
+            return;
         }
         $htmlMarkdownOutputBudget = new HtmlMarkdownOutputBudget(max(0, $maxMarkdownCharacters));
         $markdownBlocks = static::convertBlockChildren($contentRoot, $linkBaseUrl, 0, 0, $htmlMarkdownOutputBudget);
@@ -187,7 +227,6 @@ class HtmlMarkdownConverter
         if ($htmlMarkdownOutputBudget->isTruncated) {
             $htmlMarkdown->isTruncated = true;
         }
-        return $htmlMarkdown;
     }
 
     /**
@@ -211,6 +250,27 @@ class HtmlMarkdownConverter
     ): HtmlMarkdown {
         $htmlMarkdown = new HtmlMarkdown();
         $htmlMarkdown->baseUrl = $baseUrl;
+        try {
+            static::convertPlainTextIntoMarkdown($htmlMarkdown, $text, $charset, $maxMarkdownCharacters, $maxTextBytes);
+        } catch (UntrustedContentException) {
+            $htmlMarkdown->markdown = '';
+            $htmlMarkdown->isTruncated = true;
+        }
+        return $htmlMarkdown;
+    }
+
+    /**
+     * Fills $htmlMarkdown with the markdown of foreign plain text ({@see self::convertPlainTextToMarkdown()}).
+     *
+     * @throws UntrustedContentException a regular expression failed
+     */
+    protected static function convertPlainTextIntoMarkdown(
+        HtmlMarkdown $htmlMarkdown,
+        string $text,
+        ?string $charset,
+        int $maxMarkdownCharacters,
+        int $maxTextBytes
+    ): void {
         if (strlen($text) > $maxTextBytes) {
             $text = substr($text, 0, max(0, $maxTextBytes));
             $htmlMarkdown->isTruncated = true;
@@ -226,7 +286,7 @@ class HtmlMarkdownConverter
             $lineEnd = $lineEnd === false ? $plainTextLength : $lineEnd;
             // no more of a long line is read than the budget can still take
             $line = static::collapseWhiteSpaceUpTo(
-                (string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', substr($plainText, $offset, $lineEnd - $offset)),
+                static::replaceMatches('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', substr($plainText, $offset, $lineEnd - $offset)),
                 $htmlMarkdownOutputBudget->findPieceCharacterLimit()
             );
             // a run of line ends is skipped at once
@@ -246,7 +306,6 @@ class HtmlMarkdownConverter
         if ($htmlMarkdownOutputBudget->isTruncated) {
             $htmlMarkdown->isTruncated = true;
         }
-        return $htmlMarkdown;
     }
 
     /**
@@ -260,9 +319,10 @@ class HtmlMarkdownConverter
     public static function resolveHttpUrl(string $href, string $baseUrl): ?string
     {
         // browsers strip leading and trailing C0 controls and spaces, and tabs and newlines anywhere
-        $href = (string)preg_replace('/[\t\n\r]/', '', trim($href, "\x00..\x20"));
+        $href = str_replace(["\t", "\n", "\r"], '', trim($href, "\x00..\x20"));
+        // a failed match (false) refuses the target like a match
         if ($href === '' || str_starts_with($href, '#') || strlen($href) > static::MAX_LINK_URL_CHARACTERS
-            || preg_match('/[\x00-\x20\x7F]/', $href) === 1
+            || preg_match('/[\x00-\x20\x7F]/', $href) !== 0
         ) {
             return null;
         }
@@ -282,22 +342,27 @@ class HtmlMarkdownConverter
 
     /**
      * Literal text as one line of markdown that shows exactly this text: every ASCII punctuation character markdown
-     * reads as syntax anywhere in a line (backslash, backtick, `*`, `_`, `[`, `]`, `(`, `)`, `<`, `>`, `!`, `|`, `~`,
-     * `&`) is backslash-escaped everywhere, and at the start of the line what would open a block (a heading `#`, a
-     * list, setext or thematic `-`, `+`, `=`, an ordered list `1.`). So text never becomes a link, an image, a code
-     * span, an autolink, raw HTML, a table, a fence or a quote, however it is split or joined.
+     * reads as syntax anywhere in a line (backslash, backtick, `*`, `_`, `[`, `]`, `(`, `)`, `!`, `|`, `~`) is
+     * backslash-escaped everywhere; `<`, `>` and `&` are written as the entities `&lt;`, `&gt;`, `&amp;` (no GFM
+     * autolink can swallow an entity's escape, as it swallows a backslash before `<`); the triggers of GFM autolinks are
+     * broken ({@see self::breakAutolinkTriggers()}); and at the start of the line what would open a block (a heading
+     * `#`, a list, setext or thematic `-`, `+`, `=`, an ordered list `1.`, a table delimiter row `:--`) is escaped. So
+     * text never becomes a link, an image, a code span, an autolink, raw HTML, a table, a fence or a quote, however it
+     * is split or joined.
      *
      * @param string $text one line of text
      * @return string
+     * @throws UntrustedContentException a regular expression failed
      */
     public static function escapeMarkdownText(string $text): string
     {
-        return static::escapeMarkdownLineStart(static::escapeInlineText($text));
+        return static::escapeMarkdownLineStart(static::breakAutolinkTriggers(static::escapeInlineText($text)));
     }
 
     /**
      * The charset a page declares in its first CHARSET_PRESCAN_BYTES (`<meta charset="…">` or the `http-equiv`
-     * Content-Type form), lower case; null when none.
+     * Content-Type form: `charset`, optional white space, `=`, an optional quote, a name), lower case; null when none.
+     * One forward scan: no regular expression.
      *
      * @param string $html
      * @return string|null
@@ -305,29 +370,141 @@ class HtmlMarkdownConverter
     public static function findDeclaredCharsetOfHtml(string $html): ?string
     {
         $prescannedHtml = substr($html, 0, static::CHARSET_PRESCAN_BYTES);
-        if (preg_match(static::META_CHARSET_PATTERN, $prescannedHtml, $charsetMatches) !== 1) {
-            return null;
+        $prescannedLength = strlen($prescannedHtml);
+        $offset = 0;
+        while (($metaStart = stripos($prescannedHtml, '<meta', $offset)) !== false) {
+            $attributesStart = $metaStart + 5;
+            $offset = $attributesStart;
+            if ($attributesStart >= $prescannedLength || strspn($prescannedHtml, static::TAG_WHITE_SPACE, $attributesStart, 1) !== 1) {
+                continue;
+            }
+            $metaEnd = strpos($prescannedHtml, '>', $attributesStart);
+            $metaEnd = $metaEnd === false ? $prescannedLength : $metaEnd;
+            $metaAttributes = substr($prescannedHtml, $attributesStart, $metaEnd - $attributesStart);
+            $charsetOffset = 0;
+            while (($charsetStart = stripos($metaAttributes, 'charset', $charsetOffset)) !== false) {
+                $charsetOffset = $charsetStart + 7;
+                $position = $charsetOffset + strspn($metaAttributes, static::TAG_WHITE_SPACE, $charsetOffset);
+                if (($metaAttributes[$position] ?? '') !== '=') {
+                    continue;
+                }
+                $position += 1 + strspn($metaAttributes, static::TAG_WHITE_SPACE, $position + 1);
+                if (($metaAttributes[$position] ?? '') === '"' || ($metaAttributes[$position] ?? '') === "'") {
+                    $position += 1 + strspn($metaAttributes, static::TAG_WHITE_SPACE, $position + 1);
+                }
+                $nameLength = min(40, strspn(strtolower($metaAttributes), 'abcdefghijklmnopqrstuvwxyz0123456789._:+-', $position));
+                if ($nameLength > 0 && ctype_alnum($metaAttributes[$position])) {
+                    return strtolower(substr($metaAttributes, $position, $nameLength));
+                }
+            }
+            $offset = $metaEnd;
         }
-        return strtolower($charsetMatches[2]);
+        return null;
     }
 
     /**
-     * Text inside a line: the punctuation markdown reads as syntax anywhere in a line, backslash-escaped.
+     * Text inside a line: the punctuation markdown reads as syntax anywhere in a line backslash-escaped, `<`, `>` and
+     * `&` as entities.
+     *
+     * @throws UntrustedContentException a regular expression failed
      */
     protected static function escapeInlineText(string $text): string
     {
-        return (string)preg_replace('/[\\\\`*_\[\]()<>!|~&]/', '\\\\$0', $text);
+        return str_replace(
+            ['&', '<', '>'],
+            ['&amp;', '&lt;', '&gt;'],
+            static::replaceMatches('/[\\\\`*_\[\]()!|~$]/', '\\\\$0', $text)
+        );
+    }
+
+    /**
+     * Escaped text with the triggers of GFM autolinks broken by entities, so no GFM renderer (cmark-gfm, pandoc's gfm)
+     * makes a link of it: `www.` becomes `www&#46;`; the `:` of `://` becomes `&#58;` unless the run of scheme
+     * characters before it is exactly `http` or `https` (`ftp://`, `1ftp://`, `xhttp://` are broken; an http(s) link of
+     * the text is harmless: its target is http(s), and no `<` can follow it unescaped); an `@`
+     * followed by anything but white space gets a zero-width space after it (AUTOLINK_BREAKING_AT_SIGN: no `mailto:` or
+     * `xmpp:` link; cmark-gfm finds addresses after entities are decoded, so only another character breaks them).
+     * Runs over a line as it is put together (a heading, a table cell, a paragraph line), so text split over several
+     * nodes is caught; the converter's own link targets in it are left as they are.
+     *
+     * @param string $line escaped markdown of one line
+     * @return string
+     * @throws UntrustedContentException a regular expression failed
+     */
+    protected static function breakAutolinkTriggers(string $line): string
+    {
+        if (stripos($line, 'www.') === false && !str_contains($line, '://') && !str_contains($line, '@')) {
+            return $line;
+        }
+        // the converter's link targets (`](…)`, the `]` not escaped) stay as they are
+        $brokenLine = '';
+        $offset = 0;
+        $lineLength = strlen($line);
+        while ($offset < $lineLength) {
+            $targetStart = strpos($line, '](', $offset);
+            while ($targetStart !== false && static::isEscapedAt($line, $targetStart)) {
+                $targetStart = strpos($line, '](', $targetStart + 1);
+            }
+            $textEnd = $targetStart === false ? $lineLength : $targetStart + 2;
+            $brokenLine .= static::breakAutolinkTriggersOfText(substr($line, $offset, $textEnd - $offset));
+            if ($targetStart === false) {
+                break;
+            }
+            $targetEnd = strpos($line, ')', $textEnd);
+            $targetEnd = $targetEnd === false ? $lineLength : $targetEnd + 1;
+            $brokenLine .= substr($line, $textEnd, $targetEnd - $textEnd);
+            $offset = $targetEnd;
+        }
+        return $brokenLine;
+    }
+
+    /**
+     * Whether the character at $position of escaped markdown is escaped: an odd run of backslashes before it.
+     */
+    protected static function isEscapedAt(string $markdown, int $position): bool
+    {
+        $backslashCount = 0;
+        while ($position - $backslashCount > 0 && $markdown[$position - $backslashCount - 1] === '\\') {
+            $backslashCount++;
+        }
+        return $backslashCount % 2 === 1;
+    }
+
+    /**
+     * {@see self::breakAutolinkTriggers()} for escaped text without a link target.
+     *
+     * @throws UntrustedContentException a regular expression failed
+     */
+    protected static function breakAutolinkTriggersOfText(string $text): string
+    {
+        $text = str_ireplace('www.', 'www&#46;', $text);
+        if (str_contains($text, '://')) {
+            // the whole run of scheme characters before `://` (the lookbehind starts a match only at its first
+            // character: linear, whatever the text); only a run that is exactly `http` or `https` keeps its `:`
+            $text = preg_replace_callback(
+                '~(?<![a-z0-9+.\-])([a-z0-9+.\-]*)://~i',
+                static fn(array $schemeMatches): string => $schemeMatches[1]
+                    . (in_array(strtolower($schemeMatches[1]), ['http', 'https'], true) ? '://' : '&#58;//'),
+                $text
+            ) ?? throw new UntrustedContentException('A regular expression of the markdown conversion failed: ' . preg_last_error_msg());
+        }
+        return static::replaceMatches('/@(?![\s]|$)/', static::AUTOLINK_BREAKING_AT_SIGN, $text);
     }
 
     /**
      * A line whose start would open a block (a heading `#`, a list, setext or thematic `-` `+` `=`, an ordered list
-     * `1.`) gets that character escaped; leading white space is kept.
+     * `1.`, the `:-` of a table delimiter row such as `:--`) gets that character escaped; leading white space is kept.
      */
     protected static function escapeMarkdownLineStart(string $line): string
     {
         $indentLength = strspn($line, " \t");
         $firstCharacter = $line[$indentLength] ?? '';
         if ($firstCharacter !== '' && str_contains('#-+=', $firstCharacter)) {
+            return substr($line, 0, $indentLength) . '\\' . substr($line, $indentLength);
+        }
+        // `:-` starts a delimiter row (`:--`): under a line of text it makes a one-column table, also once the markdown
+        // cap cuts a longer line (`:--==` to `:--`)
+        if ($firstCharacter === ':' && ($line[$indentLength + 1] ?? '') === '-') {
             return substr($line, 0, $indentLength) . '\\' . substr($line, $indentLength);
         }
         if (preg_match('/\d{1,9}(?=[.)])/A', $line, $digitMatches, 0, $indentLength) === 1) {
@@ -338,54 +515,244 @@ class HtmlMarkdownConverter
     }
 
     /**
-     * The length of the HTML before the first tag that would pass a markup cap: more than MAX_HTML_TAGS `<`, more than
-     * MAX_TAG_ATTRIBUTES attributes in one tag, more than MAX_HTML_ATTRIBUTES attributes in all; null when none does.
-     * One linear pass that reads tags as the parser does (a quoted value runs to its quote); anything it reads as a tag
-     * that the parser does not (inside a script or a comment) only counts against the caps.
+     * The HTML the parser gets: the page tokenized once, the way an HTML5 tokenizer reads it, and written again as
+     * plain tags and text only. So what the caps count is exactly what the parser sees, whatever its own lexing:
+     *
+     * - a start tag `<name …>` is written `<name a="v" …>`: lower-case names of tag and attributes (a name of other
+     *   characters drops the tag or the attribute), the first of duplicate attributes, values with `"`, `<`, `>` as
+     *   entities; an end tag as `</name>`; a tag cut off by the end of the input is dropped;
+     * - comments (`<!--` up to `-->`, `--!>`), declarations (`<!DOCTYPE …>` with an internal subset, `<![CDATA[…>`,
+     *   `<!…>`), processing instructions (`<?…>`) and bogus end tags (`</ …>`) are dropped, a `<` of text is `&lt;`;
+     * - DROPPED_RAW_TEXT_ELEMENTS are dropped with their content up to their end tag, DROPPED_ELEMENTS (`<meta>`) are
+     *   dropped; the content of `<title>` is text up to `</title`, of `<xmp>` text in a `<pre>`, `<plaintext>` makes
+     *   the rest text;
+     * - the HTML is cut before markup past MAX_HTML_TAGS, a tag with more than MAX_TAG_ATTRIBUTES attributes or past
+     *   MAX_HTML_ATTRIBUTES attributes in all ($htmlMarkdown is then marked truncated).
+     *
+     * One forward pass over the bytes (every search starts where the last ended): linear in the input.
+     *
+     * @param string $html valid UTF-8
+     * @param HtmlMarkdown $htmlMarkdown
+     * @return string
      */
-    protected static function findLengthWithinMarkupLimits(string $html): ?int
+    protected static function rewriteHtmlForParser(string $html, HtmlMarkdown $htmlMarkdown): string
     {
+        $html = str_replace("\0", '', $html);
         $htmlLength = strlen($html);
+        $parserHtml = '';
         $offset = 0;
-        $tagCount = 0;
+        $markupCount = 0;
         $totalAttributeCount = 0;
-        while (($tagStart = strpos($html, '<', $offset)) !== false) {
-            if (++$tagCount > static::MAX_HTML_TAGS) {
-                return $tagStart;
+        while ($offset < $htmlLength) {
+            $markupStart = strpos($html, '<', $offset);
+            if ($markupStart === false) {
+                $parserHtml .= substr($html, $offset);
+                break;
             }
-            $position = $tagStart + 1;
-            if ($position >= $htmlLength || !ctype_alpha($html[$position])) {
-                $offset = $position;
+            $parserHtml .= substr($html, $offset, $markupStart - $offset);
+            if (++$markupCount > static::MAX_HTML_TAGS) {
+                $htmlMarkdown->isTruncated = true;
+                break;
+            }
+            $nextCharacter = $html[$markupStart + 1] ?? '';
+            if ($nextCharacter === '!') {
+                $offset = static::findEndOfDeclaration($html, $markupStart);
                 continue;
             }
-            // the tag name, then its attributes up to the `>` outside a quoted value
-            $position += strcspn($html, " \t\n\r\f/>", $position);
+            if ($nextCharacter === '?') {
+                $offset = static::findEndOfBogusComment($html, $markupStart + 2);
+                continue;
+            }
+            $isEndTag = $nextCharacter === '/';
+            $nameStart = $markupStart + ($isEndTag ? 2 : 1);
+            if (!ctype_alpha($html[$nameStart] ?? '')) {
+                if ($isEndTag) {
+                    // `</>` is nothing, `</ …>` a bogus comment
+                    $offset = ($html[$nameStart] ?? '') === '>' ? $nameStart + 1 : static::findEndOfBogusComment($html, $nameStart);
+                } else {
+                    $parserHtml .= '&lt;';
+                    $offset = $markupStart + 1;
+                }
+                continue;
+            }
+            // the tag: its name, then attributes up to the `>` outside a quoted value
+            $position = $nameStart + strcspn($html, static::TAG_WHITE_SPACE . '/>', $nameStart);
+            $tagName = strtolower(substr($html, $nameStart, $position - $nameStart));
+            $attributesHtml = '';
+            $writtenAttributeNames = [];
             $tagAttributeCount = 0;
-            while (true) {
-                $position += strspn($html, " \t\n\r\f/", $position);
-                if ($position >= $htmlLength || $html[$position] === '>') {
+            $isTagComplete = false;
+            while ($position < $htmlLength) {
+                $position += strspn($html, static::TAG_WHITE_SPACE . '/', $position);
+                if ($position >= $htmlLength) {
+                    break;
+                }
+                if ($html[$position] === '>') {
+                    $position++;
+                    $isTagComplete = true;
                     break;
                 }
                 if (++$tagAttributeCount > static::MAX_TAG_ATTRIBUTES || ++$totalAttributeCount > static::MAX_HTML_ATTRIBUTES) {
-                    return $tagStart;
+                    $htmlMarkdown->isTruncated = true;
+                    return $parserHtml;
                 }
-                $position += max(1, strcspn($html, " \t\n\r\f/>=", $position));
-                $position += strspn($html, " \t\n\r\f", $position);
-                if ($position >= $htmlLength || $html[$position] !== '=') {
-                    continue;
+                // an attribute name may start with `=`, as in an HTML5 tokenizer
+                $attributeNameLength = 1 + strcspn($html, static::TAG_WHITE_SPACE . '/>=', $position + 1);
+                $attributeName = strtolower(substr($html, $position, $attributeNameLength));
+                $position += $attributeNameLength;
+                $position += strspn($html, static::TAG_WHITE_SPACE, $position);
+                $attributeValue = null;
+                if (($html[$position] ?? '') === '=') {
+                    $position += 1 + strspn($html, static::TAG_WHITE_SPACE, $position + 1);
+                    $quote = $html[$position] ?? '';
+                    if ($quote === '"' || $quote === "'") {
+                        $closingQuotePosition = strpos($html, $quote, $position + 1);
+                        if ($closingQuotePosition === false) {
+                            $position = $htmlLength;
+                            break;
+                        }
+                        $attributeValue = substr($html, $position + 1, $closingQuotePosition - $position - 1);
+                        $position = $closingQuotePosition + 1;
+                    } else {
+                        $valueLength = strcspn($html, static::TAG_WHITE_SPACE . '>', $position);
+                        $attributeValue = substr($html, $position, $valueLength);
+                        $position += $valueLength;
+                    }
                 }
-                $position += 1 + strspn($html, " \t\n\r\f", $position + 1);
-                $quote = $html[$position] ?? '';
-                if ($quote === '"' || $quote === "'") {
-                    $closingQuotePosition = strpos($html, $quote, $position + 1);
-                    $position = $closingQuotePosition === false ? $htmlLength : $closingQuotePosition + 1;
-                } else {
-                    $position += strcspn($html, " \t\n\r\f>", $position);
+                if (!$isEndTag && !isset($writtenAttributeNames[$attributeName]) && ctype_alpha($attributeName[0])
+                    && strspn($attributeName, static::ATTRIBUTE_NAME_CHARACTERS) === strlen($attributeName)
+                ) {
+                    $writtenAttributeNames[$attributeName] = true;
+                    $attributesHtml .= ' ' . $attributeName . ($attributeValue === null
+                        ? ''
+                        : '="' . str_replace(['"', '<', '>'], ['&quot;', '&lt;', '&gt;'], $attributeValue) . '"');
                 }
             }
+            if (!$isTagComplete) {
+                // a tag cut off by the end of the input is no tag
+                break;
+            }
             $offset = $position;
+            if (strspn($tagName, static::TAG_NAME_CHARACTERS) !== strlen($tagName) || in_array($tagName, static::DROPPED_ELEMENTS, true)) {
+                continue;
+            }
+            if ($isEndTag) {
+                $parserHtml .= '</' . $tagName . '>';
+                continue;
+            }
+            if (in_array($tagName, static::DROPPED_RAW_TEXT_ELEMENTS, true)) {
+                $offset = static::findEndOfRawText($html, $offset, $tagName, true);
+                continue;
+            }
+            if ($tagName === 'title' || $tagName === 'xmp') {
+                $rawTextEnd = static::findEndOfRawText($html, $offset, $tagName, false);
+                $rawText = substr($html, $offset, $rawTextEnd - $offset);
+                // the text of a title keeps its entities, as a browser decodes them there; the text of `<xmp>` is literal
+                $parserHtml .= $tagName === 'title'
+                    ? '<title>' . str_replace(['<', '>'], ['&lt;', '&gt;'], $rawText) . '</title>'
+                    : '<pre>' . str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], $rawText) . '</pre>';
+                $offset = static::findEndOfRawText($html, $offset, $tagName, true);
+                continue;
+            }
+            if ($tagName === 'plaintext') {
+                $parserHtml .= '<pre>' . str_replace(['&', '<', '>'], ['&amp;', '&lt;', '&gt;'], substr($html, $offset)) . '</pre>';
+                break;
+            }
+            $parserHtml .= '<' . $tagName . $attributesHtml . '>';
         }
-        return null;
+        return $parserHtml;
+    }
+
+    /**
+     * The offset after the raw text of an element that starts at $offset: at its end tag (`</name` followed by white
+     * space, `/` or `>`, any case), after that tag's `>` when $includesEndTag; the end of the HTML when there is none.
+     */
+    protected static function findEndOfRawText(string $html, int $offset, string $tagName, bool $includesEndTag): int
+    {
+        $htmlLength = strlen($html);
+        $endTagLength = strlen($tagName) + 2;
+        $searchOffset = $offset;
+        while (($endTagStart = stripos($html, '</' . $tagName, $searchOffset)) !== false) {
+            $followingCharacter = $html[$endTagStart + $endTagLength] ?? '>';
+            if (str_contains(static::TAG_WHITE_SPACE . '/>', $followingCharacter)) {
+                if (!$includesEndTag) {
+                    return $endTagStart;
+                }
+                $endTagEnd = strpos($html, '>', $endTagStart + $endTagLength);
+                return $endTagEnd === false ? $htmlLength : $endTagEnd + 1;
+            }
+            $searchOffset = $endTagStart + 1;
+        }
+        return $htmlLength;
+    }
+
+    /**
+     * The offset after markup starting `<!` at $markupStart: a comment (`<!--` up to `-->` or `--!>`; `<!-->` and
+     * `<!--->` are empty), a DOCTYPE (with an internal subset `[…]`), anything else up to the next `>`.
+     */
+    protected static function findEndOfDeclaration(string $html, int $markupStart): int
+    {
+        $htmlLength = strlen($html);
+        if (substr_compare($html, '<!--', $markupStart, 4) === 0) {
+            $position = $markupStart + 4;
+            if (($html[$position] ?? '') === '>') {
+                return $position + 1;
+            }
+            if (substr_compare($html, '->', $position, 2) === 0) {
+                return $position + 2;
+            }
+            while (($dashesStart = strpos($html, '--', $position)) !== false) {
+                if (($html[$dashesStart + 2] ?? '') === '>') {
+                    return $dashesStart + 3;
+                }
+                if (substr_compare($html, '!>', $dashesStart + 2, 2) === 0) {
+                    return $dashesStart + 4;
+                }
+                $position = $dashesStart + 1;
+            }
+            return $htmlLength;
+        }
+        if (substr_compare($html, 'doctype', $markupStart + 2, 7, true) === 0) {
+            $position = $markupStart + 9;
+            $position += strcspn($html, '[>', $position);
+            if (($html[$position] ?? '') === '[') {
+                $subsetEnd = strpos($html, ']', $position);
+                if ($subsetEnd === false) {
+                    return $htmlLength;
+                }
+                $position = $subsetEnd;
+            }
+            return static::findEndOfBogusComment($html, $position);
+        }
+        return static::findEndOfBogusComment($html, $markupStart + 2);
+    }
+
+    /**
+     * The offset after the next `>` from $position; the end of the HTML when there is none.
+     */
+    protected static function findEndOfBogusComment(string $html, int $position): int
+    {
+        $markupEnd = strpos($html, '>', min($position, strlen($html)));
+        return $markupEnd === false ? strlen($html) : $markupEnd + 1;
+    }
+
+    /**
+     * A replacement by a regular expression that fails loudly: a PCRE error (a backtrack or JIT limit) must never let
+     * unescaped text through or empty a page silently.
+     *
+     * @param string $pattern
+     * @param string $replacement
+     * @param string $subject
+     * @return string
+     * @throws UntrustedContentException the expression failed
+     */
+    protected static function replaceMatches(string $pattern, string $replacement, string $subject): string
+    {
+        $replacedSubject = preg_replace($pattern, $replacement, $subject);
+        if ($replacedSubject === null) {
+            throw new UntrustedContentException('A regular expression of the markdown conversion failed: ' . preg_last_error_msg());
+        }
+        return $replacedSubject;
     }
 
     /**
@@ -415,7 +782,7 @@ class HtmlMarkdownConverter
         if ($titleElement === null) {
             return null;
         }
-        $title = static::collapseInline((string)preg_replace(
+        $title = static::collapseInline(static::replaceMatches(
             '/[\x00-\x08\x0E-\x1F\x7F]/',
             '',
             mb_substr($titleElement->textContent, 0, 4 * static::MAX_TITLE_CHARACTERS)
@@ -548,9 +915,9 @@ class HtmlMarkdownConverter
             case 'h4':
             case 'h5':
             case 'h6':
-                $headingText = static::escapeMarkdownLineStart(static::collapseInline(
+                $headingText = static::finishLineOfText(static::collapseInline(
                     static::convertInlineChildren($blockElement, $baseUrl, $nestingDepth, false, false, $htmlMarkdownOutputBudget)
-                ));
+                ), true, $htmlMarkdownOutputBudget);
                 if ($headingText === '') {
                     return [];
                 }
@@ -737,22 +1104,37 @@ class HtmlMarkdownConverter
         }
         $paragraphLines = [];
         foreach (explode("\n", $paragraphMarkdown) as $paragraphLine) {
-            $paragraphLine = trim((string)preg_replace('/ {2,}/', ' ', $paragraphLine));
+            $paragraphLine = trim(static::replaceMatches('/ {2,}/', ' ', $paragraphLine));
             if ($paragraphLine === '') {
                 if ($paragraphLines !== [] && end($paragraphLines) !== '') {
                     $paragraphLines[] = '';
                 }
                 continue;
             }
-            $escapedLine = static::escapeMarkdownLineStart($paragraphLine);
-            $htmlMarkdownOutputBudget->chargeCharacters(strlen($escapedLine) - strlen($paragraphLine));
-            $paragraphLines[] = $escapedLine;
+            $paragraphLines[] = static::finishLineOfText($paragraphLine, true, $htmlMarkdownOutputBudget);
         }
         if (end($paragraphLines) === '') {
             array_pop($paragraphLines);
         }
         $markdownBlocks[] = implode("\n", $paragraphLines);
         return $markdownBlocks;
+    }
+
+    /**
+     * A line of inline markdown put together (a paragraph line, a heading, a table cell): the triggers of GFM autolinks
+     * broken across the nodes it was made of, at a line start also what would open a block; the characters added are
+     * charged.
+     *
+     * @throws UntrustedContentException a regular expression failed
+     */
+    protected static function finishLineOfText(string $inlineMarkdown, bool $isLineStart, HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget): string
+    {
+        $finishedLine = static::breakAutolinkTriggers($inlineMarkdown);
+        if ($isLineStart) {
+            $finishedLine = static::escapeMarkdownLineStart($finishedLine);
+        }
+        $htmlMarkdownOutputBudget->chargeCharacters(strlen($finishedLine) - strlen($inlineMarkdown));
+        return $finishedLine;
     }
 
     /**
@@ -813,7 +1195,7 @@ class HtmlMarkdownConverter
     protected static function convertPreformatted(DOMElement $preElement, HtmlMarkdownOutputBudget $htmlMarkdownOutputBudget): array
     {
         $preformattedText = static::findVisibleText($preElement, $htmlMarkdownOutputBudget->findPieceCharacterLimit(), false);
-        $preformattedText = (string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', str_replace(["\r\n", "\r"], "\n", $preformattedText));
+        $preformattedText = static::replaceMatches('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', str_replace(["\r\n", "\r"], "\n", $preformattedText));
         $preformattedText = rtrim(ltrim($preformattedText, "\n"));
         if (trim($preformattedText) === '') {
             return [];
@@ -855,18 +1237,26 @@ class HtmlMarkdownConverter
     /**
      * An absolute http(s) URL as a link target: every byte outside the unreserved and reserved URL characters is
      * percent-encoded (white space, controls, `\`, `(`, `)`, `<`, `>`, `|`, quotes, backticks, braces, non-ASCII), so
-     * the target can neither end the link early, run into what follows, nor split a table row.
+     * the target can neither end the link early, run into what follows, nor split a table row; `&` is written `&amp;`
+     * (a renderer decodes entities in a target: the page's `&#64;` stays those characters, never an `@` that changes the
+     * host).
      *
      * @param string $absoluteUrl
      * @return string
+     * @throws UntrustedContentException a regular expression failed
      */
     protected static function encodeLinkTarget(string $absoluteUrl): string
     {
-        return (string)preg_replace_callback(
+        $encodedTarget = preg_replace_callback(
             static::LINK_TARGET_UNENCODED_CHARACTERS_PATTERN,
             static fn(array $characterMatches): string => sprintf('%%%02X', ord($characterMatches[0])),
             $absoluteUrl
         );
+        if ($encodedTarget === null) {
+            throw new UntrustedContentException('A regular expression of the markdown conversion failed: ' . preg_last_error_msg());
+        }
+        // a renderer decodes entities in a target: `&` is written `&amp;`, so `&#64;` of the page never becomes `@`
+        return str_replace('&', '&amp;', $encodedTarget);
     }
 
     /**
@@ -958,7 +1348,11 @@ class HtmlMarkdownConverter
                 }
                 $cellTexts[] = static::isHidden($cellNode)
                     ? ''
-                    : static::collapseInline(static::convertInlineChildren($cellNode, $baseUrl, $nestingDepth + 2, false, false, $htmlMarkdownOutputBudget));
+                    : static::finishLineOfText(
+                        static::collapseInline(static::convertInlineChildren($cellNode, $baseUrl, $nestingDepth + 2, false, false, $htmlMarkdownOutputBudget)),
+                        false,
+                        $htmlMarkdownOutputBudget
+                    );
             }
             if ($cellTexts !== [] && implode('', $cellTexts) !== '') {
                 $tableRows[] = $cellTexts;
@@ -993,7 +1387,7 @@ class HtmlMarkdownConverter
         if ($domElement->hasAttribute('hidden') || strtolower(trim($domElement->getAttribute('aria-hidden'))) === 'true') {
             return true;
         }
-        $style = strtolower((string)preg_replace('/\s+/', '', $domElement->getAttribute('style')));
+        $style = strtolower(static::replaceMatches('/\s+/', '', $domElement->getAttribute('style')));
         return str_contains($style, 'display:none') || str_contains($style, 'visibility:hidden');
     }
 
@@ -1065,7 +1459,7 @@ class HtmlMarkdownConverter
             $lastLineStart = strrpos($cutMarkdown, "\n");
             $lastLineStart = $lastLineStart === false ? 0 : $lastLineStart + 1;
             $lastLine = substr($cutMarkdown, $lastLineStart);
-            $lastLine = substr($lastLine, 0, static::findBalancedPrefixLengthOfLine($lastLine));
+            $lastLine = rtrim(substr($lastLine, 0, static::findBalancedPrefixLengthOfLine($lastLine)));
             // a quote, list or heading marker whose content was cut off goes with it, so do the start of a fence (a
             // whole fence line here closes its block: outside a block, the last fence closed one) and of a rule
             if (preg_match('/^(?:>|\s|-|\d{1,9}\.)*(?:`*|#{1,6}|\*{1,2})$/', $lastLine) === 1
@@ -1119,7 +1513,7 @@ class HtmlMarkdownConverter
             }
             if ($openFence === null) {
                 $openFence = $fenceMatches[2];
-                $openFencePrefix = (string)preg_replace('/[^\s>]/', ' ', $fenceMatches[1]);
+                $openFencePrefix = static::replaceMatches('/[^\s>]/', ' ', $fenceMatches[1]);
             } elseif (strlen($fenceMatches[2]) >= strlen($openFence)) {
                 // content never holds a backtick run as long as its fence
                 $openFence = null;
@@ -1150,6 +1544,13 @@ class HtmlMarkdownConverter
                     break;
                 }
                 $position += 2;
+            } elseif ($character === '&') {
+                // an entity of the converter (`&lt;`, `&#8203;`) is kept whole or not at all
+                $entityLength = strpos(substr($line, $position, 9), ';');
+                if ($entityLength === false) {
+                    break;
+                }
+                $position += $entityLength + 1;
             } elseif ($character === '[') {
                 $openLinkCount++;
                 $position++;
@@ -1192,7 +1593,7 @@ class HtmlMarkdownConverter
     {
         $textLength = strlen($text);
         if ($textLength <= static::WHITE_SPACE_COLLAPSE_CHUNK_BYTES) {
-            return mb_substr((string)preg_replace('/\s+/u', ' ', $text), 0, $maxCharacters);
+            return mb_substr(static::replaceMatches('/\s+/u', ' ', $text), 0, $maxCharacters);
         }
         $collapsedText = '';
         $offset = 0;
@@ -1202,11 +1603,11 @@ class HtmlMarkdownConverter
             while ($chunkEnd < $textLength && (ord($text[$chunkEnd]) & 0xC0) === 0x80) {
                 $chunkEnd++;
             }
-            $collapsedText .= (string)preg_replace('/\s+/u', ' ', substr($text, $offset, $chunkEnd - $offset));
+            $collapsedText .= static::replaceMatches('/\s+/u', ' ', substr($text, $offset, $chunkEnd - $offset));
             $offset = $chunkEnd;
         }
         // a white space run across two chunks
-        return mb_substr((string)preg_replace('/\s+/u', ' ', $collapsedText), 0, $maxCharacters);
+        return mb_substr(static::replaceMatches('/\s+/u', ' ', $collapsedText), 0, $maxCharacters);
     }
 
     /**
@@ -1229,6 +1630,6 @@ class HtmlMarkdownConverter
 
     protected static function collapseInline(string $text): string
     {
-        return trim((string)preg_replace('/\s+/u', ' ', $text));
+        return trim(static::replaceMatches('/\s+/u', ' ', $text));
     }
 }

@@ -97,7 +97,7 @@ class HtmlMarkdownConverterTest extends TestCase
         $this->assertStringNotContainsString('lollol', $markdown);
         $this->assertStringNotContainsString(']>', $markdown);
         // entities of the text become characters of the text, escaped: never markup that a renderer runs
-        $this->assertStringContainsString('text \\<script\\>alert\\(2\\)\\</script\\> \\&amp;', $markdown);
+        $this->assertStringContainsString('text &lt;script&gt;alert\\(2\\)&lt;/script&gt; &amp;amp;', $markdown);
         $this->assertStringContainsString('click data', $markdown);
         $this->assertStringContainsString('[tricky\\]\\(javascript:alert\\(5\\)\\)](https://example.com/x%29]%28javascript:alert%284%29)', $markdown);
         $this->assertSame([], ConverterMarkdownChecker::findViolations($markdown), $markdown);
@@ -118,9 +118,9 @@ class HtmlMarkdownConverterTest extends TestCase
 
         $this->assertStringContainsString('\\[click\\]\\(javascript:alert%281%29\\)', $markdown);
         $this->assertStringContainsString('\\!\\[img\\]\\(https://evil.example/x.png\\)', $markdown);
-        $this->assertStringContainsString('\\<img src=x onerror=alert\\(1\\)\\>', $markdown);
-        $this->assertStringContainsString('\\<https://evil.example/auto\\>', $markdown);
-        $this->assertStringContainsString('\\&lt;b\\&gt;', $markdown);
+        $this->assertStringContainsString('&lt;img src=x onerror=alert\\(1\\)&gt;', $markdown);
+        $this->assertStringContainsString('&lt;https://evil.example/auto&gt;', $markdown);
+        $this->assertStringContainsString('&amp;lt;b&amp;gt;', $markdown);
         // inline code is text like any other: escaped, no code span whose delimiters could meet a neighbour's
         $this->assertStringContainsString('a x\\`\\]\\(javascript:alert\\(2\\)\\)\\`y b \\`edge', $markdown);
         $this->assertStringContainsString('\\*not bold\\* \\_not em\\_ snake\\_case', $markdown);
@@ -299,7 +299,7 @@ class HtmlMarkdownConverterTest extends TestCase
     {
         $htmlMarkdown = HtmlMarkdownConverter::convertPlainTextToMarkdown("Line one\r\n\r\n\r\nLine\x07 two <b>", 'https://example.com/t.txt');
 
-        $this->assertSame("Line one\n\nLine two \\<b\\>", $htmlMarkdown->markdown);
+        $this->assertSame("Line one\n\nLine two &lt;b&gt;", $htmlMarkdown->markdown);
         $this->assertSame('\\[x\\]\\(javascript:alert\\(1\\)\\)', HtmlMarkdownConverter::convertPlainTextToMarkdown('[x](javascript:alert(1))', 'https://example.com/t.txt')->markdown);
         $this->assertNull($htmlMarkdown->title);
     }
