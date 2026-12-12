@@ -10,8 +10,14 @@ use DDD\Infrastructure\Untrusted\RasterImageDecoder;
 use DDD\Infrastructure\Untrusted\SvgRasterizer;
 use DDD\Infrastructure\Untrusted\UntrustedInputRuntimeCheck;
 use DDD\Infrastructure\Untrusted\UntrustedInputRuntimeChecks;
+use Composer\Autoload\ClassLoader;
 use Imagick;
+use ReflectionClass;
+use Symfony\Component\Process\Exception\ProcessSignaledException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\ExecutableFinder;
+use Symfony\Component\Process\PhpExecutableFinder;
+use Symfony\Component\Process\Process;
 use Throwable;
 
 /**
@@ -22,6 +28,12 @@ use Throwable;
  * off (no rsvg-convert, resvg configured, no memory cap; no failure), BROKEN when it is on but renders no PNG. The
  * renderer probe runs at most once per process (memo) unless a fresh probe is asked for. Used by `app:untrusted-input:check-runtime` (image
  * build, deploy, CI) and by a host's health check.
+ *
+ * Each interpreter coder is read in a PHP child process of its own ({@see self::checkCoderIsRefused()}): an open
+ * coder may crash natively on the probe (ImageMagick 6.9.11 under a distribution's default policy: MSL segfaults,
+ * TEXT aborts), and a crash in this process would end the command or the health check without a word. A child that
+ * dies without an answer is reported UNSAFE: the coder ran. The coder results are probed once per process (memo)
+ * unless a fresh probe is asked for; the command always probes afresh.
  *
  * The probe bodies are harmless (they draw nothing and read no file); on an unsafe runtime they are interpreted once.
  */
@@ -39,7 +51,7 @@ class UntrustedInputRuntimeCheckService extends Service
     ];
 
     /** @var string Messages of a coder that was refused, not run: a policy denial or a coder that is not installed */
-    public const string REFUSAL_MESSAGE_PATTERN = '/not authorized|not allowed by the security policy|security policy|no decode delegate|NoDecodeDelegate|unable to load module|UnableToOpenModule/i';
+    public const string REFUSAL_MESSAGE_PATTERN = '/not authorized|unable to set format|not allowed by the security policy|security policy|no decode delegate|NoDecodeDelegate|unable to load module|UnableToOpenModule/i';
 
     /** @var string A 3×2 PNG (base64): the raster check needs neither GD nor an encoder to make its input */
     public const string RASTER_PROBE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII=';
@@ -53,15 +65,57 @@ class UntrustedInputRuntimeCheckService extends Service
     /** @var UntrustedInputRuntimeCheck|null The renderer probe of this process (health checks start the renderer once) */
     protected static ?UntrustedInputRuntimeCheck $memoizedSvgRasterizerCheck = null;
 
+    /** @var string The line prefix of a coder probe's answer on the child's stdout */
+    public const string CODER_PROBE_ANSWER_PREFIX = 'DDD_IMAGEMAGICK_CODER_PROBE ';
+
+    /** @var string Answer: the coder decoded the probe */
+    public const string CODER_PROBE_ANSWER_DECODED = 'DECODED';
+
+    /** @var string Answer: the read threw; the base64 of the message follows after a space */
+    public const string CODER_PROBE_ANSWER_THREW = 'THREW';
+
+    /** @var string Answer: the child's PHP has no imagick (another ini): the probe runs in this process instead */
+    public const string CODER_PROBE_ANSWER_IMAGICK_MISSING = 'IMAGICK_MISSING';
+
+    /** @var int Seconds a coder probe child may run */
+    public const int CODER_PROBE_TIMEOUT_SECONDS = 30;
+
+    /**
+     * @var string The code of a coder probe child (`php -r`), constant: the values are arguments (the Composer
+     *     autoloader, the coder, the base64 of the probe body). Answers one line {@see self::CODER_PROBE_ANSWER_PREFIX}…
+     */
+    public const string CODER_PROBE_CHILD_CODE = <<<'PHP'
+        $answerPrefix = 'DDD_IMAGEMAGICK_CODER_PROBE ';
+        if (!extension_loaded('imagick')) {
+            fwrite(STDOUT, $answerPrefix . "IMAGICK_MISSING\n");
+            exit(0);
+        }
+        require $argv[1];
+        \DDD\Infrastructure\Untrusted\RasterImageDecoder::applyResourceLimits();
+        $imagick = new \Imagick();
+        try {
+            $imagick->setFormat($argv[2]);
+            $imagick->readImageBlob((string)base64_decode($argv[3], true));
+            fwrite(STDOUT, $answerPrefix . "DECODED\n");
+        } catch (\Throwable $throwable) {
+            fwrite(STDOUT, $answerPrefix . 'THREW ' . base64_encode($throwable->getMessage()) . "\n");
+        }
+        PHP;
+
+    /** @var UntrustedInputRuntimeCheck[] The coder checks of this process by coder (a probe of the host) */
+    protected static array $memoizedCoderChecksByCoder = [];
+
     /** @var string[] Executables that must not be on the PATH of a process that handles foreign bytes */
     public const array FORBIDDEN_EXECUTABLES = ['gs', 'gsc', 'gsx'];
 
     /**
      * @param bool $probeSvgRasterizerAgain true: run the SVG renderer probe afresh (the command does); false: reuse
      *        the probe result of this process when there is one
+     * @param bool $probeImageMagickCodersAgain true: read the interpreter probes afresh (the command does); false:
+     *        reuse the coder results of this process when there are some
      * @return UntrustedInputRuntimeChecks
      */
-    public function checkRuntime(bool $probeSvgRasterizerAgain = false): UntrustedInputRuntimeChecks
+    public function checkRuntime(bool $probeSvgRasterizerAgain = false, bool $probeImageMagickCodersAgain = false): UntrustedInputRuntimeChecks
     {
         $untrustedInputRuntimeChecks = new UntrustedInputRuntimeChecks();
         if (!extension_loaded('imagick')) {
@@ -69,7 +123,11 @@ class UntrustedInputRuntimeCheckService extends Service
             $untrustedInputRuntimeChecks->add($imagickExtensionCheck);
         } else {
             foreach (static::INTERPRETER_PROBE_BODIES as $coder => $probeBody) {
-                $coderCheck = $this->checkCoderIsRefused($coder, $probeBody);
+                if ($probeImageMagickCodersAgain || !isset(static::$memoizedCoderChecksByCoder[$coder])) {
+                    static::$memoizedCoderChecksByCoder[$coder] = $this->checkCoderIsRefused($coder, $probeBody);
+                }
+                $memoizedCoderCheck = static::$memoizedCoderChecksByCoder[$coder];
+                $coderCheck = $this->createCheck($memoizedCoderCheck->name, $memoizedCoderCheck->status, $memoizedCoderCheck->detail);
                 $untrustedInputRuntimeChecks->add($coderCheck);
             }
             $rasterCoderCheck = $this->checkRasterCoderWorks();
@@ -179,12 +237,158 @@ class UntrustedInputRuntimeCheckService extends Service
     }
 
     /**
-     * Reads the probe body with the coder named explicitly (what an unpinned read of hostile bytes would reach).
+     * Reads the probe body with the coder named explicitly (what an unpinned read of hostile bytes would reach), in a
+     * PHP child process ({@see self::startCoderProbeChildProcess()}): a native crash of an open coder ends the child,
+     * not this process, and is reported UNSAFE. Where no child can be started (no PHP CLI binary, no process
+     * functions) or the child's PHP has no imagick, the probe runs in this process as before.
      * @param string $coder
      * @param string $probeBody
      * @return UntrustedInputRuntimeCheck
      */
     protected function checkCoderIsRefused(string $coder, string $probeBody): UntrustedInputRuntimeCheck
+    {
+        $checkName = 'imagemagick-reads-' . strtolower($coder);
+        $workingDirectory = null;
+        try {
+            $workingDirectory = IsolatedProcess::createWorkingDirectory('imagemagick-coder-probe');
+            $coderProbeProcess = $this->startCoderProbeChildProcess($coder, $probeBody, $workingDirectory);
+        } catch (Throwable $throwable) {
+            $coderProbeProcess = null;
+        }
+        try {
+            if ($coderProbeProcess === null) {
+                return $this->checkCoderIsRefusedInThisProcess($coder, $probeBody);
+            }
+            $coderProbeAnswer = $this->findCoderProbeAnswer($coderProbeProcess->getOutput());
+            if ($coderProbeAnswer === null) {
+                return $this->createCheck(
+                    $checkName,
+                    UntrustedInputRuntimeCheck::STATUS_UNSAFE,
+                    "ImageMagick crashed while reading {$coder} (" . $this->describeEndOfProcess($coderProbeProcess)
+                    . '): the coder ran; install an allow-list policy.xml'
+                );
+            }
+            if ($coderProbeAnswer === static::CODER_PROBE_ANSWER_IMAGICK_MISSING) {
+                return $this->checkCoderIsRefusedInThisProcess($coder, $probeBody);
+            }
+            if ($coderProbeAnswer === static::CODER_PROBE_ANSWER_DECODED) {
+                return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_UNSAFE, "ImageMagick decoded {$coder}: install an allow-list policy.xml");
+            }
+            $encodedMessage = substr($coderProbeAnswer, strlen(static::CODER_PROBE_ANSWER_THREW) + 1);
+            return $this->createCheckOfCoderReadFailure($checkName, $coder, (string)base64_decode($encodedMessage, true));
+        } finally {
+            if ($workingDirectory !== null) {
+                IsolatedProcess::removeWorkingDirectory($workingDirectory);
+            }
+        }
+    }
+
+    /**
+     * Runs the coder probe child ({@see self::createCoderProbeChildProcess()}) to its end. A child that dies of a
+     * signal or hits the backstop time limit is returned too: it gave no answer.
+     * @param string $coder
+     * @param string $probeBody
+     * @param string $workingDirectory
+     * @return Process|null the ended child; null when no child can be created
+     */
+    protected function startCoderProbeChildProcess(string $coder, string $probeBody, string $workingDirectory): ?Process
+    {
+        $coderProbeProcess = $this->createCoderProbeChildProcess($coder, $probeBody, $workingDirectory);
+        if ($coderProbeProcess === null) {
+            return null;
+        }
+        try {
+            $coderProbeProcess->run();
+        } catch (ProcessSignaledException) {
+            // the child died of a signal (a native crash of the coder): no answer, reported UNSAFE by the caller
+        } catch (ProcessTimedOutException) {
+            // stopped by the backstop (no `timeout` binary): no answer, reported as a crash of the coder
+        }
+        return $coderProbeProcess;
+    }
+
+    /**
+     * The PHP child that reads one probe body ({@see self::CODER_PROBE_CHILD_CODE}) as an {@see IsolatedProcess}:
+     * stripped environment, closed descriptors, a time limit, no address-space cap (the PHP runtime maps more than a
+     * converter; ImageMagick's own resource limits apply).
+     * @param string $coder
+     * @param string $probeBody
+     * @param string $workingDirectory
+     * @return Process|null null when no PHP CLI binary or no Composer autoloader is found
+     */
+    protected function createCoderProbeChildProcess(string $coder, string $probeBody, string $workingDirectory): ?Process
+    {
+        $phpBinary = (new PhpExecutableFinder())->find(false);
+        $autoloadPath = $this->findComposerAutoloadPath();
+        if ($phpBinary === false || $phpBinary === '' || $autoloadPath === null) {
+            return null;
+        }
+        return IsolatedProcess::create(
+            $phpBinary,
+            ['-d', 'display_errors=stderr', '-r', static::CODER_PROBE_CHILD_CODE, '--', $autoloadPath, $coder, base64_encode($probeBody)],
+            $workingDirectory,
+            static::CODER_PROBE_TIMEOUT_SECONDS,
+            null
+        );
+    }
+
+    /**
+     * @return string|null the `autoload.php` of the Composer installation this class was loaded by
+     */
+    protected function findComposerAutoloadPath(): ?string
+    {
+        if (!class_exists(ClassLoader::class, false)) {
+            return null;
+        }
+        $classLoaderFile = (new ReflectionClass(ClassLoader::class))->getFileName();
+        if ($classLoaderFile === false) {
+            return null;
+        }
+        $autoloadPath = dirname($classLoaderFile, 2) . '/autoload.php';
+        return is_file($autoloadPath) ? $autoloadPath : null;
+    }
+
+    /**
+     * @param string $childOutput
+     * @return string|null the answer after {@see self::CODER_PROBE_ANSWER_PREFIX}; null when the child gave none (it
+     *     crashed or was killed)
+     */
+    protected function findCoderProbeAnswer(string $childOutput): ?string
+    {
+        foreach (explode("\n", $childOutput) as $outputLine) {
+            if (str_starts_with($outputLine, static::CODER_PROBE_ANSWER_PREFIX)) {
+                return trim(substr($outputLine, strlen(static::CODER_PROBE_ANSWER_PREFIX)));
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param Process $endedProcess
+     * @return string how the child ended: its signal, its exit code, or the time limit
+     */
+    protected function describeEndOfProcess(Process $endedProcess): string
+    {
+        if ($endedProcess->isTerminated() && $endedProcess->hasBeenSignaled()) {
+            return 'signal ' . $endedProcess->getTermSignal();
+        }
+        $exitCode = $endedProcess->getExitCode();
+        if ($exitCode === 124) {
+            return 'time limit of ' . static::CODER_PROBE_TIMEOUT_SECONDS . ' s';
+        }
+        if ($exitCode !== null && $exitCode > 128) {
+            return 'signal ' . ($exitCode - 128);
+        }
+        return 'exit code ' . ($exitCode ?? 'unknown') . ', no answer';
+    }
+
+    /**
+     * The probe in this process (no child possible): a native crash of an open coder ends this process.
+     * @param string $coder
+     * @param string $probeBody
+     * @return UntrustedInputRuntimeCheck
+     */
+    protected function checkCoderIsRefusedInThisProcess(string $coder, string $probeBody): UntrustedInputRuntimeCheck
     {
         $checkName = 'imagemagick-reads-' . strtolower($coder);
         RasterImageDecoder::applyResourceLimits();
@@ -194,15 +398,27 @@ class UntrustedInputRuntimeCheckService extends Service
             $imagick->readImageBlob($probeBody);
             return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_UNSAFE, "ImageMagick decoded {$coder}: install an allow-list policy.xml");
         } catch (Throwable $throwable) {
-            $message = substr($throwable->getMessage(), 0, 200);
-            if (preg_match(static::REFUSAL_MESSAGE_PATTERN, $throwable->getMessage()) === 1) {
-                return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_SAFE, 'refused: ' . $message);
-            }
-            // the coder ran (and failed on the probe): it would run on hostile bytes too
-            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_UNSAFE, "ImageMagick ran the {$coder} coder ({$message}): install an allow-list policy.xml");
+            return $this->createCheckOfCoderReadFailure($checkName, $coder, $throwable->getMessage());
         } finally {
             $imagick->clear();
         }
+    }
+
+    /**
+     * A read that threw: SAFE when ImageMagick refused the coder (policy, not installed), UNSAFE when the coder ran
+     * and failed on the probe (it would run on hostile bytes too).
+     * @param string $checkName
+     * @param string $coder
+     * @param string $exceptionMessage
+     * @return UntrustedInputRuntimeCheck
+     */
+    protected function createCheckOfCoderReadFailure(string $checkName, string $coder, string $exceptionMessage): UntrustedInputRuntimeCheck
+    {
+        $message = substr($exceptionMessage, 0, 200);
+        if (preg_match(static::REFUSAL_MESSAGE_PATTERN, $exceptionMessage) === 1) {
+            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_SAFE, 'refused: ' . $message);
+        }
+        return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_UNSAFE, "ImageMagick ran the {$coder} coder ({$message}): install an allow-list policy.xml");
     }
 
     /**

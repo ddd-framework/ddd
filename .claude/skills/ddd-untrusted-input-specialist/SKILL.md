@@ -434,8 +434,17 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   BROKEN (exit 1) when it is on but renders no PNG. The probe is
   `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_BODY`, drawn at
   `UntrustedInputRuntimeCheckService::SVG_RASTERIZER_PROBE_EDGE_PIXELS`. Health checks call
-  `UntrustedInputRuntimeCheckService::checkRuntime()->isSafe()`: the renderer probe runs at most once per process
-  (static memo); `checkRuntime(probeSvgRasterizerAgain: true)` probes afresh, which the command always does.
+  `UntrustedInputRuntimeCheckService::checkRuntime()->isSafe()`: the renderer probe and the coder probes run at most
+  once per process (static memo); `checkRuntime(probeSvgRasterizerAgain: true, probeImageMagickCodersAgain: true)`
+  probes afresh, which the command always does. Each interpreter coder is read in a PHP child process of its own
+  (`UntrustedInputRuntimeCheckService::CODER_PROBE_CHILD_CODE`, an `IsolatedProcess`; it answers one line
+  `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_PREFIX` + `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_DECODED` /
+  `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_THREW` /
+  `UntrustedInputRuntimeCheckService::CODER_PROBE_ANSWER_IMAGICK_MISSING`, at most
+  `UntrustedInputRuntimeCheckService::CODER_PROBE_TIMEOUT_SECONDS`): an open coder that crashes natively — ImageMagick
+  6.9.11 under Debian's default policy, which refuses PS/EPS/PDF only: MSL segfaults, TEXT aborts — is reported UNSAFE
+  (`crashed while reading MSL (signal 11)`) instead of ending the command with exit 139 and no output. Without a PHP
+  CLI binary or with no imagick in the child's PHP the probe runs in the process as before.
   Two more entries, never a failure: `inherited-descriptor-closing` (SAFE when bash or busybox closes the inherited
   descriptors, UNAVAILABLE when isolated processes inherit them as before) and `process-sandbox` (UNAVAILABLE when
   bubblewrap does not run here — the detail names util-linux `unshare` 2.36.1 and gVisor —, and also when it runs with

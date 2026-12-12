@@ -38,6 +38,10 @@ applies the policies in file order and the last match wins: deny everything, the
 - Pseudo-formats (`plasma:`, `xc:`, `label:`, `text:`) are refused by this policy; code that draws with them needs its
   own coder entry and must never get foreign input.
 - Remove Ghostscript (`gs`) from the image when nothing needs it; keep the `libgs` library if another package links it.
+- **ImageMagick 6 (Debian / Ubuntu `libmagickwand-6`)**: the same file as `/etc/ImageMagick-6/policy.xml` works
+  (6.9.11: `{…}` patterns, `module` domain, last match wins). The distribution's default refuses only PS, EPS, PDF and
+  XPS: MVG decodes, and an unpinned read of MSL (segfault) or TEXT (assertion abort) kills the PHP process — always
+  replace it.
 - Build step after installing the file: `php bin/console app:untrusted-input:check-runtime` (fails the build when a
   coder is open or `gs` is on the PATH).
 - `RasterImageDecoder::applyResourceLimits()` stays at or below these ceilings (Imagick can only lower them).

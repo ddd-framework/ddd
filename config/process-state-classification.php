@@ -69,7 +69,7 @@ return [
         'DDD\Infrastructure\Services\IssuesLogService::$settings' => 'issues-log configuration',
         'DDD\Infrastructure\Services\IssuesLogService::$loggedThrowables' => 'a WeakMap of throwables already logged; holds no row',
         'DDD\Infrastructure\Services\SourceMapResolverService::$storeErrorLoggedReleases' => 'releases whose store error was logged',
-        'DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService::$memoizedSvgRasterizerCheck' => 'a probe of the host',
+        'DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService::$*' => 'probes of the host (SVG renderer, ImageMagick coders)',
         'DDD\Infrastructure\Untrusted\IsolatedProcess::$*' => 'probes of the host (shell, bubblewrap)',
         'DDD\Infrastructure\Services\Service::$declaredThrowErrorsDefaultsByClass' => 'defaults declared by code',
         'DDD\Domain\Common\Services\AIBadgeStampService::$shippedSettings' => 'shipped configuration',

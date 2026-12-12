@@ -4,6 +4,16 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+- fix(untrusted): `app:untrusted-input:check-runtime` and `UntrustedInputRuntimeCheckService::checkRuntime()` read
+  each interpreter coder probe (PS, EPS, PDF, SVG, MVG, MSL, TEXT) in a PHP child process of its own
+  (`IsolatedProcess`, `UntrustedInputRuntimeCheckService::CODER_PROBE_CHILD_CODE`). An open coder that crashes
+  natively no longer kills the command (before: exit 139, no output): with ImageMagick 6.9.11 under Debian's default
+  policy (refuses PS/EPS/PDF/XPS only) MSL segfaulted and TEXT aborted; both are now reported UNSAFE
+  (`ImageMagick crashed while reading MSL (signal 11)`), MVG UNSAFE as decoded. Without a PHP CLI binary, or with no
+  imagick in the child's PHP, the probe runs in the process as before. "Unable to set format" (the coder is not
+  installed) now counts as refused. The coder probes run once per process like the renderer probe;
+  `checkRuntime(probeImageMagickCodersAgain: true)` probes afresh (the command does). Nothing changes for an image
+  with an allow-list `policy.xml`.
 - docs(untrusted): under gVisor the sandbox's network namespace has its own loopback up (gVisor brings it up itself);
   still no route and no host access. "Loopback down" holds on runc only.
 

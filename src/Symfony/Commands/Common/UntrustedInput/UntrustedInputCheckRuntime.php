@@ -29,7 +29,7 @@ class UntrustedInputCheckRuntime extends Command
     {
         /** @var UntrustedInputRuntimeCheckService $untrustedInputRuntimeCheckService */
         $untrustedInputRuntimeCheckService = DDDService::instance()->getService(UntrustedInputRuntimeCheckService::class);
-        $untrustedInputRuntimeChecks = $untrustedInputRuntimeCheckService->checkRuntime(probeSvgRasterizerAgain: true);
+        $untrustedInputRuntimeChecks = $untrustedInputRuntimeCheckService->checkRuntime(probeSvgRasterizerAgain: true, probeImageMagickCodersAgain: true);
         if ($input->getOption('format') === 'json') {
             $output->writeln((string)json_encode($untrustedInputRuntimeChecks->toObject(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
             return $untrustedInputRuntimeChecks->isSafe() ? Command::SUCCESS : Command::FAILURE;
