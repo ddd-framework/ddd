@@ -10,7 +10,10 @@ use XMLReader;
 
 /**
  * Parses XML and HTML from outside: no network, no DTD load, no entity substitution, no `PARSEHUGE`, a size cap, and
- * a document with a DOCTYPE is refused (no internal entities, no billion laughs). libxml errors never reach the output.
+ * a document with a DOCTYPE is refused (no internal entities, no billion laughs). libxml errors never reach the output
+ * and are never collected: a parse runs with libxml's internal error list switched off and its reports suppressed
+ * (a list of every error of a broken document grew without bound: 2 MB of `&` exhausted 128 MB), and the caller's
+ * error handling is restored afterwards.
  */
 class SafeXml
 {
@@ -19,6 +22,15 @@ class SafeXml
 
     /** @var int libxml flags of every parse: no network; nothing that loads a DTD or substitutes entities is set */
     public const int LIBXML_FLAGS = LIBXML_NONET | LIBXML_NOCDATA;
+
+    /** @var int libxml flags that suppress the parser's error and warning reports */
+    public const int LIBXML_SILENT_FLAGS = LIBXML_NOERROR | LIBXML_NOWARNING;
+
+    /**
+     * @var int libxml's `HTML_PARSE_IGNORE_ENC`: the HTML parser ignores every charset the document declares (a
+     *          `<meta charset>`, also one written with entities) and reads the bytes as the UTF-8 the caller gives
+     */
+    public const int HTML_PARSE_IGNORE_ENCODING = 2097152;
 
     /**
      * @param string $xml
@@ -30,15 +42,11 @@ class SafeXml
     {
         static::assertParsable($xml, $maxBytes);
         $domDocument = new DOMDocument();
-        $previousErrorHandling = libxml_use_internal_errors(true);
-        try {
-            $loaded = $domDocument->loadXML($xml, static::LIBXML_FLAGS);
-            if (!$loaded || $domDocument->doctype !== null) {
-                throw new UntrustedContentException('The XML document is not well-formed or declares a DOCTYPE.');
-            }
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previousErrorHandling);
+        $loaded = static::runWithoutCollectingErrors(
+            static fn(): bool => $domDocument->loadXML($xml, static::LIBXML_FLAGS | static::LIBXML_SILENT_FLAGS)
+        );
+        if (!$loaded || $domDocument->doctype !== null) {
+            throw new UntrustedContentException('The XML document is not well-formed or declares a DOCTYPE.');
         }
         return $domDocument;
     }
@@ -60,7 +68,8 @@ class SafeXml
 
     /**
      * Parses HTML (tolerant, as a browser would) without network and without implied DOCTYPE handling. Scripts in it
-     * stay inert text nodes: nothing here runs them.
+     * stay inert text nodes: nothing here runs them. The bytes are read as UTF-8 whatever charset the document declares
+     * (convert foreign bytes to UTF-8 first): a `<meta charset>` cannot make the parser decode them as UTF-7.
      * @param string $html
      * @param int $maxBytes
      * @return DOMDocument
@@ -72,13 +81,12 @@ class SafeXml
             throw new UntrustedContentException(sprintf('The HTML document is larger than %d bytes.', $maxBytes));
         }
         $domDocument = new DOMDocument();
-        $previousErrorHandling = libxml_use_internal_errors(true);
-        try {
-            $domDocument->loadHTML('<?xml encoding="UTF-8">' . $html, static::LIBXML_FLAGS | LIBXML_NOERROR | LIBXML_NOWARNING);
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previousErrorHandling);
-        }
+        static::runWithoutCollectingErrors(
+            static fn(): bool => $domDocument->loadHTML(
+                '<?xml encoding="UTF-8">' . $html,
+                static::LIBXML_FLAGS | static::LIBXML_SILENT_FLAGS | static::HTML_PARSE_IGNORE_ENCODING
+            )
+        );
         return $domDocument;
     }
 
@@ -99,6 +107,26 @@ class SafeXml
         $xmlReader->setParserProperty(XMLReader::LOADDTD, false);
         $xmlReader->setParserProperty(XMLReader::SUBST_ENTITIES, false);
         return $xmlReader;
+    }
+
+    /**
+     * Runs a parse with libxml's internal error list switched off (nothing is collected, whatever the document holds)
+     * and a PHP error handler that drops what libxml would still report; both are restored afterwards. Errors a
+     * caller collected before are discarded (switching the list off empties it, as `libxml_clear_errors()` did).
+     *
+     * @param callable(): bool $parse
+     * @return bool what the parse answered
+     */
+    protected static function runWithoutCollectingErrors(callable $parse): bool
+    {
+        $previousErrorHandling = libxml_use_internal_errors(false);
+        set_error_handler(static fn(): bool => true, E_WARNING | E_NOTICE | E_DEPRECATED);
+        try {
+            return (bool)$parse();
+        } finally {
+            restore_error_handler();
+            libxml_use_internal_errors($previousErrorHandling);
+        }
     }
 
     /**

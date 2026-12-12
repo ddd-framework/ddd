@@ -97,6 +97,13 @@ Notes on what applications must do after an upgrade. Every release is described 
   charset="utf-7">` turned `+ADw-b+AD4-x` into markup the page hid from browsers). `HtmlMarkdown::$title` is one line
   of escaped markdown text like the page's text (before, raw text: a consumer writing `# {title}` re-opened a link).
   Host steps: a consumer that shows the title as plain text shows its backslashes.
+- fix(untrusted, security): `SafeXml` never collects libxml errors: a parse runs with libxml's internal error list
+  switched off, its reports suppressed (`SafeXml::LIBXML_SILENT_FLAGS`, now also for `loadXml()`) and a PHP error
+  handler that drops anything libxml still reports; the caller's setting is restored. Before, every parse error was
+  kept in PHP memory although its output was suppressed: 2 MB of `&` exhausted 128 MB. `SafeXml::loadHtml()` reads
+  the bytes as UTF-8 whatever the document declares (`SafeXml::HTML_PARSE_IGNORE_ENCODING`): before, a `<meta
+  charset>` written with entities (`&#117;tf-7`) made libxml decode the page as UTF-7. Host steps: none; a caller that
+  passed non-UTF-8 HTML converts it first, errors a caller collected before a parse are discarded as before.
 
 ## 4.1.1
 
