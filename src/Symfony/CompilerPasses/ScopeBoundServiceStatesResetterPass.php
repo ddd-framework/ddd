@@ -8,6 +8,7 @@ use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\ScopeBoundServiceStateInterface;
 use DDD\Infrastructure\Services\ScopeBoundServiceStatesResetter;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
+use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
@@ -20,9 +21,18 @@ use Throwable;
  * — into the public {@see ScopeBoundServiceStatesResetter}, as references that yield only instantiated services.
  * Collected by interface, never by a list of classes, so an application's class that replaces a Core service is reset
  * as well.
+ *
+ * Registered at the end of {@see PassConfig::TYPE_OPTIMIZE} ({@see self::PASS_PRIORITY}): decorated services (the inner
+ * service and a decorator implementing the interface) and definitions whose class is set only on a `parent:` are
+ * resolved by then. Not collected: a non-shared service (each instance belongs to its holder), a service built by a
+ * factory whose definition names an interface or a parent class without the marker interface, and a definition added
+ * by a pass that runs later.
  */
 class ScopeBoundServiceStatesResetterPass implements CompilerPassInterface
 {
+    /** Priority in {@see PassConfig::TYPE_OPTIMIZE}: after Symfony's optimization passes (priority 0) */
+    public const int PASS_PRIORITY = -64;
+
     public function process(ContainerBuilder $container): void
     {
         $serviceReferences = [];

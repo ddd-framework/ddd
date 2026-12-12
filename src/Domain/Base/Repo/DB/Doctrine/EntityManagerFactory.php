@@ -32,6 +32,7 @@ use Doctrine\Common\Proxy\AbstractProxyFactory;
 use Doctrine\ORM\ORMSetup;
 use Error;
 use InvalidArgumentException;
+use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use RuntimeException;
 
@@ -560,14 +561,19 @@ class EntityManagerFactory
     /**
      * Resets the scope-bound state of the container's instantiated services through its
      * {@see ScopeBoundServiceStatesResetter} (collected by interface, {@see \DDD\Symfony\CompilerPasses\ScopeBoundServiceStatesResetterPass});
-     * a container without it resets nothing. Never builds a service other than the resetter.
+     * a container without it (built by hand, without the pass) falls back to the built public services that implement
+     * the interface ({@see ScopeBoundServiceStatesResetter::resetScopeBoundStatesOfBuiltServicesOfContainer()}). Never
+     * builds a service other than the resetter.
      *
      * @return int The number of services reset
+     * @throws \Throwable The first failure of a reset, after every other service was reset
      */
     public static function resetScopeBoundServicesOfContainer(ContainerInterface $container): int
     {
         if (!$container->has(ScopeBoundServiceStatesResetter::class)) {
-            return 0;
+            return $container instanceof Container
+                ? ScopeBoundServiceStatesResetter::resetScopeBoundStatesOfBuiltServicesOfContainer($container)
+                : 0;
         }
         $scopeBoundServiceStatesResetter = $container->get(ScopeBoundServiceStatesResetter::class);
         return $scopeBoundServiceStatesResetter instanceof ScopeBoundServiceStatesResetter
@@ -845,8 +851,9 @@ class EntityManagerFactory
     }
 
     /**
-     * A host as compared with the direct host: trimmed, lower case, without a trailing dot; `localhost`, `127.0.0.1`
-     * and `::1` (also `[::1]`) are one loopback host. A unix socket directory stays as written. Another name of the
+     * A host as compared with the direct host: trimmed, lower case, without a trailing dot, an IPv6 address in one
+     * spelling (brackets dropped, `0:0:0:0:0:0:0:1` = `::1`); `localhost`, `127.0.0.1` and `::1` are one loopback host
+     * (a pooler and a server both on loopback with the same port count as one host). A unix socket directory stays as written. Another name of the
      * same machine (an alias, a fully qualified name) still compares as another host.
      */
     public static function normalizeDatabaseHostForComparison(string $host): string
@@ -856,7 +863,12 @@ class EntityManagerFactory
             return rtrim($normalizedHost, '/');
         }
         $normalizedHost = rtrim(strtolower($normalizedHost), '.');
-        if (in_array($normalizedHost, ['localhost', '127.0.0.1', '::1', '[::1]'], true)) {
+        $unbracketedHost = trim($normalizedHost, '[]');
+        if (filter_var($unbracketedHost, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            // one spelling per IPv6 address: 0:0:0:0:0:0:0:1 = ::1
+            $normalizedHost = (string)inet_ntop((string)inet_pton($unbracketedHost));
+        }
+        if (in_array($normalizedHost, ['localhost', '127.0.0.1', '::1'], true)) {
             return 'loopback';
         }
         return $normalizedHost;

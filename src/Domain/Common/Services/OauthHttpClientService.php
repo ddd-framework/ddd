@@ -31,6 +31,9 @@ class OauthHttpClientService extends HttpClientService implements ScopeBoundServ
     /** @var bool The OAuth configuration was dropped by a scope change: every use refuses until setOauthConfig() */
     protected bool $isOauthConfigurationDropped = false;
 
+    /** @var bool setOauthConfig() ran in this process: tells a dropped configuration from one never set */
+    protected bool $wasOauthConfigured = false;
+
     public function __construct()
     {
         parent::__construct();
@@ -108,6 +111,7 @@ class OauthHttpClientService extends HttpClientService implements ScopeBoundServ
             'auth' => 'oauth',
         ]);
         $this->isOauthConfigurationDropped = false;
+        $this->wasOauthConfigured = true;
     }
 
     /**
@@ -138,7 +142,7 @@ class OauthHttpClientService extends HttpClientService implements ScopeBoundServ
     public function getClient(): Client
     {
         if ($this->isOauthConfigurationDropped) {
-            throw static::buildOauthConfigurationDroppedException();
+            throw static::buildOauthConfigurationDroppedException($this->wasOauthConfigured);
         }
         return $this->client;
     }
@@ -152,16 +156,23 @@ class OauthHttpClientService extends HttpClientService implements ScopeBoundServ
     public function resetStateForScopeChange(): void
     {
         $this->isOauthConfigurationDropped = true;
-        $this->client = new Client(['handler' => HandlerStack::create(static function (): never {
-            throw static::buildOauthConfigurationDroppedException();
+        $wasOauthConfigured = $this->wasOauthConfigured;
+        $this->client = new Client(['handler' => HandlerStack::create(static function () use ($wasOauthConfigured): never {
+            throw static::buildOauthConfigurationDroppedException($wasOauthConfigured);
         })]);
     }
 
-    protected static function buildOauthConfigurationDroppedException(): OauthConfigurationDroppedException
+    /**
+     * @param bool $wasOauthConfigured A configuration was set and dropped (else the service was never configured)
+     */
+    protected static function buildOauthConfigurationDroppedException(bool $wasOauthConfigured): OauthConfigurationDroppedException
     {
         return new OauthConfigurationDroppedException(
-            'The OAuth configuration was dropped because the database scope changed; call setOauthConfig() for the '
-            . 'current scope before using the client.'
+            $wasOauthConfigured
+                ? 'The OAuth configuration was dropped because the database scope changed; call setOauthConfig() for '
+                    . 'the current scope before using the client.'
+                : 'The OAuth client was never configured and the database scope has changed since it was built; call '
+                    . 'setOauthConfig() for the current scope before using the client.'
         );
     }
 }

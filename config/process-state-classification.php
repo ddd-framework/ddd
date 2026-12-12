@@ -149,6 +149,7 @@ return [
         'DDD\Infrastructure\Services\Service->$throwErrors' => 'a switch of the call; put back for every instantiated service by WorkerStateReset (ServicesThrowErrorsResetter)',
         'DDD\Infrastructure\Services\DDDService->$throwErrors' => 'a switch of the call; put back by WorkerStateReset',
         'DDD\Infrastructure\Services\ServicesThrowErrorsResetter->$instantiatedServices' => 'the service objects whose switch WorkerStateReset puts back',
+        'DDD\Domain\Common\Services\OauthHttpClientService->$wasOauthConfigured' => 'whether setOauthConfig() ever ran in the process: only picks the refusal message after a scope change, no tenant data',
         'DDD\Infrastructure\Services\ScopeBoundServiceStatesResetter->$instantiatedScopeBoundServices' => 'references to the scope-bound services whose state it resets on a scope change',
         'DDD\Infrastructure\Services\AuthService->$accountsService' => 'a service reference',
         'DDD\Infrastructure\Services\GuardedHttpFetchService->$*' => 'timeouts of the configuration and the deadline and fibers of the running fetch',

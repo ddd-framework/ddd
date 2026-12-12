@@ -19,10 +19,16 @@ use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\DroppedStoresRecordingObject
 use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\NeverBuiltScopeBoundService;
 use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\PrivateScopeBoundService;
 use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\PrivateScopeBoundServiceConsumer;
+use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\LazyScopeBoundService;
+use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\ScopeBoundServiceDecorator;
+use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\ThrowingScopeBoundService;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use ReflectionProperty;
+use RuntimeException;
+use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
+use Symfony\Component\DependencyInjection\Container;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\Definition;
@@ -42,6 +48,7 @@ class ScopeBoundServicesResetTest extends TestCase
     protected function setUp(): void
     {
         NeverBuiltScopeBoundService::$instancesCreated = 0;
+        LazyScopeBoundService::$instancesInitialized = 0;
     }
 
     protected function tearDown(): void
@@ -57,9 +64,23 @@ class ScopeBoundServicesResetTest extends TestCase
         $privateScopeBoundService = $container->get(PrivateScopeBoundServiceConsumer::class)->privateScopeBoundService;
         $privateScopeBoundService->tenantName = 'tenant-a';
 
+        $decoratedScopeBoundService = $container->get('scope_bound.decorated')->innerScopeBoundService;
+        $decoratedScopeBoundService->tenantName = 'tenant-a';
+        $childScopeBoundService = $container->get('scope_bound.child');
+        $childScopeBoundService->tenantName = 'tenant-a';
+        $lazyScopeBoundService = $container->get(LazyScopeBoundService::class);
+
         $resetServicesCount = EntityManagerFactory::resetScopeBoundServicesOfContainer($container);
 
-        $this->assertSame(3, $resetServicesCount);
+        $this->assertSame(5, $resetServicesCount);
+        $this->assertNull($decoratedScopeBoundService->tenantName, 'the inner service of a decorator');
+        $this->assertNull($childScopeBoundService->tenantName, 'a definition with its class only on the parent');
+        $this->assertSame(0, LazyScopeBoundService::$instancesInitialized, 'an unused lazy proxy is not initialised');
+
+        $lazyScopeBoundService->tenantName = 'tenant-a';
+        $this->assertSame(1, LazyScopeBoundService::$instancesInitialized);
+        EntityManagerFactory::resetScopeBoundServicesOfContainer($container);
+        $this->assertNull($lazyScopeBoundService->tenantName, 'an initialised lazy service is reset');
         $this->assertNull($coreTranslatableService->getActiveLocalesSet());
         $this->assertNull($appTranslatableService->getActiveLocalesSet(), 'the application override under its own id');
         $this->assertNull($privateScopeBoundService->tenantName, 'a private service');
@@ -91,6 +112,30 @@ class ScopeBoundServicesResetTest extends TestCase
         }
     }
 
+    public function testEveryServiceIsResetWhenOneThrowsAndTheFailureIsRethrown(): void
+    {
+        $container = $this->buildDumpedContainer(withThrowingService: true);
+        $container->get(ThrowingScopeBoundService::class);
+        $appTranslatableService = $this->giveLocales($container->get(AppTranslatableService::class));
+
+        try {
+            EntityManagerFactory::resetScopeBoundServicesOfContainer($container);
+            $this->fail('the failure of a reset is rethrown');
+        } catch (RuntimeException $runtimeException) {
+            $this->assertSame('reset failed', $runtimeException->getMessage());
+        }
+        $this->assertNull($appTranslatableService->getActiveLocalesSet(), 'reset although an earlier service threw');
+    }
+
+    public function testAContainerWithoutThePassResetsItsBuiltServices(): void
+    {
+        $container = new Container();
+        $container->set(AppTranslatableService::class, $appTranslatableService = $this->giveLocales(new AppTranslatableService()));
+
+        $this->assertSame(1, EntityManagerFactory::resetScopeBoundServicesOfContainer($container));
+        $this->assertNull($appTranslatableService->getActiveLocalesSet());
+    }
+
     public function testTheOauthClientFailsClosedUntilItIsConfiguredAgain(): void
     {
         $oauthHttpClientService = new OauthHttpClientService();
@@ -100,7 +145,8 @@ class ScopeBoundServicesResetTest extends TestCase
         try {
             $oauthHttpClientService->getClient();
             $this->fail('the client is refused after the drop');
-        } catch (OauthConfigurationDroppedException) {
+        } catch (OauthConfigurationDroppedException $droppedException) {
+            $this->assertStringContainsString('was dropped', $droppedException->getMessage());
         }
         $ownClient = (new ReflectionProperty(OauthHttpClientService::class, 'client'))->getValue($oauthHttpClientService);
         try {
@@ -111,6 +157,20 @@ class ScopeBoundServicesResetTest extends TestCase
 
         $oauthHttpClientService->setOauthConfig('client', 'secret', 'https://auth.example.test/token', 'access-b', 'refresh-b');
         $this->assertSame('oauth', $oauthHttpClientService->getClient()->getConfig('auth'));
+    }
+
+    public function testANeverConfiguredOauthClientSaysSoAfterASwitch(): void
+    {
+        $oauthHttpClientService = new OauthHttpClientService();
+        $oauthHttpClientService->resetStateForScopeChange();
+
+        try {
+            $oauthHttpClientService->getClient();
+            $this->fail('refused after a switch');
+        } catch (OauthConfigurationDroppedException $droppedException) {
+            $this->assertStringContainsString('never configured', $droppedException->getMessage());
+            $this->assertStringNotContainsString('was dropped', $droppedException->getMessage());
+        }
     }
 
     public function testADroppedStoreTheApplicationSetIsLogged(): void
@@ -142,9 +202,12 @@ class ScopeBoundServicesResetTest extends TestCase
     }
 
     /** The dumped (production) container with the pass, as the kernel builds it */
-    protected function buildDumpedContainer(): ContainerInterface
+    protected function buildDumpedContainer(bool $withThrowingService = false): ContainerInterface
     {
         $containerBuilder = new ContainerBuilder();
+        if ($withThrowingService) {
+            $containerBuilder->setDefinition(ThrowingScopeBoundService::class, (new Definition(ThrowingScopeBoundService::class))->setPublic(true));
+        }
         foreach ([TranslatableService::class, AppTranslatableService::class, NeverBuiltScopeBoundService::class] as $serviceClass) {
             $containerBuilder->setDefinition($serviceClass, (new Definition($serviceClass))->setPublic(true));
         }
@@ -155,7 +218,17 @@ class ScopeBoundServicesResetTest extends TestCase
                 ->setArgument(0, new Reference(PrivateScopeBoundService::class))
                 ->setPublic(true)
         );
-        $containerBuilder->addCompilerPass(new ScopeBoundServiceStatesResetterPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, -16);
+        $containerBuilder->setDefinition('scope_bound.decorated', (new Definition(PrivateScopeBoundService::class))->setPublic(true));
+        $containerBuilder->setDefinition(
+            'scope_bound.decorator',
+            (new Definition(ScopeBoundServiceDecorator::class))
+                ->setDecoratedService('scope_bound.decorated')
+                ->setArgument(0, new Reference('.inner'))
+        );
+        $containerBuilder->setDefinition('scope_bound.parent', (new Definition(PrivateScopeBoundService::class))->setAbstract(true));
+        $containerBuilder->setDefinition('scope_bound.child', (new ChildDefinition('scope_bound.parent'))->setPublic(true));
+        $containerBuilder->setDefinition(LazyScopeBoundService::class, (new Definition(LazyScopeBoundService::class))->setLazy(true)->setPublic(true));
+        $containerBuilder->addCompilerPass(new ScopeBoundServiceStatesResetterPass(), PassConfig::TYPE_OPTIMIZE, ScopeBoundServiceStatesResetterPass::PASS_PRIORITY);
         $containerBuilder->compile();
         $this->assertTrue($containerBuilder->has(ScopeBoundServiceStatesResetter::class));
 

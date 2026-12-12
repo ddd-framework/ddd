@@ -1143,7 +1143,8 @@ and, on a refusal, re-read the stored token before treating the connection as lo
 
 **Several database scopes in one process:** when the active scope changes to another scope, the service drops its
 OAuth configuration (`resetStateForScopeChange()`) and fails closed: `getClient()` throws
-`OauthConfigurationDroppedException` until `setOauthConfig()` runs again for the new tenant
+`OauthConfigurationDroppedException` until `setOauthConfig()` runs again for the new tenant (also a client that was
+never configured: its message says so)
 ([references/database-scopes.md](references/database-scopes.md)).
 
 ### Memory release of the process caches (`DDDService`)

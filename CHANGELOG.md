@@ -10,7 +10,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   scope-bound state of Core's services. A process that switches scopes calls `IssuesLogService::setContextValue()`,
   `ObjectStorageService::setObjectStorage()` / `setBasicObjectStorage()` and `OauthHttpClientService::setOauthConfig()`
   AFTER `EntityManagerFactory::setActiveScope()`: a value set before the switch is gone, and the OAuth client throws
-  `OauthConfigurationDroppedException` until `setOauthConfig()` runs again. A process that never switches is unchanged.
+  `OauthConfigurationDroppedException` until `setOauthConfig()` runs again. A store set with `setObjectStorage()` is
+  unset with `setObjectStorage($name, null)` before the process leaves the scope (otherwise one warning per store and
+  job). A process that never switches is unchanged.
 - A module or application suite whose `ProcessStateInventoryTestCase` has a container now inventories its controllers
   (built without a current request; before, `HttpController` failed to build and they were skipped): classify the new
   findings in the package's `config/process-state-classification.php`.
@@ -27,7 +29,7 @@ Notes on what applications must do after an upgrade. Every release is described 
   `SET statement_timeout`, MariaDB `SET SESSION max_statement_time` (`ScopeStatementTimeoutMiddleware`). Whole seconds
   up to one day; unset or 0 = nothing sent (unchanged), the provider's 0 overrides the setting; other values throw
   `DatabaseConfigurationException`. Refused on MySQL, and on a pooled PostgreSQL scope (host or port differs from the
-  direct host; hosts compared normalized, `localhost` = `127.0.0.1` = `::1`) unless `poolerSessionMode` (a strict
+  direct host; hosts compared normalized, IPv6 in one spelling, `localhost` = `127.0.0.1` = `::1`) unless `poolerSessionMode` (a strict
   boolean) asserts session pooling; a direct host that also names the pooler is not detected. Behind a transaction-mode
   pooler set `ALTER ROLE … SET statement_timeout` instead. Check: the limit covers lock waits (MariaDB `GET_LOCK` gives up after
   it with `LockTimeoutException`) and long work of the scope.
@@ -44,12 +46,17 @@ Notes on what applications must do after an upgrade. Every release is described 
   instantiated service implementing the new `ScopeBoundServiceStateInterface` is reset — collected by interface
   (`ScopeBoundServiceStatesResetterPass`, `ScopeBoundServiceStatesResetter`), so an application's override at its own
   id, subclasses and private services are reset too. Core's: `OauthHttpClientService` drops its OAuth configuration and
-  fails closed (`OauthConfigurationDroppedException` until `setOauthConfig()` runs again), `IssuesLogService` empties
-  its context values, `ObjectStorageService` forgets its stores (an application-set store is logged as a warning), and
-  `TranslatableService` its cached locales. Their entries are `resetOnScopeChange` now. Check: a process that switches
+  fails closed (`OauthConfigurationDroppedException` until `setOauthConfig()` runs again; the message tells a dropped
+  configuration from a client never configured), `IssuesLogService` empties its context values, `ObjectStorageService`
+  forgets its stores (an application-set store is logged as a warning), and `TranslatableService` its cached locales.
+  The pass runs after decoration and `parent:` definitions are resolved; non-shared services, factory definitions
+  naming an interface and definitions of later passes are not collected. A lazy proxy never used is not initialised;
+  every service is reset even when one throws (the first failure is rethrown); a container built without the pass
+  resets its built public services. Their entries are `resetOnScopeChange` now. Check: a process that switches
   scopes calls `setContextValue()`, `setObjectStorage()` and `setOauthConfig()` AFTER `setActiveScope()` (a value
-  set before the switch is gone); a package that classified these four properties as `tenantNeutral` removes its
-  entries (the contradiction fails its inventory suite).
+  set before the switch is gone) and unsets a store it set with `setObjectStorage($name, null)` before it leaves the
+  scope (otherwise one warning per store and job); a package that classified these four properties as
+  `tenantNeutral` removes its entries (the contradiction fails its inventory suite).
 - feat(exceptions): `ServiceUnavailableException` (503) with an optional retry-after in seconds
   (`retryAfterSeconds:` / `setRetryAfterSeconds()`). `ExceptionListener` adds the response headers of an exception that
   implements the new `ExceptionWithResponseHeadersInterface`: a 503 with a retry-after answers `Retry-After: <seconds>`;

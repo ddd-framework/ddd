@@ -172,6 +172,8 @@ class ScopeStatementTimeoutMiddlewareTest extends TestCase
             ['::1', 'LOCALHOST'],
             ['[::1]', '127.0.0.1'],
             ['/var/run/postgresql', '/var/run/postgresql/'],
+            ['0:0:0:0:0:0:0:1', '::1'],
+            ['[fd00::0:5]', 'FD00::5'],
         ];
         foreach ($sameHostSpellings as [$host, $directHost]) {
             $connectionValues = $this->buildConnectionValues(statementTimeoutSeconds: 30);

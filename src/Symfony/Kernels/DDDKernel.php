@@ -228,8 +228,10 @@ class DDDKernel extends Kernel
         // ResettableServicePass (priority -32), which collects the kernel.reset tags this pass adds.
         $container->addCompilerPass(new ServicesThrowErrorsResetterPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, -16);
         // The scope-bound state of every instantiated service implementing ScopeBoundServiceStateInterface (Core's,
-        // modules', an application's overrides) is reset when the active database scope changes to another scope.
-        $container->addCompilerPass(new ScopeBoundServiceStatesResetterPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, -16);
+        // modules', an application's overrides) is reset when the active database scope changes to another scope. At the
+        // end of the optimization, after decoration and child definitions are resolved (inner services and classes set
+        // only on a parent are collected), before unused and inlined definitions are removed.
+        $container->addCompilerPass(new ScopeBoundServiceStatesResetterPass(), PassConfig::TYPE_OPTIMIZE, ScopeBoundServiceStatesResetterPass::PASS_PRIORITY);
         // A package command yields to a subclass of another package or the application (which gets all its names) and a
         // framework command to an application command of the same name. After the autoconfiguration has
         // tagged the commands (priority 100 of this phase), before the console's command loader (BEFORE_REMOVING).

@@ -36,16 +36,32 @@ EntityManagerFactory::setActiveScope(null);                // back to no active 
   `ScopeBoundServiceStatesResetter`, which `ScopeBoundServiceStatesResetterPass` fills by interface: Core's, a module's
   and an application's services, an application's override at its own id and private services included;
   `EntityManagerFactory::resetScopeBoundServicesOfProcess()`, `EntityManagerFactory::resetScopeBoundServicesOfContainer()`;
-  a service not built yet stays unbuilt). Core's:
+  a service not built yet stays unbuilt, a lazy service whose proxy was never used stays uninitialised). Every service
+  is reset even when one throws; the first failure is rethrown afterwards (`setActiveScope()` throws, the new scope is
+  active and no service keeps the previous tenant's state). Core's:
   - `OauthHttpClientService` drops its OAuth configuration and fails closed: `getClient()` and its own client throw
-    `OauthConfigurationDroppedException` until `setOauthConfig()` runs again (never an unauthenticated request);
+    `OauthConfigurationDroppedException` until `setOauthConfig()` runs again (never an unauthenticated request); the
+    message says whether a configuration was dropped or the client was never configured;
   - `IssuesLogService` empties its context values (`setContextValue()`): a value set BEFORE the switch is gone;
   - `ObjectStorageService` forgets every store it holds; a store the application had set with `setObjectStorage()` is
-    logged as a warning naming it (issues log), and the name serves the configured store, if any, from then on;
+    logged as a warning naming it (issues log), and the name serves the configured store, if any, from then on. A
+    worker that sets a tenant's store unsets it with `setObjectStorage($name, null)` before it leaves the scope
+    (`setActiveScope(null)` is a change of the scope too); otherwise every job logs one warning per store;
   - `TranslatableService` forgets its cached active locales.
 
   Set a tenant's context values, stores and OAuth configuration AFTER `setActiveScope()`. A module or an application
-  implements the interface for its own scope-bound service state.
+  implements the interface for its own scope-bound service state; keep `resetStateForScopeChange()` idempotent (a
+  decorator that implements the interface and forwards to its inner service resets that one twice).
+
+  What the pass collects (`ScopeBoundServiceStatesResetterPass`, at the end of the optimization,
+  `ScopeBoundServiceStatesResetterPass::PASS_PRIORITY`): shared definitions whose class implements the interface,
+  after decoration (the inner service is collected under its `.inner` id) and `parent:` definitions are resolved. Not
+  collected: a non-shared service; a service built by a factory whose definition names an interface or a parent class
+  without the marker interface (name the concrete class on the definition); a definition added by a pass that runs
+  later. A container built by hand without the pass (unit tests) falls back to its built public services
+  (`ScopeBoundServiceStatesResetter::resetScopeBoundStatesOfBuiltServicesOfContainer()`; private services are not
+  reachable there). `ScopeBoundServiceStatesResetter::resetScopeBoundStatesOfServices()` resets a given list the same
+  way.
 - Keys of the entity registries carry the scope: `DoctrineEntityRegistry::buildRegistryIndex()` and
   `VirtualEntityRegistry::buildCacheIndex()` put `EntityManagerFactory::getActiveScopeCacheKeyPrefix()` in front
   (`''` without a scope, so single-database keys stay byte-identical; `tenant-a@g7|` with one).
@@ -208,7 +224,10 @@ $connectionValues->statementTimeoutSeconds = 0;    // no timeout for this tenant
   provider's `DatabaseScopeConnectionValues::$poolerSessionMode` (the setting is a strict boolean: `true` / `false`,
   `1` / `0`, `"yes"` / `"no"`, `"on"` / `"off"`; any other value throws).
 - Hosts are compared normalized (`EntityManagerFactory::normalizeDatabaseHostForComparison()`): trimmed, lower case,
-  without a trailing dot, `localhost` = `127.0.0.1` = `::1`, a unix socket directory as written. Another name of the
+  without a trailing dot, an IPv6 address in one spelling (`0:0:0:0:0:0:0:1` = `::1`), `localhost` = `127.0.0.1` =
+  `::1` (a pooler and a server on loopback with the same port therefore count as direct), a unix socket directory as
+  written. `poolerSessionMode` is read only for a pooled PostgreSQL scope with a timeout: an invalid value elsewhere
+  goes unnoticed. Another name of the
   same machine (an alias, a fully qualified name) counts as another host: give `DIRECT_HOST` the spelling of `HOST`.
   **Not detected:** `HOST` and `DIRECT_HOST` / `DIRECT_PORT` both pointing at the pooler (a misconfiguration that also
   breaks named locks) look direct; the timeout is then sent through the pooler and leaks as described above.
