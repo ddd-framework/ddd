@@ -77,7 +77,9 @@ class EntityManagerFactoryActiveScopeTest extends TestCase
         try {
             EntityManagerFactory::resolveScope();
             $this->fail('no active scope is refused');
-        } catch (NoActiveDatabaseScopeException) {
+        } catch (NoActiveDatabaseScopeException $noActiveDatabaseScopeException) {
+            $this->assertStringContainsString('setting ' . EntityManagerFactory::REQUIRE_ACTIVE_SCOPE_SETTING, $noActiveDatabaseScopeException->getMessage());
+            $this->assertStringNotContainsString('requireActiveScopeForProcess', $noActiveDatabaseScopeException->getMessage());
         }
         try {
             EntityManagerFactory::resolveScope(EntityManagerFactory::SCOPE_DEFAULT);
@@ -108,7 +110,10 @@ class EntityManagerFactoryActiveScopeTest extends TestCase
             try {
                 EntityManagerFactory::resolveScope();
                 $this->fail('no active scope is refused');
-            } catch (NoActiveDatabaseScopeException) {
+            } catch (NoActiveDatabaseScopeException $noActiveDatabaseScopeException) {
+                // the cause named is the process switch, not the setting (which is false here)
+                $this->assertStringContainsString('requireActiveScopeForProcess()', $noActiveDatabaseScopeException->getMessage());
+                $this->assertStringNotContainsString('setting', $noActiveDatabaseScopeException->getMessage());
             }
             try {
                 EntityManagerFactory::getDialect();

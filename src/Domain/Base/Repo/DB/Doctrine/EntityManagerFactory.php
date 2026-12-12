@@ -229,6 +229,22 @@ class EntityManagerFactory
     }
 
     /**
+     * What requires an active scope in this process, for an exception message: the setting, the process switch
+     * ({@see self::requireActiveScopeForProcess()}) or both.
+     */
+    protected static function describeActiveScopeRequirement(): string
+    {
+        $requirementCauses = [];
+        if ((bool)Config::getSetting(self::REQUIRE_ACTIVE_SCOPE_SETTING)) {
+            $requirementCauses[] = 'setting ' . self::REQUIRE_ACTIVE_SCOPE_SETTING;
+        }
+        if (self::$activeScopeRequiredForProcess) {
+            $requirementCauses[] = 'EntityManagerFactory::requireActiveScopeForProcess() was called';
+        }
+        return implode(' and ', $requirementCauses);
+    }
+
+    /**
      * The scope a call works on: the given one, else the active one, else {@see self::SCOPE_DEFAULT}.
      *
      * With `Base.Database.requireActiveScope` on, a scope must be active, and a scope given explicitly must be the
@@ -245,20 +261,20 @@ class EntityManagerFactory
         }
         if (self::$activeScope === null) {
             throw new NoActiveDatabaseScopeException(
-                'No database scope is active, and this process requires one (setting ' . self::REQUIRE_ACTIVE_SCOPE_SETTING
+                'No database scope is active, and this process requires one (' . static::describeActiveScopeRequirement()
                 . '): switch to the scope of the data first (EntityManagerFactory::setActiveScope()).'
             );
         }
         $resolvedScope = $scope ?? self::$activeScope;
         if ($resolvedScope === self::SCOPE_DEFAULT) {
             throw new NoActiveDatabaseScopeException(
-                'The database scope ' . self::SCOPE_DEFAULT . ' is refused in this process (setting '
-                . self::REQUIRE_ACTIVE_SCOPE_SETTING . '): every access names the scope of its data.'
+                'The database scope ' . self::SCOPE_DEFAULT . ' is refused in this process ('
+                . static::describeActiveScopeRequirement() . '): every access names the scope of its data.'
             );
         }
         if ($resolvedScope !== self::$activeScope) {
             throw new NoActiveDatabaseScopeException(
-                "The database scope $resolvedScope is not the active scope (setting " . self::REQUIRE_ACTIVE_SCOPE_SETTING
+                "The database scope $resolvedScope is not the active scope (" . static::describeActiveScopeRequirement()
                 . '): switch to it first (EntityManagerFactory::setActiveScope()).'
             );
         }
@@ -280,7 +296,7 @@ class EntityManagerFactory
         static::resolveScope($scope);
         if ($scopeKey !== static::getActiveScopeKey()) {
             throw new NoActiveDatabaseScopeException(
-                "The database scope key $scopeKey is not the active one (setting " . self::REQUIRE_ACTIVE_SCOPE_SETTING . ').'
+                "The database scope key $scopeKey is not the active one (" . static::describeActiveScopeRequirement() . ').'
             );
         }
     }
