@@ -75,6 +75,65 @@ class IsolatedProcessSandboxEnforcementTest extends TestCase
         $this->assertContains('--unshare-all', $defaultArguments);
     }
 
+    public function testTheRootAndDevAreRemountedReadOnlyAfterTheLastMount(): void
+    {
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->readOnlyBindPaths = ['/srv/job-1/input'];
+        $isolatedSandboxSettings->readWriteBindPaths = ['/srv/job-1/output'];
+        $isolatedSandboxSettings->uid = 1000;
+        $bubblewrapArguments = IsolatedProcess::buildBubblewrapArguments('/tmp/ddd-job-1', $isolatedSandboxSettings, true);
+
+        $lastMountPosition = -1;
+        foreach ($bubblewrapArguments as $argumentPosition => $bubblewrapArgument) {
+            if (in_array($bubblewrapArgument, ['--bind', '--ro-bind', '--tmpfs', '--dev', '--proc', '--symlink'], true)) {
+                $lastMountPosition = $argumentPosition;
+            }
+        }
+        $remountPosition = array_search('--remount-ro', $bubblewrapArguments, true);
+        $this->assertIsInt($remountPosition);
+        $this->assertGreaterThan($lastMountPosition, $remountPosition, 'the remounts come after every mount');
+        $this->assertSame(
+            ['--remount-ro', '/dev', '--remount-ro', '/', '--chdir', '/tmp/ddd-job-1'],
+            array_slice($bubblewrapArguments, $remountPosition, 6)
+        );
+        $this->assertSame(
+            ['--uid', '1000', '--seccomp', (string)IsolatedProcess::SANDBOX_SECCOMP_DESCRIPTOR, '--info-fd', (string)IsolatedProcess::SANDBOX_INFO_DESCRIPTOR],
+            array_slice($bubblewrapArguments, $remountPosition + 6)
+        );
+
+        $inodeCappedSettings = new IsolatedSandboxSettings();
+        $inodeCappedSettings->inodeCappedTmpDirectory = '/var/sandbox/job-1';
+        $inodeCappedArguments = IsolatedProcess::buildBubblewrapArguments('/var/sandbox/job-1/work', $inodeCappedSettings, false);
+        $this->assertGreaterThan(
+            array_search('/var/sandbox/job-1', $inodeCappedArguments, true),
+            array_search('--remount-ro', $inodeCappedArguments, true),
+            'the inode-capped /tmp bind is mounted before the remounts'
+        );
+    }
+
+    public function testSharedMemoryIsASizedTmpfsOnlyWhenSet(): void
+    {
+        $defaultArguments = IsolatedProcess::buildBubblewrapArguments('/tmp/ddd-job-1', new IsolatedSandboxSettings(), false);
+        $this->assertNotContains('/dev/shm', $defaultArguments);
+
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->sharedMemorySizeBytes = 1048576;
+        $bubblewrapArguments = IsolatedProcess::buildBubblewrapArguments('/tmp/ddd-job-1', $isolatedSandboxSettings, false);
+        $sharedMemoryPosition = array_search('/dev/shm', $bubblewrapArguments, true);
+        $this->assertIsInt($sharedMemoryPosition);
+        $this->assertSame(['--size', '1048576', '--tmpfs', '/dev/shm'], array_slice($bubblewrapArguments, $sharedMemoryPosition - 3, 4));
+        $devPosition = array_search('--dev', $bubblewrapArguments, true);
+        $this->assertSame('/dev', $bubblewrapArguments[$devPosition + 1]);
+        $this->assertGreaterThan($devPosition, $sharedMemoryPosition, '/dev/shm is mounted on the fresh /dev');
+        $this->assertLessThan(array_search('--remount-ro', $bubblewrapArguments, true), $sharedMemoryPosition);
+
+        $enforcementGaps = IsolatedProcess::findSandboxEnforcementGaps($isolatedSandboxSettings);
+        $this->assertContains(
+            'inodes: /dev/shm has a byte size only (leave IsolatedSandboxSettings::$sharedMemorySizeBytes null for a read-only /dev/shm)',
+            $enforcementGaps
+        );
+    }
+
     public function testRequiredLimitsRefuseASandboxWithGaps(): void
     {
         if ((new \Symfony\Component\Process\ExecutableFinder())->find('bwrap') === null || !IsolatedProcess::isInheritedDescriptorClosingAvailable()) {

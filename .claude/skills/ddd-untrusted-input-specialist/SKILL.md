@@ -328,8 +328,13 @@ tool starts as before, and `app:untrusted-input:check-runtime` reports `inherite
 (`IsolatedProcess::buildBubblewrapArguments()`): fresh user, pid, ipc, mount, uts, net and cgroup namespaces (loopback only, no route),
 `--disable-userns`, a new session, killed with its parent, no capabilities, a cleared environment, fresh `/proc` and
 `/dev`, the system directories read-only, a tmpfs `/tmp` of `IsolatedSandboxSettings::$tmpfsSizeBytes` (default 64 MiB),
-the working directory read-write, nothing else of the host. `IsolatedSandboxSettings`: `readOnlyBindPaths`,
-`readWriteBindPaths`, `tmpfsSizeBytes`, `uid` / `gid` inside the user namespace, `seccompProgramPath` (a compiled BPF
+the working directory read-write, nothing else of the host. The sandbox's root and `/dev` are read-only
+(`--remount-ro` after the last mount: bubblewrap's own tmpfs mounts there have no size cap); a remount is not recursive,
+so `/tmp`, the device nodes, the working directory, `readWriteBindPaths` and the inode-capped `/tmp` stay writable.
+`/dev/shm` is a read-only directory unless `IsolatedSandboxSettings::$sharedMemorySizeBytes` is set: then it is a tmpfs
+of that size (an enforcement gap: no inode cap). A tool that writes to `/`, `/dev` or `/dev/shm` gets `EROFS`.
+`IsolatedSandboxSettings`: `readOnlyBindPaths`, `readWriteBindPaths`, `tmpfsSizeBytes`, `sharedMemorySizeBytes`,
+`uid` / `gid` inside the user namespace, `seccompProgramPath` (a compiled BPF
 program, passed as descriptor `IsolatedProcess::SANDBOX_SECCOMP_DESCRIPTOR`). bubblewrap writes its info (child pid,
 namespace inodes) to descriptor `IsolatedProcess::SANDBOX_INFO_DESCRIPTOR`, a file beside the working directory:
 
@@ -350,7 +355,8 @@ $isolatedSandboxProcess->removeSandboxInfoFile();
 - **What it does not enforce by default** (`IsolatedProcess::findSandboxEnforcementGaps($settings, $workingDirectory)`,
   one line per gap): no seccomp filter (Core ships no BPF program — it is specific to the architecture and the tools;
   a deployment compiles one and sets `seccompProgramPath`), no inode cap on `/tmp` (bubblewrap's tmpfs takes a byte size
-  only), and a working directory on the host's file system without a byte or inode cap. For the inode cap the
+  only), a working directory on the host's file system without a byte or inode cap, and a sized `/dev/shm` (byte size
+  only; left out, `/dev/shm` is read-only and no gap). For the inode cap the
   deployment mounts a tmpfs with `nr_inodes` and sets `IsolatedSandboxSettings::$inodeCappedTmpDirectory` to a
   directory on it: it is bound as `/tmp` instead of bubblewrap's tmpfs and checked at start
   (`IsolatedProcess::assertIsOnInodeCappedTmpfs()`, from `/proc/self/mountinfo`; `IsolatedProcess::isPathOnInodeCappedTmpfs()`);

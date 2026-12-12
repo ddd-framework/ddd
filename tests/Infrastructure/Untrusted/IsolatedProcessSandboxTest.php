@@ -113,6 +113,57 @@ class IsolatedProcessSandboxTest extends TestCase
         $this->assertStringNotContainsString('WRITTEN', $cappedSandbox->process->getOutput());
     }
 
+    public function testTheRootAndDevAreReadOnly(): void
+    {
+        $readOnlyScript = 'for target in /x /dev/x /dev/shm/x; do touch $target 2>/dev/null && echo WROTE $target; done; '
+            . 'mkdir /newdir 2>/dev/null && echo WROTE /newdir; '
+            . 'touch /tmp/x && echo TMP_OK; touch ./x && echo WORKDIR_OK; echo out > /dev/null && echo DEVNULL_OK';
+        $readOnlySandbox = $this->runSandboxed('bash', ['-c', $readOnlyScript]);
+        $output = $readOnlySandbox->process->getOutput();
+        $this->assertStringNotContainsString('WROTE', $output, 'the root, /dev and /dev/shm are read-only: ' . $output);
+        $this->assertStringContainsString('TMP_OK', $output);
+        $this->assertStringContainsString('WORKDIR_OK', $output);
+        $this->assertStringContainsString('DEVNULL_OK', $output, 'the device nodes keep working');
+    }
+
+    public function testTheReadWriteBindsAndTheInodeCappedTmpStayWritable(): void
+    {
+        $outputDirectory = IsolatedProcess::createWorkingDirectory('sandbox-output');
+        $this->workingDirectories[] = $outputDirectory;
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->readWriteBindPaths = [$outputDirectory];
+        $inodeCappedRoot = (string)getenv('DDD_TEST_INODE_CAPPED_TMP');
+        if ($inodeCappedRoot !== '') {
+            $inodeCappedTmpDirectory = $inodeCappedRoot . '/job-tmp-' . bin2hex(random_bytes(4));
+            mkdir($inodeCappedTmpDirectory, 0700);
+            $this->workingDirectories[] = $inodeCappedTmpDirectory;
+            $isolatedSandboxSettings->inodeCappedTmpDirectory = $inodeCappedTmpDirectory;
+        }
+        $writableSandbox = $this->runSandboxed(
+            'bash',
+            ['-c', 'echo out > ' . $outputDirectory . '/result.txt && echo BIND_OK; touch /tmp/x && echo TMP_OK; touch /x 2>/dev/null && echo WROTE_ROOT; true'],
+            $isolatedSandboxSettings
+        );
+        $output = $writableSandbox->process->getOutput();
+        $this->assertStringContainsString('BIND_OK', $output);
+        $this->assertStringContainsString('TMP_OK', $output);
+        $this->assertStringNotContainsString('WROTE_ROOT', $output);
+        $this->assertSame("out\n", file_get_contents($outputDirectory . '/result.txt'));
+    }
+
+    public function testASharedMemoryTmpfsIsCappedBySize(): void
+    {
+        $isolatedSandboxSettings = new IsolatedSandboxSettings();
+        $isolatedSandboxSettings->sharedMemorySizeBytes = 1024 * 1024;
+        // precondition: 512 KiB fit into a 1 MiB /dev/shm
+        $roomySandbox = $this->runSandboxed('bash', ['-c', 'head -c 524288 /dev/zero > /dev/shm/fill && echo WRITTEN'], $isolatedSandboxSettings);
+        $this->assertStringContainsString('WRITTEN', $roomySandbox->process->getOutput());
+
+        $cappedSandbox = $this->runSandboxed('bash', ['-c', 'head -c 2097152 /dev/zero > /dev/shm/fill && echo WRITTEN || echo FULL'], $isolatedSandboxSettings);
+        $this->assertStringContainsString('FULL', $cappedSandbox->process->getOutput());
+        $this->assertStringNotContainsString('WRITTEN', $cappedSandbox->process->getOutput());
+    }
+
     /**
      * With an inode-capped directory (DDD_TEST_INODE_CAPPED_TMP: a directory on a tmpfs mounted with nr_inodes, e.g.
      * `docker run --tmpfs /var/sandbox:size=16m,nr_inodes=300`) the sandbox's `/tmp` runs out of inodes, not of

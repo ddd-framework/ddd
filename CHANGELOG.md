@@ -2,6 +2,17 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+**Changed:**
+
+- fix(untrusted): the root and `/dev` of an `IsolatedProcess::createSandboxed()` sandbox are read-only, `/dev/shm`
+  only as a sized tmpfs. bubblewrap's root tmpfs and `/dev` tmpfs had no size cap, so a tool could fill memory beside
+  its `/tmp` cap. A tool that wrote to `/`, `/dev` or `/dev/shm` now gets `EROFS`; `/tmp`, the working directory, the
+  device nodes and `readWriteBindPaths` stay writable. A tool that needs POSIX shared memory sets
+  `IsolatedSandboxSettings::$sharedMemorySizeBytes` (a tmpfs of that size on `/dev/shm`; reported as an enforcement
+  gap by `IsolatedProcess::findSandboxEnforcementGaps()`, so `requireEnforcedLimits` refuses it).
+
 ## 4.3.0
 
 **Behaviour changes an application checks** (no API is removed; existing calls keep their signature):

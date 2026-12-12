@@ -209,6 +209,10 @@ class IsolatedProcess
         $arguments = array_merge(
             $arguments,
             ['--proc', '/proc', '--dev', '/dev'],
+            // /dev/shm writable only as a tmpfs of its own size; otherwise it stays a read-only directory of /dev
+            $isolatedSandboxSettings->sharedMemorySizeBytes !== null
+                ? ['--size', (string)$isolatedSandboxSettings->sharedMemorySizeBytes, '--tmpfs', '/dev/shm']
+                : [],
             $isolatedSandboxSettings->inodeCappedTmpDirectory !== null
                 // the deployment's own directory on a tmpfs with nr_inodes (bubblewrap cannot cap inodes itself)
                 ? ['--bind', $isolatedSandboxSettings->inodeCappedTmpDirectory, '/tmp']
@@ -221,7 +225,11 @@ class IsolatedProcess
         foreach ($isolatedSandboxSettings->readWriteBindPaths as $readWriteBindPath) {
             $arguments = array_merge($arguments, ['--bind', $readWriteBindPath, $readWriteBindPath]);
         }
-        $arguments = array_merge($arguments, ['--chdir', $workingDirectory]);
+        // after the last mount (a bind creates its mount point on the root tmpfs): bubblewrap's root tmpfs and its /dev
+        // tmpfs have no size cap, so both become read-only; a remount is not recursive, the mounts below keep their
+        // flags: /tmp (its size), /dev/shm (its size, when set), the device nodes, the working directory and the
+        // read-write binds stay writable
+        $arguments = array_merge($arguments, ['--remount-ro', '/dev', '--remount-ro', '/', '--chdir', $workingDirectory]);
         if ($isolatedSandboxSettings->uid !== null) {
             $arguments = array_merge($arguments, ['--uid', (string)$isolatedSandboxSettings->uid]);
         }
@@ -259,7 +267,11 @@ class IsolatedProcess
      *   the kernel (Core ships no program: a BPF program is specific to the architecture and the tools);
      * - no inode cap on `/tmp`: bubblewrap's tmpfs has a byte size only ({@see IsolatedSandboxSettings::$inodeCappedTmpDirectory});
      * - a working directory that is not inside the inode-capped directory: the tool writes it on the host's file
-     *   system without a byte or inode cap.
+     *   system without a byte or inode cap;
+     * - a writable `/dev/shm` ({@see IsolatedSandboxSettings::$sharedMemorySizeBytes}): a tmpfs with a byte size only.
+     *
+     * The sandbox's root and `/dev` are read-only in every sandbox (no gap): besides the binds, the only writable mounts
+     * are `/tmp` and, when sized, `/dev/shm`.
      *
      * @param string|null $workingDirectory The job's working directory; null = not checked
      * @return string[] One line per gap
@@ -278,6 +290,9 @@ class IsolatedProcess
             && ($inodeCappedTmpDirectory === null || !str_starts_with(rtrim($workingDirectory, '/') . '/', rtrim($inodeCappedTmpDirectory, '/') . '/'))
         ) {
             $enforcementGaps[] = 'working directory: on the host file system without a byte or inode cap (create it inside the inode-capped directory)';
+        }
+        if ($isolatedSandboxSettings->sharedMemorySizeBytes !== null) {
+            $enforcementGaps[] = 'inodes: /dev/shm has a byte size only (leave IsolatedSandboxSettings::$sharedMemorySizeBytes null for a read-only /dev/shm)';
         }
         return $enforcementGaps;
     }
