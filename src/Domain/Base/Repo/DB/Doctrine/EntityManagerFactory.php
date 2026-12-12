@@ -215,11 +215,45 @@ class EntityManagerFactory
      * `Base.Database.requireActiveScope` says: for a process that decides at boot that it serves several databases
      * (e.g. a tenant file is present). One way only: nothing switches it off again in the process.
      *
+     * The first call also closes every entity manager and connection made before it, except the active scope key's
+     * ({@see self::closeInstancesOutsideActiveScope()}): an entity manager of `DEFAULT` opened during boot is never
+     * handed out again, and one somebody kept is closed (its next use throws).
+     *
      * @return void
+     * @throws DatabaseScopeInUseException An entity manager made before the call is inside a transaction or holds a
+     *     named lock (the requirement holds nevertheless)
      */
     public static function requireActiveScopeForProcess(): void
     {
+        if (self::$activeScopeRequiredForProcess) {
+            return;
+        }
         self::$activeScopeRequiredForProcess = true;
+        static::closeInstancesOutsideActiveScope();
+    }
+
+    /**
+     * Closes and forgets every entity manager of the process but the active scope key's: its unit of work, its
+     * connection, its dialect and named lock connection ({@see self::closeScope()}), and closes the entity manager
+     * itself, so code that kept it gets an error instead of the database. The process caches are emptied (their rows
+     * came through those connections).
+     *
+     * @return void
+     * @throws DatabaseScopeInUseException One of them is inside a transaction or holds a named lock
+     */
+    protected static function closeInstancesOutsideActiveScope(): void
+    {
+        $activeScopeKey = static::getActiveScopeKey();
+        foreach (self::$instances as $scopeKey => $entityManager) {
+            $scopeKey = (string)$scopeKey;
+            if ($scopeKey === $activeScopeKey) {
+                continue;
+            }
+            [$scope, $generation] = array_pad(explode(self::SCOPE_KEY_GENERATION_SEPARATOR, $scopeKey, 2), 2, null);
+            static::closeScope($scope, $generation);
+            $entityManager->close();
+        }
+        static::clearScopeBoundProcessCaches();
     }
 
     /** Whether {@see self::requireActiveScopeForProcess()} was called in this process (the setting not counted) */

@@ -6,6 +6,7 @@ namespace DDD\Tests\Domain\Base\Repo\DB\Doctrine;
 
 use DDD\Domain\Base\Repo\DB\Dialect\DatabaseConfigurationException;
 use DDD\Domain\Base\Repo\DB\Dialect\Postgres\PdoPgSqlDriver;
+use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityManager;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Base\Repo\DB\Doctrine\Scopes\DatabaseScopeConnectionValues;
@@ -18,6 +19,7 @@ use DDD\Infrastructure\Services\AuthService;
 use DDD\Infrastructure\Traits\Serializer\SerializerRegistry;
 use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\FixedScopeConnectionProvider;
 use DDD\Tests\Domain\Base\Repo\DB\Doctrine\Fixtures\ScopeConfigReadingEntityManagerFactory;
+use Doctrine\DBAL\Connection;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
@@ -128,6 +130,48 @@ class EntityManagerFactoryActiveScopeTest extends TestCase
         } finally {
             $requiredForProcessProperty->setValue(null, false);
         }
+    }
+
+    public function testTheRequirementClosesTheEntityManagersMadeBeforeIt(): void
+    {
+        $requiredForProcessProperty = new ReflectionProperty(EntityManagerFactory::class, 'activeScopeRequiredForProcess');
+        $instancesProperty = new ReflectionProperty(EntityManagerFactory::class, 'instances');
+        $instancesBefore = $instancesProperty->getValue();
+        try {
+            EntityManagerFactory::setActiveScope('TENANT_A', 'g1');
+            $defaultEntityManager = $this->createEntityManagerExpectingClose(true);
+            $otherTenantEntityManager = $this->createEntityManagerExpectingClose(true);
+            $activeTenantEntityManager = $this->createEntityManagerExpectingClose(false);
+            $instancesProperty->setValue(null, [
+                EntityManagerFactory::SCOPE_DEFAULT => $defaultEntityManager,
+                'TENANT_B@g7' => $otherTenantEntityManager,
+                'TENANT_A@g1' => $activeTenantEntityManager,
+            ]);
+
+            EntityManagerFactory::requireActiveScopeForProcess();
+
+            // the DEFAULT entity manager of the boot is neither handed out again nor usable by whoever kept it
+            $this->assertSame(['TENANT_A@g1'], EntityManagerFactory::getInstantiatedScopes());
+
+            // later calls close nothing more: the entity managers of the scopes switched to stay open
+            $instancesProperty->setValue(null, ['TENANT_B@g8' => $this->createEntityManagerExpectingClose(false)]);
+            EntityManagerFactory::requireActiveScopeForProcess();
+            $this->assertSame(['TENANT_B@g8'], EntityManagerFactory::getInstantiatedScopes());
+        } finally {
+            $requiredForProcessProperty->setValue(null, false);
+            $instancesProperty->setValue(null, $instancesBefore);
+        }
+    }
+
+    protected function createEntityManagerExpectingClose(bool $isClosed): DoctrineEntityManager
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection->method('isTransactionActive')->willReturn(false);
+        $connection->expects($isClosed ? $this->once() : $this->never())->method('close');
+        $entityManager = $this->createMock(DoctrineEntityManager::class);
+        $entityManager->method('getConnection')->willReturn($connection);
+        $entityManager->expects($isClosed ? $this->once() : $this->never())->method('close');
+        return $entityManager;
     }
 
     public function testTheRequirementIsOffByDefault(): void

@@ -69,6 +69,13 @@ from then on (the setting OR the process switch), `EntityManagerFactory::isActiv
 A `NoActiveDatabaseScopeException` names what required the scope: the setting, the process switch, or both.
 Call it before the worker monitoring or anything else reads the requirement.
 
+The first call also closes what was opened before it: every entity manager but the active scope key's is closed and
+forgotten with its connection, dialect and named lock connection (as `EntityManagerFactory::closeScope()` does), and
+the process caches are emptied. A `DEFAULT` entity manager opened during boot is never handed out again, and code that
+kept it gets an error on its next use. A raw DBAL connection kept from before reconnects on its next statement (DBAL
+behaviour): never keep a connection across the switch. One of them inside a transaction or holding a named lock
+throws `DatabaseScopeInUseException`; the requirement holds nevertheless.
+
 ## Connection values from a provider
 
 Scope names of tenants are not env names. A host registers one provider that answers connection values per scope:

@@ -60,6 +60,11 @@ Notes on what applications must do after an upgrade. Every release is described 
   class E (`240.0.0.0/4`), IPv6 site-local (`fec0::/10`), the discard prefix (`100::/64`) and ORCHID
   (`2001:10::/28`, `2001:20::/28`) — `PublicUrlGuard::NON_PUBLIC_SUBNETS`. Before, these passed as public. Host steps:
   none.
+- fix(database, security): `EntityManagerFactory::requireActiveScopeForProcess()` closes, on its first call, every
+  entity manager and connection made before it except the active scope key's (with their dialects, named lock
+  connections and the process caches). Before, it only set the flag: an entity manager of `DEFAULT` opened during boot
+  stayed in the factory, and code that had kept it still reached that database. Host steps: none; a process that calls
+  it while a connection is inside a transaction or holds a named lock now gets `DatabaseScopeInUseException`.
 
 ## 4.1.1
 
