@@ -199,7 +199,7 @@ No byte or string from outside (uploads, mail, URLs and their responses, third-p
 or workspace files, a client's claims about type, name, size) is ever executed or interpreted as code. Decode images
 with `RasterImageDecoder`, fetch foreign URLs with `GuardedHttpFetchService`, parse XML with `SafeXml`, turn foreign HTML into markdown for a model with
 `HtmlMarkdownConverter`, contain paths
-with `ContainedPath`, run tools as `IsolatedProcess` (inherited descriptors closed; `createSandboxed()` for bubblewrap), inspect archives with `ArchiveInspector`, serve foreign bytes with
+with `ContainedPath`, run tools as `IsolatedProcess` (inherited descriptors closed; `createSandboxed()` for bubblewrap), inspect archives with `ArchiveInspector`, read a document's text with `DocumentTextExtractionService`, serve foreign bytes with
 `UntrustedContentResponseDto`, write spreadsheets through `ExcelDocument::writeCellValue()`, print HTML through
 `Datafilter::sanitizeHtml()`, refuse and show names people read (file, folder, drive, connection names) through
 `UnsafeNameCharacters`, clean and render SVG through `SvgSanitizer` / `SvgRasterizer::rasterizeToPng()` (rsvg-convert, never
@@ -556,6 +556,7 @@ Without the gate, a caller asking for "lite Entity without `setting`" pays an N-
 | DDDBundle | `src/DDDBundle.php` |
 | DDDKernel | `src/Symfony/Kernels/DDDKernel.php` |
 | Untrusted-input helpers | `src/Infrastructure/Untrusted/`, `src/Infrastructure/Services/GuardedHttpFetchService.php`, `src/Infrastructure/Http/UrlReferenceResolver.php` |
+| Document text (PDF, Office, ODF, plain text) | `src/Infrastructure/Services/DocumentTextExtractionService.php`, `src/Infrastructure/Untrusted/DocumentText.php`, `config/app/Common/DocumentTextExtraction.php` |
 | Database scopes | `src/Domain/Base/Repo/DB/Doctrine/EntityManagerFactory.php`, `src/Domain/Base/Repo/DB/Doctrine/Scopes/`, `src/Domain/Base/Repo/DB/Dialect/Postgres/PdoPgSqlDriver.php`, `src/Symfony/Messenger/WorkerStateReset.php`, `src/Infrastructure/Services/ScopeBoundServiceStatesResetter.php`, `src/Symfony/CompilerPasses/ScopeBoundServiceStatesResetterPass.php` |
 | Process-state inventory (tests) | `src/Testing/Isolation/`, `config/process-state-classification.php` |
 | Sink scan, behaviour tests | `src/Testing/UntrustedInput/`, `config/untrusted-sinks-allowlist.php` |

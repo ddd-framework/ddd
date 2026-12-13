@@ -2,6 +2,17 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- feat(untrusted): `DocumentTextExtractionService` (`DDD\Infrastructure\Services`) reads the text of a foreign
+  document page by page — PDF (poppler, OCR by tesseract), Word, Excel, PowerPoint (OOXML), OpenDocument, plain text —
+  with the kind taken from the bytes, the ZIP checked by `ArchiveInspector` (a bomb refused), the XML parsed by
+  `SafeXml` (a DOCTYPE or entity refused), caps on bytes, pages, characters, columns and repeats; every kind but PDF in
+  PHP alone. `extractDocumentText($bytes, $fileName, $contentType)`, `extractDocumentTextOfFileContent($fileContent)`;
+  result `DocumentText` (`renderPagesForModel()` → `DocumentTextPagesRead`); settings `Common.DocumentTextExtraction`
+  (`DocumentTextExtractionSettings`; `cacheTtlSeconds` 0 = not cached). Moved from ddd-agents, so a package without
+  ddd-agents reads document text; nothing to do for an application.
+
 ## 4.4.0
 
 - fix(entities): the ChangeHistory column `updated` is written on every write of the framework, on MariaDB and

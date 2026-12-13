@@ -368,6 +368,8 @@ class AdminFilesController extends AdminController
 
 ## Who builds on it
 
+- Core: `DocumentTextExtractionService::extractDocumentTextOfFileContent($fileContent)` reads the text of a
+  `FileContent` (PDF, Office, OpenDocument, plain text; `ddd-untrusted-input-specialist` › Document text).
 - `mgamadeus/ddd-clouddrive` ≥ 0.5.0: the source `drive` (`drive/<nodeId>`) and `DriveImportsService::importFiles()`
   (copies files of any source into a drive folder under the flow rule).
 - `mgamadeus/ddd-agents` ≥ 0.7.0: the drive tools take references, `viewImages` shows pictures of any source to the

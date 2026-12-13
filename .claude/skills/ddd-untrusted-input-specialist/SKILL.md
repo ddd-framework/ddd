@@ -1,6 +1,6 @@
 ---
 name: ddd-untrusted-input-specialist
-description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, no env proxy, batch), HtmlMarkdownConverter (web page as markdown for a model), SafeXml, ContainedPath, IsolatedProcess (bubblewrap sandbox, read-only root, gVisor), ArchiveInspector, UntrustedContentResponseDto (nosniff, CSP), ExcelDocument text cells, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer; the sink scan UntrustedSinkScanTestCase and allowlist, the ImageMagick policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL or several at once, turning a fetched page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
+description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, no proxy, batch), HtmlMarkdownConverter (web page as markdown), SafeXml, ContainedPath, IsolatedProcess (bubblewrap sandbox, gVisor), ArchiveInspector, UntrustedContentResponseDto (nosniff, CSP), ExcelDocument text cells, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer, DocumentTextExtractionService (document text); the sink scan and allowlist, the ImageMagick policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL or several at once, turning a fetched page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, reading a document's text, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -45,12 +45,47 @@ dimensions).
 | run a converter / scanner | `IsolatedProcess::create($binary, $arguments, $workingDirectory, $timeout)` + `createWorkingDirectory()` / `removeWorkingDirectory()` | `exec()`, `shell_exec()`, `Process::fromShellCommandline()`, foreign names on a command line |
 | run a converter without network, other processes or host files (Linux) | `IsolatedProcess::createSandboxed($binary, $arguments, $workingDirectory, $isolatedSandboxSettings)` → `IsolatedSandboxProcess` (bubblewrap; below) | a converter of a shared worker on the host's network |
 | look into a ZIP (OOXML, ODF) | `ArchiveInspector::inspectZip($path)` → `ArchiveInspection` (entry names, sizes, `hasUnsafeEntryNames`); `readEntry()` with a cap | `ZipArchive::extractTo()`, `PharData` |
+| the text of a document (PDF, Word, Excel, PowerPoint, OpenDocument, plain text) | `DocumentTextExtractionService::extractDocumentText($bytes, $fileName, $contentType)` / `extractDocumentTextOfFileContent($fileContent)` (container service, `DDD\Infrastructure\Services`) → `DocumentText` (`pageTexts`, `pageNames`, `documentKind`, `failureReason`, `renderPagesForModel()` → `DocumentTextPagesRead`); below | an own `ZipArchive` / `DOMDocument` walk over an Office file, `pdftotext` through `exec()`, PhpWord / PhpSpreadsheet readers on foreign bytes |
 | serve foreign bytes | `new UntrustedContentResponseDto($bytes, $serverType, $fileName, $inlineWanted)` or `UntrustedContentHeaders::applyToResponse()` | the stored client type as Content-Type, a raw file name in `Content-Disposition` |
 | a spreadsheet export | `ExcelDocument::fromArray()` / `addSheetFromData()`; own sheets: `ExcelDocument::writeCellValue()`, `createXlsxWriter()` | `$sheet->setCellValue()` / `fromArray()` with user strings |
 | HTML printed raw | `Datafilter::sanitizeHtml($html)` | `sanitizeInput()` for output (it decodes entities back into tags) |
 | clean an SVG (to serve inline or render) | `SvgSanitizer::sanitize($svgBytes)` (throws `UntrustedContentException`) / `sanitizeOrNull()` | a regex over the SVG, `strip_tags()`, ImageMagick's SVG coder |
 | render an SVG to PNG (a logo a model looks at) | `SvgRasterizer::rasterizeToPng($svgBytes, $maxEdgePixels): ?RasterizedSvg` (`pngBytes`, `rasterImageInfo`); `rasterizeToPngOrThrow()`; `findUnavailabilityReason()` | `Imagick` with `setFormat('SVG')`, `rsvg-convert` on raw bytes, `resvg`, Inkscape or a browser on the server |
 | a name people read (file, folder, drive, connection, path) | refuse a new name: `UnsafeNameCharacters::findUnsafeNameCharactersReason($name)` (null = fine; reason code `UnsafeNameCharacters::REASON_CODE`); show a name or a line of names: `UnsafeNameCharacters::escapeUnsafeNameCharacters($line)` | a raw name on a consent card, a refusal or a list (`Invoice\u{202E}fdp.exe` reads `Invoiceexe.pdf`) |
+
+### Document text (`DocumentTextExtractionService`)
+
+`extractDocumentText(string $bytes, string $fileName = '', ?string $contentType = null, ?DocumentTextExtractionSettings
+$settings = null): DocumentText` (container service) reads a foreign document page by page; it never throws for the
+document: an unreadable one comes back with `DocumentText::$failureReason` (too large, legacy Office, a plain ZIP, a
+damaged or hostile file, poppler missing). `extractDocumentTextOfFileContent(FileContent)` takes a file of a file source
+(`ddd-files-specialist`).
+
+- **Kind from the bytes:** `%PDF-` (`isPdf()`), `PK\x03\x04` (OOXML by `word/document.xml`, `xl/workbook.xml`,
+  `ppt/presentation.xml`; OpenDocument by `mimetype` + `content.xml`), OLE (refused: legacy Office), else plain text
+  only when the bytes are valid UTF-8 without NUL AND the extension (`textFileExtensions`) or a `text/*` type says
+  text. Name and type never pick another kind.
+- **PDF:** poppler `pdfinfo` / `pdftotext` as `IsolatedProcess`; a text layer under `MIN_TEXT_LAYER_CHARACTERS` is read
+  by `tesseract` (`ocr`, `maxOcrPages`, `ocrLanguages` → `buildOcrArguments()`). Every other kind is pure PHP.
+- **Office / ODF:** the ZIP is checked by `ArchiveInspector::inspectZip()` with `MAX_ARCHIVE_ENTRIES`,
+  `MAX_ARCHIVE_UNCOMPRESSED_BYTES`, `MAX_ARCHIVE_COMPRESSION_RATIO` (a bomb is refused before an entry is read), each
+  XML part read with `readEntry()` up to `MAX_XML_PART_BYTES` and parsed by `SafeXml` (a DOCTYPE, an entity: refused);
+  macros (`vbaProject.bin`) are never read; external relationships are skipped.
+- **Caps:** `maxDocumentBytes` (larger: unread, failure reason), `maxExtractedPages` (`totalPageCount` still counts
+  all), `MAX_PAGE_CHARACTERS` per page, `MAX_SHEET_COLUMNS` per row, `MAX_ODF_REPEAT` per repeated row or cell; text
+  without pages of its own is cut into pages of `DocumentText::FLOW_PAGE_CHARACTERS`.
+- **Result:** `DocumentText` (`sha256`, `documentKind` `KIND_PDF` / `KIND_WORD` / `KIND_SPREADSHEET` /
+  `KIND_PRESENTATION` / `KIND_TEXT` / `KIND_UNSUPPORTED`, `pageWord` page / sheet / slide, `pageTexts`, `pageNames`,
+  `totalPageCount`, `readByOcr`, `failureReason`; `hasText()`, `countExtractedPages()`, `getShortDocumentId()`,
+  `renderPagesForModel($fromPage, $toPage, $maxCharacters)` → `DocumentTextPagesRead` with `nextPage`). The text is
+  foreign: a model reads it as data.
+- **Settings** `Common.DocumentTextExtraction` (`config/app/Common/DocumentTextExtraction.php`, per key through
+  `Config::getSetting()`; `getSettings()` → `DocumentTextExtractionSettings`, `fromConfigNode()`): `maxDocumentBytes`
+  25 MB, `maxExtractedPages` 500, `ocr`, `ocrLanguages`, `maxOcrPages` 50, `textFileExtensions`, `cacheGroup`,
+  `cacheTtlSeconds` 86400 (0 = not cached). The text is cached by the sha256 of the bytes; a cache outage only costs the
+  extraction.
+- **Seams:** every step is a protected method (`extractWordText()`, `readSheetText()`, …); tests override
+  `readSetting()` and `resolveCacheGroup()`.
 
 ### Foreign URLs (`GuardedHttpFetchService`)
 
