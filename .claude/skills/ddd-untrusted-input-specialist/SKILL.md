@@ -73,9 +73,12 @@ signal), or a reader failing on the content in a way of its own (a `ValueError`:
   there; the error output is discarded as it comes (nothing is buffered, nothing spills into a temporary file). A
   Symfony process exception (timeout, start failure, signal) becomes the failure reason; an OCR page that fails reads
   as empty. A text layer under `MIN_TEXT_LAYER_CHARACTERS` is read by `pdftoppm` + `tesseract` (`ocr`, `maxOcrPages`,
-  `ocrLanguages` → `buildOcrArguments()`), page by page against the document budget and `maxOcrSeconds` for all of
-  it (each process gets at most the seconds left): OCR stops when either is spent, the pages left unread mark the
-  result truncated. Every other kind is pure PHP.
+  `ocrLanguages` → `buildOcrArguments()`) one page at a time: `pdftoppm -f N -l N -singlefile -gray` at
+  `OCR_RESOLUTION_DPI`, lowered from the page size `pdfinfo` reports so a page stays at most `MAX_OCR_PAGE_PIXELS`
+  (25 MP; `buildOcrRenderSizeArguments()`, unknown size: `-scale-to OCR_FALLBACK_LONGEST_SIDE_PIXELS`), the image
+  checked against `MAX_OCR_PAGE_IMAGE_BYTES`, read and deleted before the next page; charged against the document
+  budget and `maxOcrSeconds` for all of it (each process gets at most the seconds left): OCR stops when either is
+  spent, the pages left unread mark the result truncated. Every other kind is pure PHP.
 - **Office / ODF:** the ZIP is checked by `ArchiveInspector::inspectZip()` with `MAX_ARCHIVE_ENTRIES`,
   `MAX_ARCHIVE_UNCOMPRESSED_BYTES`, `MAX_ARCHIVE_COMPRESSION_RATIO` (a bomb is refused before an entry is read), each
   XML part read with `readEntry()` up to `MAX_XML_PART_BYTES` and streamed through `SafeXml::createReader()` and `SafeXml::readNextNode()` (a
@@ -96,12 +99,13 @@ signal), or a reader failing on the content in a way of its own (a `ValueError`:
   (`DocumentTextOutputBudget::chargeWork()`: every paragraph, sheet row and cell, shared string and line costs, empty
   ones too, a cell or string also per 100 characters; a cell written over the same column still counts toward the
   page), `MAX_PAGE_CHARACTERS` per page in characters, not bytes (held while a row or an OpenDocument cell is built, a
-  cell converted only up to what the page can still take), `MAX_SHEET_COLUMNS` per row, `MAX_ODF_REPEAT` per repeated
-  row or cell. Text without pages of its own (Word, OpenDocument text, plain text) goes paragraph by paragraph into
+  cell converted only up to what the page can still take), `MAX_SHEET_COLUMNS` per row (a repeated OpenDocument
+  cell keeps every column up to it; a row is cut, never shifted), `MAX_ODF_REPEAT` per repeated row. Text without pages of its own (Word, OpenDocument text, plain text) goes paragraph by paragraph into
   `DocumentTextFlowPages`: pages of `DocumentText::FLOW_PAGE_CHARACTERS`, a longer paragraph cut into several pages,
-  runs of empty paragraphs kept as one empty line, the first `maxExtractedPages` pages kept and the rest counted.
-  Text a cap cut or left out sets `DocumentText::$isTruncated` (`DocumentTextOutputBudget::isTruncated()`,
-  `markTruncated()`); pages past `maxExtractedPages` only raise `totalPageCount`. Nothing is shortened silently.
+  runs of empty paragraphs kept as one empty line; the pagination runs over the whole document, the first
+  `maxExtractedPages` pages kept and the later ones counted as the pages they really are. Text not in `pageTexts` sets
+  `DocumentText::$isTruncated` (`DocumentTextOutputBudget::isTruncated()`, `markTruncated()`), pages past
+  `maxExtractedPages` included (they also raise `totalPageCount`). Nothing is shortened silently.
 - **Result:** `DocumentText` (`sha256`, `documentKind` `KIND_PDF` / `KIND_WORD` / `KIND_SPREADSHEET` /
   `KIND_PRESENTATION` / `KIND_TEXT` / `KIND_UNSUPPORTED`, `pageWord` page / sheet / slide, `pageTexts`, `pageNames`,
   `totalPageCount`, `readByOcr`, `isTruncated`, `failureReason`; `hasText()`, `countExtractedPages()`, `getShortDocumentId()`,

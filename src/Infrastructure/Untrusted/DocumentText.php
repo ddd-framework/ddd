@@ -52,8 +52,9 @@ class DocumentText extends ValueObject
     public bool $readByOcr = false;
 
     /**
-     * @var bool Text of the extracted pages was cut or left out by a cap (characters of the document or a page, cells,
-     *      columns, repeats, OCR pages or time); pages past the page cap are counted in {@see $totalPageCount} instead
+     * @var bool Text of the document is not in {@see $pageTexts}: cut or left out by a cap (characters of the document
+     *      or a page, work, cells, columns, repeats, OCR pages, image size or time), or on pages past the page cap
+     *      (counted in {@see $totalPageCount})
      */
     public bool $isTruncated = false;
 

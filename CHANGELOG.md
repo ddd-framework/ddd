@@ -44,6 +44,13 @@ Notes on what applications must do after an upgrade. Every release is described 
   setting `maxOcrSeconds` (300) is spent, each process getting at most the seconds left. A long paragraph is cut into
   flow pages of `DocumentText::FLOW_PAGE_CHARACTERS` (with one page allowed, 8 000 characters came back as one page of
   5 999 without a word); text a cap cut or left out sets the new `DocumentText::$isTruncated`.
+- fix(untrusted): `DocumentTextExtractionService` renders OCR pages one at a time (`pdftoppm -f N -l N`, the image
+  deleted after tesseract read it), at most `DocumentTextExtractionService::MAX_OCR_PAGE_PIXELS` (25 MP) a page: the
+  resolution drops below 200 dpi for a large page (a 200-inch page rendered 40 000 × 40 000 pixels); an image over
+  `MAX_OCR_PAGE_IMAGE_BYTES` is skipped and marked. Flow pages are counted over the whole document (three paragraphs
+  of 1 600 characters with two pages allowed reported 2 pages and no cut), and `DocumentText::$isTruncated` is now
+  also set for pages past `maxExtractedPages`. A repeated OpenDocument cell keeps every column up to
+  `MAX_SHEET_COLUMNS` (101 repetitions lost one and shifted the cells after it); a row is cut, never shifted.
 
 **Host / operator:**
 

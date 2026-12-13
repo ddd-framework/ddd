@@ -66,6 +66,18 @@ class DocumentTextExtractionService extends Service
     /** @var int The bytes of standard output read from `pdfinfo`, `pdftoppm` and `tesseract`; the process is stopped past it */
     public const int MAX_TOOL_OUTPUT_BYTES = 4_194_304;
 
+    /** @var int The resolution a PDF page is rendered at for OCR, unless the page would pass {@see MAX_OCR_PAGE_PIXELS} */
+    public const int OCR_RESOLUTION_DPI = 200;
+
+    /** @var int The pixels one rendered OCR page may have at most (width × height); a larger page is rendered at a lower resolution */
+    public const int MAX_OCR_PAGE_PIXELS = 25_000_000;
+
+    /** @var int The longest side in pixels of a page whose size `pdfinfo` does not tell (`-scale-to`; its square is {@see MAX_OCR_PAGE_PIXELS}) */
+    public const int OCR_FALLBACK_LONGEST_SIDE_PIXELS = 5_000;
+
+    /** @var int The bytes of one rendered page image that OCR reads at most; a larger image is skipped (and marks the cut) */
+    public const int MAX_OCR_PAGE_IMAGE_BYTES = 67_108_864;
+
     /** @var int The characters kept for one whole document (all pages); what follows is only counted */
     public const int MAX_DOCUMENT_CHARACTERS = 20_000_000;
 
@@ -88,7 +100,7 @@ class DocumentTextExtractionService extends Service
     /** @var int The columns of a sheet row that are read at most */
     public const int MAX_SHEET_COLUMNS = 200;
 
-    /** @var int How often a repeated OpenDocument row or cell is written at most */
+    /** @var int How often a repeated OpenDocument row is written at most (a repeated cell is bounded by {@see MAX_SHEET_COLUMNS}) */
     public const int MAX_ODF_REPEAT = 100;
 
     /** @var int The entries an Office or OpenDocument ZIP may hold */
@@ -300,7 +312,7 @@ class DocumentTextExtractionService extends Service
             unset($pageTexts);
             if ($layerCharacters < static::MIN_TEXT_LAYER_CHARACTERS && $settings->ocrEnabled) {
                 $ocrOutputBudget = new DocumentTextOutputBudget($documentTextOutputBudget->remainingCharacters, $documentTextOutputBudget->remainingWorkUnits);
-                $ocrPageTexts = $this->readPdfPagesByOcr($pdfPath, $workingDirectory, $settings, $ocrOutputBudget);
+                $ocrPageTexts = $this->readPdfPagesByOcr($pdfPath, $workingDirectory, $settings, $ocrOutputBudget, $documentText->totalPageCount);
                 $ocrCharacters = 0;
                 foreach ($ocrPageTexts as $ocrPageText) {
                     $ocrCharacters += mb_strlen(trim($ocrPageText));
@@ -364,51 +376,113 @@ class DocumentTextExtractionService extends Service
     }
 
     /**
-     * The OCR text of each rendered page, charged against `$ocrOutputBudget` page by page: OCR stops once the budget is
-     * spent or {@see DocumentTextExtractionSettings::$maxOcrSeconds} have passed (rendering included; each process
-     * gets at most the seconds left), and the pages left unread mark the budget truncated. A page whose tesseract run
-     * fails, times out or is ended reads as empty; a render that stops early leaves the pages rendered so far.
+     * The OCR text of the first {@see DocumentTextExtractionSettings::$maxOcrPages} pages, one page at a time: rendered
+     * alone (`pdftoppm -f N -l N -singlefile`, grey, at {@see OCR_RESOLUTION_DPI} or lower so that the page stays at
+     * most {@see MAX_OCR_PAGE_PIXELS}; a page of unknown size at most {@see OCR_FALLBACK_LONGEST_SIDE_PIXELS} on its
+     * longest side), its image checked against {@see MAX_OCR_PAGE_IMAGE_BYTES}, read by tesseract and deleted before
+     * the next page is rendered. Charged against `$ocrOutputBudget` page by page; OCR stops once the budget is spent or
+     * {@see DocumentTextExtractionSettings::$maxOcrSeconds} have passed (each process gets at most the seconds left),
+     * and a page left unread marks the budget truncated. A page whose render or tesseract run fails reads as empty.
      *
      * @return string[] the OCR text of each page read
      * @throws InternalErrorException poppler or tesseract is not installed
      */
-    protected function readPdfPagesByOcr(string $pdfPath, string $workingDirectory, DocumentTextExtractionSettings $settings, DocumentTextOutputBudget $ocrOutputBudget): array
+    protected function readPdfPagesByOcr(string $pdfPath, string $workingDirectory, DocumentTextExtractionSettings $settings, DocumentTextOutputBudget $ocrOutputBudget, int $pageCount = 0): array
     {
         $ocrDeadline = microtime(true) + $settings->maxOcrSeconds;
-        $renderProcess = $this->createToolProcess(
-            'pdftoppm',
-            ['-png', '-r', '200', '-f', '1', '-l', (string)$settings->maxOcrPages, $pdfPath, $workingDirectory . '/ocr'],
-            $workingDirectory,
-            $this->findOcrSecondsLeft($ocrDeadline)
-        );
-        try {
-            $this->readProcessOutputUpTo($renderProcess, static::MAX_TOOL_OUTPUT_BYTES);
-        } catch (ProcessExceptionInterface) {
-            // the pages rendered before it stopped are still read
-        }
-        $pageImagePaths = glob($workingDirectory . '/ocr-*.png') ?: [];
-        natsort($pageImagePaths);
+        $lastPageNumber = $pageCount > 0 ? min($pageCount, $settings->maxOcrPages) : $settings->maxOcrPages;
+        $pageAreasInSquarePoints = $this->readPdfPageAreas($pdfPath, $workingDirectory, $lastPageNumber);
+        $pageImageRoot = $workingDirectory . '/ocr-page';
+        $pageImagePath = $pageImageRoot . '.png';
         $ocrPageTexts = [];
-        foreach ($pageImagePaths as $pageImagePath) {
+        for ($pageNumber = 1; $pageNumber <= $lastPageNumber; $pageNumber++) {
             if (microtime(true) >= $ocrDeadline || $ocrOutputBudget->isSpent()) {
                 $ocrOutputBudget->markTruncated();
                 break;
             }
-            $ocrProcess = $this->createToolProcess(
-                'tesseract',
-                static::buildOcrArguments($pageImagePath, $settings->ocrLanguages),
+            $renderProcess = $this->createToolProcess(
+                'pdftoppm',
+                array_merge(
+                    ['-png', '-gray', '-singlefile', '-f', (string)$pageNumber, '-l', (string)$pageNumber],
+                    $this->buildOcrRenderSizeArguments($pageAreasInSquarePoints[$pageNumber] ?? null),
+                    [$pdfPath, $pageImageRoot]
+                ),
                 $workingDirectory,
                 $this->findOcrSecondsLeft($ocrDeadline)
             );
             try {
-                $ocrOutput = $this->readProcessOutputUpTo($ocrProcess, static::MAX_TOOL_OUTPUT_BYTES);
+                $this->readProcessOutputUpTo($renderProcess, static::MAX_TOOL_OUTPUT_BYTES);
             } catch (ProcessExceptionInterface) {
-                $ocrOutput = null;
+                // no image: the page reads as empty below
             }
+            clearstatcache(true, $pageImagePath);
+            if (!is_file($pageImagePath)) {
+                if ($pageCount === 0 && $pageNumber > 1) {
+                    break; // past the last page of a PDF whose page count is unknown
+                }
+                $ocrPageTexts[] = '';
+                continue;
+            }
+            $ocrOutput = null;
+            if (filesize($pageImagePath) > static::MAX_OCR_PAGE_IMAGE_BYTES) {
+                $ocrOutputBudget->markTruncated();
+            } else {
+                $ocrProcess = $this->createToolProcess(
+                    'tesseract',
+                    static::buildOcrArguments($pageImagePath, $settings->ocrLanguages),
+                    $workingDirectory,
+                    $this->findOcrSecondsLeft($ocrDeadline)
+                );
+                try {
+                    $ocrOutput = $this->readProcessOutputUpTo($ocrProcess, static::MAX_TOOL_OUTPUT_BYTES);
+                } catch (ProcessExceptionInterface) {
+                    $ocrOutput = null;
+                }
+            }
+            unlink($pageImagePath);
             $ocrOutputBudget->chargeWork();
             $ocrPageTexts[] = $ocrOutput !== null ? $ocrOutputBudget->takeText($this->normalizePdfPageText($ocrOutput)) : '';
         }
         return $ocrPageTexts;
+    }
+
+    /**
+     * The `pdftoppm` size arguments of one page: {@see OCR_RESOLUTION_DPI}, lowered so that the page stays at most
+     * {@see MAX_OCR_PAGE_PIXELS}; a page of unknown size (null) is scaled to {@see OCR_FALLBACK_LONGEST_SIDE_PIXELS}.
+     *
+     * @param float|null $pageAreaInSquarePoints width × height in PDF points (1/72 inch)
+     * @return string[]
+     */
+    public static function buildOcrRenderSizeArguments(?float $pageAreaInSquarePoints): array
+    {
+        if ($pageAreaInSquarePoints === null || $pageAreaInSquarePoints <= 0) {
+            return ['-scale-to', (string)static::OCR_FALLBACK_LONGEST_SIDE_PIXELS];
+        }
+        $maxResolutionDpi = (int)floor(72 * sqrt(static::MAX_OCR_PAGE_PIXELS / $pageAreaInSquarePoints));
+        return ['-r', (string)max(1, min(static::OCR_RESOLUTION_DPI, $maxResolutionDpi))];
+    }
+
+    /**
+     * The area of each page up to `$lastPageNumber` in square PDF points, by page number (`pdfinfo -f 1 -l N`, the
+     * `Page N size: W x H pts` lines; rotation does not change the area); a page it does not name is missing.
+     *
+     * @return array<int, float> method-local lookup: page number => area
+     */
+    protected function readPdfPageAreas(string $pdfPath, string $workingDirectory, int $lastPageNumber): array
+    {
+        $pageAreasInSquarePoints = [];
+        try {
+            $infoProcess = $this->createToolProcess('pdfinfo', ['-f', '1', '-l', (string)max(1, $lastPageNumber), $pdfPath], $workingDirectory);
+            $infoOutput = $this->readProcessOutputUpTo($infoProcess, static::MAX_TOOL_OUTPUT_BYTES);
+        } catch (InternalErrorException|ProcessExceptionInterface) {
+            return [];
+        }
+        if ($infoOutput !== null && preg_match_all('/^Page\s+(\d+)\s+size:\s+([\d.]+)\s+x\s+([\d.]+)\s+pts/m', $infoOutput, $pageSizeMatches, PREG_SET_ORDER) > 0) {
+            foreach ($pageSizeMatches as $pageSizeMatch) {
+                $pageAreasInSquarePoints[(int)$pageSizeMatch[1]] = (float)$pageSizeMatch[2] * (float)$pageSizeMatch[3];
+            }
+        }
+        return $pageAreasInSquarePoints;
     }
 
     /** The whole seconds a tool may still run before the OCR deadline: at least 1, at most {@see PROCESS_TIMEOUT_SECONDS}. */
@@ -426,7 +500,7 @@ class DocumentTextExtractionService extends Service
 
     /**
      * Plain text: its lines as flow paragraphs (read line by line, never split into a list), kept up to the page cap and
-     * the document budget; the characters past them are counted.
+     * the document budget; the lines past them are paginated and counted.
      */
     protected function extractPlainText(string $bytes, DocumentText $documentText, int $maxExtractedPages, DocumentTextOutputBudget $documentTextOutputBudget): void
     {
@@ -437,17 +511,23 @@ class DocumentTextExtractionService extends Service
         $documentTextFlowPages = new DocumentTextFlowPages($maxExtractedPages, $documentTextOutputBudget);
         $lineOffset = 0;
         $textBytes = strlen($text);
-        while ($lineOffset < $textBytes && !$documentTextFlowPages->isFull() && $documentTextOutputBudget->chargeWork()) {
+        while ($lineOffset < $textBytes) {
+            if (!$documentTextOutputBudget->chargeWork()) {
+                $documentTextOutputBudget->markTruncated();
+                break;
+            }
             $lineEnd = strpos($text, "\n", $lineOffset);
             $lineEnd = $lineEnd === false ? $textBytes : $lineEnd;
-            $documentTextFlowPages->addParagraph(substr($text, $lineOffset, $lineEnd - $lineOffset));
+            $lineText = substr($text, $lineOffset, $lineEnd - $lineOffset);
+            // past the kept pages a line is only paginated: its length is enough
+            if ($documentTextFlowPages->isFull()) {
+                $documentTextFlowPages->addParagraph('', mb_strlen(rtrim($lineText)));
+            } else {
+                $documentTextFlowPages->addParagraph($lineText);
+            }
             $lineOffset = $lineEnd + 1;
         }
         $documentTextFlowPages->finishPages();
-        $documentTextFlowPages->totalCharacters = max($documentTextFlowPages->totalCharacters, mb_strlen($text));
-        if ($lineOffset < $textBytes && !$documentTextFlowPages->isFull()) {
-            $documentTextOutputBudget->markTruncated();
-        }
         $this->setFlowPages($documentText, $documentTextFlowPages);
     }
 
@@ -1016,12 +1096,9 @@ class DocumentTextExtractionService extends Service
         $this->walkOpenDocumentParagraphs(
             $xmlBytes,
             $documentTextOutputBudget,
-            static function (string $paragraphText, int $paragraphCharacters) use ($documentTextFlowPages, $documentTextOutputBudget): bool {
+            static function (string $paragraphText, int $paragraphCharacters) use ($documentTextFlowPages): bool {
+                // a paragraph cut at its buffer cap passes its full length: the flow pages mark the text not given
                 $documentTextFlowPages->addParagraph($paragraphText, $paragraphCharacters);
-                if ($paragraphCharacters > mb_strlen($paragraphText) && !$documentTextFlowPages->isFull()) {
-                    // cut at the paragraph cap although the pages had room for more
-                    $documentTextOutputBudget->markTruncated();
-                }
                 return true;
             }
         );
@@ -1131,14 +1208,17 @@ class DocumentTextExtractionService extends Service
             $documentText->pageTexts[] = implode("\n", $sheetRowLines);
             $sheetRowLines = [];
         };
-        $closeCell = static function () use (&$rowCells, &$rowCharacters, &$cellRepeat, &$cellText, &$sheetCharacters, $documentTextOutputBudget): void {
+        $isRowFull = false;
+        $closeCell = static function () use (&$rowCells, &$rowCharacters, &$isRowFull, &$cellRepeat, &$cellText, &$sheetCharacters, $documentTextOutputBudget): void {
             if ($rowCells === null || $cellText === null) {
                 return;
             }
             $cellText = str_replace(["\t", "\r", "\n"], ' ', $cellText);
             $cellCharacters = mb_strlen($cellText) + 1;
             for ($repeatIndex = 0; $repeatIndex < $cellRepeat; $repeatIndex++) {
-                if (count($rowCells) >= static::MAX_SHEET_COLUMNS || ($sheetCharacters + $rowCharacters + $cellCharacters > static::MAX_PAGE_CHARACTERS && $rowCells !== [])) {
+                if ($isRowFull || count($rowCells) >= static::MAX_SHEET_COLUMNS || ($sheetCharacters + $rowCharacters + $cellCharacters > static::MAX_PAGE_CHARACTERS && $rowCells !== [])) {
+                    // a row is cut, never shifted: once a cell is left out, no later cell of the row is written
+                    $isRowFull = true;
                     if ($cellText !== '') {
                         $documentTextOutputBudget->markTruncated();
                     }
@@ -1199,7 +1279,7 @@ class DocumentTextExtractionService extends Service
                 $cellTextCharacters += $joinedCharacters;
                 return true;
             },
-            function (XMLReader $xmlReader, bool $isEnd) use (&$sheetCount, &$tableDepth, &$isSheetRead, &$sheetRowLines, &$sheetCharacters, &$isSheetFull, &$rowNumber, &$rowRepeat, &$rowCells, &$cellRepeat, &$cellText, &$cellTextCharacters, $documentText, $maxExtractedPages, $closeSheet, $closeCell, $closeRow, $documentTextOutputBudget): bool {
+            function (XMLReader $xmlReader, bool $isEnd) use (&$sheetCount, &$tableDepth, &$isSheetRead, &$sheetRowLines, &$sheetCharacters, &$isSheetFull, &$rowNumber, &$rowRepeat, &$rowCells, &$isRowFull, &$cellRepeat, &$cellText, &$cellTextCharacters, $documentText, $maxExtractedPages, $closeSheet, $closeCell, $closeRow, $documentTextOutputBudget): bool {
                 $localName = $xmlReader->localName;
                 $isStart = $xmlReader->nodeType === XMLReader::ELEMENT;
                 if ($localName === 'table' && $isStart) {
@@ -1233,6 +1313,7 @@ class DocumentTextExtractionService extends Service
                     if ($isStart) {
                         $rowRepeat = max(1, (int)$this->readAttributeInElementNamespace($xmlReader, 'number-rows-repeated'));
                         $rowCells = [];
+                        $isRowFull = false;
                     }
                     if ($isEnd) {
                         $closeRow();
@@ -1242,8 +1323,8 @@ class DocumentTextExtractionService extends Service
                         if (!$documentTextOutputBudget->chargeWork()) {
                             return false;
                         }
-                        $declaredCellRepeat = max(1, (int)$this->readAttributeInElementNamespace($xmlReader, 'number-columns-repeated'));
-                        $cellRepeat = min(static::MAX_ODF_REPEAT, $declaredCellRepeat);
+                        // every repetition keeps its column; the row stops at MAX_SHEET_COLUMNS (a filled cell past it marks the cut)
+                        $cellRepeat = max(1, (int)$this->readAttributeInElementNamespace($xmlReader, 'number-columns-repeated'));
                         $cellText = '';
                         $cellTextCharacters = 0;
                     }
@@ -1307,11 +1388,19 @@ class DocumentTextExtractionService extends Service
         $documentText->isTruncated = $documentText->isTruncated || $documentTextFlowPages->isTruncated;
     }
 
-    /** Keeps at most {@see DocumentTextExtractionSettings::$maxExtractedPages} pages, each at most {@see MAX_PAGE_CHARACTERS} (a cut marks the document truncated). */
+    /**
+     * Keeps at most {@see DocumentTextExtractionSettings::$maxExtractedPages} pages, each at most
+     * {@see MAX_PAGE_CHARACTERS}; a page cut or left out (also one only counted in `totalPageCount`) marks the document
+     * truncated.
+     */
     protected function limitPages(DocumentText $documentText, DocumentTextExtractionSettings $settings): void
     {
         $documentText->totalPageCount = max($documentText->totalPageCount, count($documentText->pageTexts));
         $documentText->pageTexts = array_slice($documentText->pageTexts, 0, $settings->maxExtractedPages);
+        if ($documentText->failureReason === null && $documentText->totalPageCount > count($documentText->pageTexts)) {
+            // pages past the page cap (or past the OCR pages) are counted, their text is left out
+            $documentText->isTruncated = true;
+        }
         $documentText->pageNames = array_slice($documentText->pageNames, 0, $settings->maxExtractedPages);
         foreach ($documentText->pageTexts as $pageIndex => $pageText) {
             if (strlen($pageText) > static::MAX_PAGE_CHARACTERS && mb_strlen($pageText) > static::MAX_PAGE_CHARACTERS) {

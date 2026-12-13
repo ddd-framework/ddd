@@ -159,7 +159,7 @@ class DocumentTextExtractionLimitsTest extends TestCase
         $documentTextExtractionService = new ScriptedToolDocumentTextExtractionServiceDouble();
         $documentTextExtractionService->scriptsByBinary = [
             'pdfinfo' => 'echo "Pages: 10"',
-            'pdftoppm' => 'for pageNumber in 1 2 3 4 5 6 7 8 9 10; do : > ocr-$pageNumber.png; done',
+            'pdftoppm' => ScriptedToolDocumentTextExtractionServiceDouble::RENDER_PAGE_SCRIPT,
             'tesseract' => 'echo run >> ' . escapeshellarg($runCounterPath) . '; head -c 2000 /dev/zero | tr "\\000" a',
         ];
         try {
@@ -181,7 +181,7 @@ class DocumentTextExtractionLimitsTest extends TestCase
         $documentTextExtractionService->settingsByName = ['maxOcrSeconds' => 2];
         $documentTextExtractionService->scriptsByBinary = [
             'pdfinfo' => 'echo "Pages: 10"',
-            'pdftoppm' => 'for pageNumber in 1 2 3 4 5 6 7 8 9 10; do : > ocr-$pageNumber.png; done',
+            'pdftoppm' => ScriptedToolDocumentTextExtractionServiceDouble::RENDER_PAGE_SCRIPT,
             'tesseract' => 'sleep 0.5; echo "Scanned words of one page"',
         ];
         $startedAt = microtime(true);
@@ -221,6 +221,94 @@ class DocumentTextExtractionLimitsTest extends TestCase
         $documentText = $documentTextExtractionService->extractDocumentText(str_repeat('words', 400), 'Words.txt');
 
         self::assertSame(1_000, mb_strlen($documentText->pageTexts[0]));
+        self::assertTrue($documentText->isTruncated);
+    }
+
+    public function testOcrRendersOnePageAtATimeWithinThePixelCeiling(): void
+    {
+        $toolLogPath = tempnam(sys_get_temp_dir(), 'ocr-tools');
+        $loggedToolLog = escapeshellarg($toolLogPath);
+        $documentTextExtractionService = new ScriptedToolDocumentTextExtractionServiceDouble();
+        $documentTextExtractionService->scriptsByBinary = [
+            'pdfinfo' => 'if [ "$1" = "-f" ]; then printf "Page    1 size: 14400 x 14400 pts\nPage    2 size: 612 x 792 pts (letter)\nPage    3 size: 612 x 792 pts\n"; else echo "Pages: 3"; fi',
+            'pdftoppm' => 'echo "render $*" >> ' . $loggedToolLog . '; for argument; do imageRoot=$argument; done; '
+                . 'if [ "$5" = "3" ]; then head -c 2000 /dev/zero > "$imageRoot.png"; else printf page > "$imageRoot.png"; fi',
+            'tesseract' => 'echo "ocr images=$(ls *.png | wc -l | tr -d " ")" >> ' . $loggedToolLog . '; echo "Scanned words of the page, enough of them"',
+        ];
+        try {
+            $documentText = $documentTextExtractionService->extractDocumentText("%PDF-1.4\n%%EOF\n", 'Scan.pdf');
+            $toolLog = (string)file_get_contents($toolLogPath);
+
+            self::assertSame(3, substr_count($toolLog, 'render '), 'one pdftoppm run per page');
+            self::assertStringContainsString('-f 1 -l 1 -r 25 ', $toolLog, 'a 200-inch page is rendered at 25 dpi: 5 000 × 5 000 pixels');
+            self::assertStringContainsString('-f 2 -l 2 -r 200 ', $toolLog);
+            self::assertSame(2, substr_count($toolLog, 'ocr images=1'), 'each page image is deleted before the next is rendered; the oversized third is never read');
+            self::assertSame(3, $documentText->totalPageCount);
+            self::assertSame('', $documentText->pageTexts[2]);
+            self::assertTrue($documentText->isTruncated);
+        } finally {
+            unlink($toolLogPath);
+        }
+    }
+
+    public function testThePixelCeilingHoldsForEveryPageSize(): void
+    {
+        foreach ([[612, 792], [14400, 14400], [14400, 200], [100, 100]] as [$widthInPoints, $heightInPoints]) {
+            $sizeArguments = DocumentTextExtractionServiceDouble::buildOcrRenderSizeArguments((float)($widthInPoints * $heightInPoints));
+            $resolutionDpi = (int)$sizeArguments[1];
+
+            self::assertSame('-r', $sizeArguments[0]);
+            self::assertLessThanOrEqual(DocumentTextExtractionServiceDouble::MAX_OCR_PAGE_PIXELS, ($widthInPoints / 72 * $resolutionDpi) * ($heightInPoints / 72 * $resolutionDpi));
+            self::assertLessThanOrEqual(DocumentTextExtractionServiceDouble::OCR_RESOLUTION_DPI, $resolutionDpi);
+        }
+        self::assertSame(['-scale-to', '5000'], DocumentTextExtractionServiceDouble::buildOcrRenderSizeArguments(null));
+    }
+
+    public function testParagraphsPastThePageCapAreCountedAsTheirPagesAndMarked(): void
+    {
+        $documentTextExtractionService = new DocumentTextExtractionServiceDouble();
+        $documentTextExtractionService->settingsByName = ['maxExtractedPages' => 2];
+        $paragraph = str_repeat('p', 1_600);
+
+        $documentText = $documentTextExtractionService->extractDocumentText(
+            DocumentTextFixtures::buildDocxFromBodyXml(str_repeat('<w:p><w:r><w:t>' . $paragraph . '</w:t></w:r></w:p>', 3)),
+            'Three.docx'
+        );
+
+        self::assertSame([$paragraph, $paragraph], $documentText->pageTexts);
+        self::assertSame(3, $documentText->totalPageCount, 'two paragraphs of 1 600 never share a page of 3 000');
+        self::assertTrue($documentText->isTruncated, 'the third paragraph is left out');
+    }
+
+    public function testARepeatedOpenDocumentCellKeepsEveryColumn(): void
+    {
+        $documentTextExtractionService = new DocumentTextExtractionServiceDouble();
+
+        $documentText = $documentTextExtractionService->extractDocumentText(
+            DocumentTextFixtures::buildOdsFromSpreadsheetXml(
+                '<table:table table:name="Wide"><table:table-row><table:table-cell table:number-columns-repeated="101"><text:p>x</text:p></table:table-cell>'
+                . '<table:table-cell><text:p>after</text:p></table:table-cell></table:table-row></table:table>'
+            ),
+            'Wide.ods'
+        );
+
+        self::assertSame("1\t" . str_repeat("x\t", 101) . 'after', $documentText->pageTexts[0]);
+        self::assertFalse($documentText->isTruncated);
+    }
+
+    public function testCellsPastTheColumnCapAreMarkedNotShifted(): void
+    {
+        $documentTextExtractionService = new DocumentTextExtractionServiceDouble();
+
+        $documentText = $documentTextExtractionService->extractDocumentText(
+            DocumentTextFixtures::buildOdsFromSpreadsheetXml(
+                '<table:table table:name="Wide"><table:table-row><table:table-cell table:number-columns-repeated="250"><text:p>x</text:p></table:table-cell>'
+                . '<table:table-cell><text:p>after</text:p></table:table-cell></table:table-row></table:table>'
+            ),
+            'Wide.ods'
+        );
+
+        self::assertSame("1\t" . rtrim(str_repeat("x\t", 200)), $documentText->pageTexts[0]);
         self::assertTrue($documentText->isTruncated);
     }
 }
