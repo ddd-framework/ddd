@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.5.0
 
 - feat(untrusted): `DocumentTextExtractionService` (`DDD\Infrastructure\Services`) reads the text of a foreign
   document page by page — PDF (poppler, OCR by tesseract), Word, Excel, PowerPoint (OOXML), OpenDocument, plain text —
