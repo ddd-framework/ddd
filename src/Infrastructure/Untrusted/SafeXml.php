@@ -109,6 +109,7 @@ class SafeXml
      */
     public static function createReader(string $xml, int $maxBytes = self::DEFAULT_MAX_BYTES): XMLReader
     {
+        // read it with {@see readNextNode()}: the byte check of assertParsable() sees no DOCTYPE written in UTF-16
         static::assertParsable($xml, $maxBytes);
         $xmlReader = XMLReader::XML($xml, null, static::LIBXML_FLAGS);
         if (!$xmlReader instanceof XMLReader) {
@@ -117,6 +118,25 @@ class SafeXml
         $xmlReader->setParserProperty(XMLReader::LOADDTD, false);
         $xmlReader->setParserProperty(XMLReader::SUBST_ENTITIES, false);
         return $xmlReader;
+    }
+
+    /**
+     * Moves a reader of {@see createReader()} to its next node; a DOCTYPE node is refused whatever the document's
+     * encoding (the byte check before the parse sees only ASCII-compatible text: a DOCTYPE written in UTF-16 or EBCDIC
+     * passes it). Every caller of a reader over foreign bytes reads through this method instead of `read()`.
+     *
+     * @return bool false at the end of the document or where it stops being well-formed
+     * @throws UntrustedContentException the document declares a DOCTYPE
+     */
+    public static function readNextNode(XMLReader $xmlReader): bool
+    {
+        if (!$xmlReader->read()) {
+            return false;
+        }
+        if ($xmlReader->nodeType === XMLReader::DOC_TYPE) {
+            throw new UntrustedContentException('An XML document from outside must not declare a DOCTYPE or entities.');
+        }
+        return true;
     }
 
     /**
@@ -147,6 +167,9 @@ class SafeXml
      */
     protected static function assertParsable(string $xml, int $maxBytes): void
     {
+        if ($xml === '') {
+            throw new UntrustedContentException('The XML document is empty.');
+        }
         if (strlen($xml) > $maxBytes) {
             throw new UntrustedContentException(sprintf('The XML document is larger than %d bytes.', $maxBytes));
         }

@@ -14,7 +14,7 @@ class FailingToolDocumentTextExtractionServiceDouble extends DocumentTextExtract
 
     public float $toolTimeoutSeconds = 0.5;
 
-    protected function createToolProcess(string $binary, array $arguments, string $workingDirectory): Process
+    protected function createToolProcess(string $binary, array $arguments, string $workingDirectory, ?int $timeoutSeconds = null): Process
     {
         $process = new Process($this->toolCommand, $workingDirectory);
         $process->setTimeout($this->toolTimeoutSeconds);

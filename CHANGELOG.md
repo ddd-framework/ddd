@@ -30,6 +30,20 @@ Notes on what applications must do after an upgrade. Every release is described 
   whole, spilling into a temporary file) and their standard output capped at
   `DocumentTextExtractionService::MAX_TOOL_OUTPUT_BYTES`; a Symfony process exception (timeout, start failure, signal)
   is a failure reason instead of escaping.
+- fix(untrusted): `DocumentTextExtractionService` bounds collection and work, not only kept text: a work budget of
+  `DocumentTextExtractionService::MAX_DOCUMENT_WORK_UNITS` (every paragraph, row, cell, shared string, line, empty ones
+  included; `DocumentTextOutputBudget::chargeWork()`) — 3 million empty Word paragraphs took 82 MB as a list, an
+  OpenDocument cell of 2 million paragraphs 83 MB, a sheet cell written 40 000 times over one column 6 s; Word,
+  OpenDocument text and plain text go paragraph by paragraph into `DocumentTextFlowPages` (no paragraph list; a
+  paragraph buffered only as far as the pages can take it); only the relationships of the first `maxExtractedPages`
+  sheets or slides are kept (200 000 relationships took 45 MB); a cell's characters count toward its page whether or
+  not a later cell replaces it. Foreign bytes no longer throw past the boundary: an empty XML part is no text, an
+  OpenDocument element without a namespace is read (both were a `ValueError`), and any other `Throwable` of a reader
+  becomes a failure reason (logged). `SafeXml::readNextNode()` refuses a DOCTYPE in any encoding (a UTF-16 part passed
+  the byte check) and `SafeXml::createReader()` an empty document. OCR stops once the document budget or the new
+  setting `maxOcrSeconds` (300) is spent, each process getting at most the seconds left. A long paragraph is cut into
+  flow pages of `DocumentText::FLOW_PAGE_CHARACTERS` (with one page allowed, 8 000 characters came back as one page of
+  5 999 without a word); text a cap cut or left out sets the new `DocumentText::$isTruncated`.
 
 **Host / operator:**
 
@@ -40,10 +54,11 @@ Notes on what applications must do after an upgrade. Every release is described 
   Nothing runs Ghostscript or LibreOffice.
 - New settings `Common.DocumentTextExtraction` (`config/app/Common/DocumentTextExtraction.php`, per key, stage files
   apply): `maxDocumentBytes` (25 MB), `maxExtractedPages` (500), `ocr` (true), `ocrLanguages` ([] = English),
-  `maxOcrPages` (50), `textFileExtensions`, `cacheGroup` (null = default group), `cacheTtlSeconds` (86 400; 0 = not
+  `maxOcrPages` (50), `maxOcrSeconds` (300: all OCR of one document), `textFileExtensions`, `cacheGroup` (null = default group), `cacheTtlSeconds` (86 400; 0 = not
   cached). No env variable. The extracted text is cached by the sha256 of the bytes in that cache group.
 - The XML of an Office file is streamed (no document tree): a worker reading a 50 MB sheet part stays under about
-  200 MB of process memory; the kept text is at most 20 million characters per document.
+  200 MB of process memory; the kept text is at most 20 million characters per document, the work at most
+  10 million units; OCR of one document at most `maxOcrSeconds`.
 - No breaking change: new classes only; nothing changes for an application that does not call the service.
 
 ## 4.4.0

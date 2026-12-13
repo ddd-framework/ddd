@@ -51,6 +51,12 @@ class DocumentText extends ValueObject
     /** @var bool Whether the text was read by OCR */
     public bool $readByOcr = false;
 
+    /**
+     * @var bool Text of the extracted pages was cut or left out by a cap (characters of the document or a page, cells,
+     *      columns, repeats, OCR pages or time); pages past the page cap are counted in {@see $totalPageCount} instead
+     */
+    public bool $isTruncated = false;
+
     /** @var string|null Why no text could be read (an unsupported type, a damaged file); null when text was read */
     public ?string $failureReason = null;
 

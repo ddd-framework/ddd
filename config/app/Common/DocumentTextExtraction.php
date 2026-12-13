@@ -21,6 +21,8 @@ return [
     'ocrLanguages' => [],
     // the PDF pages OCR reads at most (never more than maxExtractedPages)
     'maxOcrPages' => 50,
+    // the seconds all OCR of one document may take (rendering and every page); the pages past it stay unread
+    'maxOcrSeconds' => 300,
     // extensions read as plain text when the bytes are valid UTF-8 (a type text/* is read as text whatever the extension)
     'textFileExtensions' => ['txt', 'text', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'html', 'htm', 'log', 'yaml', 'yml', 'ini', 'rtf', 'tex', 'srt', 'vtt'],
     // the cache group of the extracted text (null = Core's default group); kept by the sha256 of the bytes

@@ -107,4 +107,21 @@ class SafeXmlTest extends TestCase
         $this->expectException(UntrustedContentException::class);
         SafeXml::loadXml('<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x "y">]><a>&x;</a>');
     }
+
+    public function testAReaderRefusesADoctypeInAnyEncoding(): void
+    {
+        $documentXml = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE a [<!ENTITY e "entity text">]><a>&e;</a>';
+        $xmlReader = SafeXml::createReader("\xFF\xFE" . mb_convert_encoding($documentXml, 'UTF-16LE', 'UTF-8'));
+
+        $this->expectException(UntrustedContentException::class);
+        while (SafeXml::readNextNode($xmlReader)) {
+            // the DOCTYPE node is refused before any element is read
+        }
+    }
+
+    public function testAnEmptyDocumentIsRefusedBeforeTheParser(): void
+    {
+        $this->expectException(UntrustedContentException::class);
+        SafeXml::createReader('');
+    }
 }

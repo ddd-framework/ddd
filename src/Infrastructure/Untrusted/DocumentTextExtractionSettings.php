@@ -18,11 +18,14 @@ class DocumentTextExtractionSettings extends ValueObject
     /** @var int The pages OCR reads when `maxOcrPages` is not set */
     public const int DEFAULT_MAX_OCR_PAGES = 50;
 
+    /** @var int The seconds all OCR of one document may take when `maxOcrSeconds` is not set */
+    public const int DEFAULT_MAX_OCR_SECONDS = 300;
+
     /** @var string[] The extensions read as plain text when `textFileExtensions` is not set */
     public const array DEFAULT_TEXT_FILE_EXTENSIONS = ['txt', 'text', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'html', 'htm', 'log', 'yaml', 'yml', 'ini', 'rtf', 'tex', 'srt', 'vtt'];
 
     /** @var string[] The keys of a settings node, in the order of the config file */
-    public const array SETTING_NAMES = ['maxDocumentBytes', 'maxExtractedPages', 'ocr', 'ocrLanguages', 'maxOcrPages', 'textFileExtensions', 'cacheGroup', 'cacheTtlSeconds'];
+    public const array SETTING_NAMES = ['maxDocumentBytes', 'maxExtractedPages', 'ocr', 'ocrLanguages', 'maxOcrPages', 'maxOcrSeconds', 'textFileExtensions', 'cacheGroup', 'cacheTtlSeconds'];
 
     /** @var int The largest document read, in bytes */
     public int $maxDocumentBytes = 26_214_400;
@@ -35,6 +38,9 @@ class DocumentTextExtractionSettings extends ValueObject
 
     /** @var int The most PDF pages the OCR fallback reads (never more than {@see $maxExtractedPages}) */
     public int $maxOcrPages = self::DEFAULT_MAX_OCR_PAGES;
+
+    /** @var int The seconds all OCR of one document may take (rendering and every page); pages past it stay unread */
+    public int $maxOcrSeconds = self::DEFAULT_MAX_OCR_SECONDS;
 
     /**
      * @var string[] File extensions (lower case, without the dot) whose bytes are read as plain text when they are valid
@@ -66,6 +72,7 @@ class DocumentTextExtractionSettings extends ValueObject
         $settings->ocrEnabled = is_bool($configNode['ocr'] ?? null) ? $configNode['ocr'] : $settings->ocrEnabled;
         $settings->ocrLanguages = static::readOcrLanguages($configNode['ocrLanguages'] ?? null);
         $settings->maxOcrPages = min($settings->maxExtractedPages, static::readPositiveInt($configNode, 'maxOcrPages', static::DEFAULT_MAX_OCR_PAGES));
+        $settings->maxOcrSeconds = static::readPositiveInt($configNode, 'maxOcrSeconds', static::DEFAULT_MAX_OCR_SECONDS);
         $settings->textFileExtensions = static::readTextFileExtensions($configNode['textFileExtensions'] ?? null);
         $settings->cacheGroup = is_string($configNode['cacheGroup'] ?? null) && trim($configNode['cacheGroup']) !== '' ? trim($configNode['cacheGroup']) : null;
         $settings->cacheTtlSeconds = is_int($configNode['cacheTtlSeconds'] ?? null) && $configNode['cacheTtlSeconds'] >= 0

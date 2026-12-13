@@ -12,11 +12,15 @@ use DDD\Infrastructure\Untrusted\ArchiveInspection;
 use DDD\Infrastructure\Untrusted\ArchiveInspector;
 use DDD\Infrastructure\Untrusted\DocumentText;
 use DDD\Infrastructure\Untrusted\DocumentTextExtractionSettings;
+use DDD\Infrastructure\Untrusted\DocumentTextFlowPages;
 use DDD\Infrastructure\Untrusted\DocumentTextOutputBudget;
 use DDD\Infrastructure\Untrusted\IsolatedProcess;
 use DDD\Infrastructure\Untrusted\SafeXml;
 use DDD\Infrastructure\Untrusted\UntrustedContentException;
 use Symfony\Component\Process\Exception\ExceptionInterface as ProcessExceptionInterface;
+use Psr\Log\LogLevel;
+use Symfony\Component\Process\Exception\ProcessSignaledException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 use Throwable;
 use XMLReader;
@@ -32,8 +36,11 @@ use ZipArchive;
  * never read. Every kind but PDF is read in PHP alone. Caps: the document's bytes
  * ({@see DocumentTextExtractionSettings::$maxDocumentBytes}), the pages read (later ones are only counted), the
  * characters kept for the whole document ({@see MAX_DOCUMENT_CHARACTERS}, a {@see DocumentTextOutputBudget}) and per
- * page ({@see MAX_PAGE_CHARACTERS}), the columns of a sheet row, the repeats of an OpenDocument row or cell. A foreign
- * document never makes it throw: every failure is {@see DocumentText::$failureReason}. The text is kept by the sha256
+ * page ({@see MAX_PAGE_CHARACTERS}), the work of one document ({@see MAX_DOCUMENT_WORK_UNITS}: paragraphs, cells,
+ * rows, shared strings, lines, counted whatever is kept of them), the columns of a sheet row, the repeats of an
+ * OpenDocument row or cell, the pages and seconds of OCR. Text a cap cut or left out sets
+ * {@see DocumentText::$isTruncated}; text is never shortened silently. A foreign document never makes it throw: every
+ * failure is {@see DocumentText::$failureReason}. The text is kept by the sha256
  * of the bytes in the cache ({@see DocumentTextExtractionSettings::$cacheGroup}).
  */
 class DocumentTextExtractionService extends Service
@@ -64,6 +71,13 @@ class DocumentTextExtractionService extends Service
 
     /** @var int The characters one page keeps at most (a huge sheet is cut); characters, not bytes */
     public const int MAX_PAGE_CHARACTERS = 200_000;
+
+    /**
+     * @var int The units of work one document may cost: a paragraph, a sheet row or cell, a shared string, a line of
+     *      text (a cell or a string also one unit per 100 characters it holds); counted whatever is kept, so neither
+     *      many empty entries nor one value written over and over can make the work grow without bound
+     */
+    public const int MAX_DOCUMENT_WORK_UNITS = 10_000_000;
 
     /** @var int The characters of all shared strings of a workbook that are kept; later strings read as empty */
     public const int MAX_SHARED_STRINGS_CHARACTERS = 20_000_000;
@@ -121,7 +135,7 @@ class DocumentTextExtractionService extends Service
             return $documentText;
         }
         $cacheKey = static::CACHE_KEY_PREFIX . $sha256 . '.' . $settings->maxExtractedPages
-            . ($settings->ocrEnabled ? 'o' . $settings->maxOcrPages . ($settings->ocrLanguages !== [] ? '-' . implode('+', $settings->ocrLanguages) : '') : '')
+            . ($settings->ocrEnabled ? 'o' . $settings->maxOcrPages . 's' . $settings->maxOcrSeconds . ($settings->ocrLanguages !== [] ? '-' . implode('+', $settings->ocrLanguages) : '') : '')
             . ($this->isPlainTextAccepted($bytes, $fileName, $contentType, $settings) ? '.t' : '');
         $cache = $settings->cacheTtlSeconds > 0 ? $this->resolveCacheGroupSafely($settings->cacheGroup) : null;
         if ($cache !== null) {
@@ -183,7 +197,7 @@ class DocumentTextExtractionService extends Service
     {
         $documentText = new DocumentText();
         $documentText->sha256 = $sha256;
-        $documentTextOutputBudget = new DocumentTextOutputBudget(static::MAX_DOCUMENT_CHARACTERS);
+        $documentTextOutputBudget = new DocumentTextOutputBudget(static::MAX_DOCUMENT_CHARACTERS, static::MAX_DOCUMENT_WORK_UNITS);
         try {
             if ($this->isPdf($bytes)) {
                 $this->extractPdfText($bytes, $documentText, $settings, $documentTextOutputBudget);
@@ -203,8 +217,14 @@ class DocumentTextExtractionService extends Service
             $documentText->failureReason = 'The document reader is not available on this host (' . $internalErrorException->getMessage() . ').';
         } catch (ProcessExceptionInterface $processException) {
             $documentText->failureReason = 'The document reader stopped before it finished (' . $this->describeProcessException($processException) . ').';
+        } catch (Throwable $throwable) {
+            // foreign bytes reached a parser call that refused them in a way of its own (a ValueError, an Error): the
+            // boundary still answers with a reason, and the case is logged, since it means a guard is missing
+            $this->logUnexpectedReaderFailure($throwable);
+            $documentText->failureReason = 'The file could not be read: the reader failed on its content.';
         }
         $this->limitPages($documentText, $settings);
+        $documentText->isTruncated = $documentText->isTruncated || $documentTextOutputBudget->isTruncated();
         if ($documentText->failureReason === null && !$documentText->hasText()) {
             $documentText->failureReason = $documentText->documentKind === DocumentText::KIND_PDF
                 ? 'The PDF has no readable text' . ($settings->ocrEnabled ? ', not even by OCR' : ' (OCR is switched off)') . '. Its pages can be looked at as images.'
@@ -217,21 +237,32 @@ class DocumentTextExtractionService extends Service
     protected function describeProcessException(ProcessExceptionInterface $processException): string
     {
         return match (true) {
-            $processException instanceof \Symfony\Component\Process\Exception\ProcessTimedOutException => 'a tool timed out',
-            $processException instanceof \Symfony\Component\Process\Exception\ProcessSignaledException => 'a tool was ended by a signal',
+            $processException instanceof ProcessTimedOutException => 'a tool timed out',
+            $processException instanceof ProcessSignaledException => 'a tool was ended by a signal',
             default => 'a tool could not be run',
         };
     }
 
+    /** An unexpected failure of a reader on foreign content into the issues log (never throws). */
+    protected function logUnexpectedReaderFailure(Throwable $throwable): void
+    {
+        try {
+            DDDService::instance()->getService(IssuesLogService::class)?->logThrowable($throwable, LogLevel::WARNING, ['documentTextReader' => static::class]);
+        } catch (Throwable) {
+            // the failure reason is answered either way
+        }
+    }
+
     /**
-     * The process of one poppler or tesseract run: an {@see IsolatedProcess} with {@see PROCESS_TIMEOUT_SECONDS}.
+     * The process of one poppler or tesseract run: an {@see IsolatedProcess} with {@see PROCESS_TIMEOUT_SECONDS} (or
+     * fewer seconds, when the OCR time budget has less left).
      *
      * @param string[] $arguments
      * @throws InternalErrorException the tool is not installed
      */
-    protected function createToolProcess(string $binary, array $arguments, string $workingDirectory): Process
+    protected function createToolProcess(string $binary, array $arguments, string $workingDirectory, ?int $timeoutSeconds = null): Process
     {
-        return IsolatedProcess::create($binary, $arguments, $workingDirectory, static::PROCESS_TIMEOUT_SECONDS);
+        return IsolatedProcess::create($binary, $arguments, $workingDirectory, $timeoutSeconds ?? static::PROCESS_TIMEOUT_SECONDS);
     }
 
     /**
@@ -252,6 +283,9 @@ class DocumentTextExtractionService extends Service
             if ($pdfTextOutput === null) {
                 throw new UntrustedContentException('the PDF is damaged or encrypted');
             }
+            if (strlen($pdfTextOutput) >= static::MAX_PDF_TEXT_BYTES) {
+                $documentTextOutputBudget->markTruncated();
+            }
             $pageTexts = explode("\f", $pdfTextOutput);
             unset($pdfTextOutput);
             if (count($pageTexts) > 1 && trim((string)end($pageTexts)) === '') {
@@ -263,11 +297,18 @@ class DocumentTextExtractionService extends Service
                 $layerCharacters += mb_strlen(trim($pageTexts[$pageIndex]));
             }
             $documentText->pageTexts = $pageTexts;
+            unset($pageTexts);
             if ($layerCharacters < static::MIN_TEXT_LAYER_CHARACTERS && $settings->ocrEnabled) {
-                $ocrPageTexts = $this->readPdfPagesByOcr($pdfPath, $workingDirectory, $settings->maxOcrPages, $settings->ocrLanguages);
-                if (mb_strlen(trim(implode('', $ocrPageTexts))) > $layerCharacters) {
-                    $documentText->pageTexts = array_map(static fn(string $ocrPageText): string => $documentTextOutputBudget->takeText($ocrPageText), $ocrPageTexts);
+                $ocrOutputBudget = new DocumentTextOutputBudget($documentTextOutputBudget->remainingCharacters, $documentTextOutputBudget->remainingWorkUnits);
+                $ocrPageTexts = $this->readPdfPagesByOcr($pdfPath, $workingDirectory, $settings, $ocrOutputBudget);
+                $ocrCharacters = 0;
+                foreach ($ocrPageTexts as $ocrPageText) {
+                    $ocrCharacters += mb_strlen(trim($ocrPageText));
+                }
+                if ($ocrCharacters > $layerCharacters) {
+                    $documentText->pageTexts = $ocrPageTexts;
                     $documentText->readByOcr = true;
+                    $documentTextOutputBudget->takeBudgetStateOf($ocrOutputBudget);
                 }
             }
             $documentText->totalPageCount = max($documentText->totalPageCount, count($documentText->pageTexts));
@@ -323,18 +364,22 @@ class DocumentTextExtractionService extends Service
     }
 
     /**
-     * The OCR text of each rendered page. A page whose tesseract run fails, times out or is ended reads as empty; a
-     * render that stops early leaves the pages rendered so far.
+     * The OCR text of each rendered page, charged against `$ocrOutputBudget` page by page: OCR stops once the budget is
+     * spent or {@see DocumentTextExtractionSettings::$maxOcrSeconds} have passed (rendering included; each process
+     * gets at most the seconds left), and the pages left unread mark the budget truncated. A page whose tesseract run
+     * fails, times out or is ended reads as empty; a render that stops early leaves the pages rendered so far.
      *
-     * @return string[] the OCR text of each page
+     * @return string[] the OCR text of each page read
      * @throws InternalErrorException poppler or tesseract is not installed
      */
-    protected function readPdfPagesByOcr(string $pdfPath, string $workingDirectory, int $maxPages, array $ocrLanguages = []): array
+    protected function readPdfPagesByOcr(string $pdfPath, string $workingDirectory, DocumentTextExtractionSettings $settings, DocumentTextOutputBudget $ocrOutputBudget): array
     {
+        $ocrDeadline = microtime(true) + $settings->maxOcrSeconds;
         $renderProcess = $this->createToolProcess(
             'pdftoppm',
-            ['-png', '-r', '200', '-f', '1', '-l', (string)$maxPages, $pdfPath, $workingDirectory . '/ocr'],
-            $workingDirectory
+            ['-png', '-r', '200', '-f', '1', '-l', (string)$settings->maxOcrPages, $pdfPath, $workingDirectory . '/ocr'],
+            $workingDirectory,
+            $this->findOcrSecondsLeft($ocrDeadline)
         );
         try {
             $this->readProcessOutputUpTo($renderProcess, static::MAX_TOOL_OUTPUT_BYTES);
@@ -345,15 +390,31 @@ class DocumentTextExtractionService extends Service
         natsort($pageImagePaths);
         $ocrPageTexts = [];
         foreach ($pageImagePaths as $pageImagePath) {
-            $ocrProcess = $this->createToolProcess('tesseract', static::buildOcrArguments($pageImagePath, $ocrLanguages), $workingDirectory);
+            if (microtime(true) >= $ocrDeadline || $ocrOutputBudget->isSpent()) {
+                $ocrOutputBudget->markTruncated();
+                break;
+            }
+            $ocrProcess = $this->createToolProcess(
+                'tesseract',
+                static::buildOcrArguments($pageImagePath, $settings->ocrLanguages),
+                $workingDirectory,
+                $this->findOcrSecondsLeft($ocrDeadline)
+            );
             try {
                 $ocrOutput = $this->readProcessOutputUpTo($ocrProcess, static::MAX_TOOL_OUTPUT_BYTES);
             } catch (ProcessExceptionInterface) {
                 $ocrOutput = null;
             }
-            $ocrPageTexts[] = $ocrOutput !== null ? $this->normalizePdfPageText($ocrOutput) : '';
+            $ocrOutputBudget->chargeWork();
+            $ocrPageTexts[] = $ocrOutput !== null ? $ocrOutputBudget->takeText($this->normalizePdfPageText($ocrOutput)) : '';
         }
         return $ocrPageTexts;
+    }
+
+    /** The whole seconds a tool may still run before the OCR deadline: at least 1, at most {@see PROCESS_TIMEOUT_SECONDS}. */
+    protected function findOcrSecondsLeft(float $ocrDeadline): int
+    {
+        return max(1, min(static::PROCESS_TIMEOUT_SECONDS, (int)ceil($ocrDeadline - microtime(true))));
     }
 
     protected function normalizePdfPageText(string $pageText): string
@@ -363,25 +424,31 @@ class DocumentTextExtractionService extends Service
         return (string)preg_replace("/\n{3,}/", "\n\n", $pageText);
     }
 
-    /** Plain text: its lines as paragraphs, cut into flow pages, at most what the budgets keep. */
+    /**
+     * Plain text: its lines as flow paragraphs (read line by line, never split into a list), kept up to the page cap and
+     * the document budget; the characters past them are counted.
+     */
     protected function extractPlainText(string $bytes, DocumentText $documentText, int $maxExtractedPages, DocumentTextOutputBudget $documentTextOutputBudget): void
     {
         $text = str_replace(["\r\n", "\r"], "\n", $bytes);
         if (str_starts_with($text, "\xEF\xBB\xBF")) {
             $text = substr($text, 3);
         }
-        $totalCharacters = mb_strlen($text);
-        $keptText = $this->createFlowOutputBudget($maxExtractedPages, $documentTextOutputBudget)->takeText($text);
-        $this->setFlowPages($documentText, explode("\n", $keptText), $totalCharacters);
-    }
-
-    /**
-     * The budget of a document without pages of its own (Word, OpenDocument text, plain text): what the document budget
-     * has left, at most one page more than `$maxExtractedPages` flow pages (later pages are only counted).
-     */
-    protected function createFlowOutputBudget(int $maxExtractedPages, DocumentTextOutputBudget $documentTextOutputBudget): DocumentTextOutputBudget
-    {
-        return new DocumentTextOutputBudget(min($documentTextOutputBudget->remainingCharacters, ($maxExtractedPages + 1) * DocumentText::FLOW_PAGE_CHARACTERS));
+        $documentTextFlowPages = new DocumentTextFlowPages($maxExtractedPages, $documentTextOutputBudget);
+        $lineOffset = 0;
+        $textBytes = strlen($text);
+        while ($lineOffset < $textBytes && !$documentTextFlowPages->isFull() && $documentTextOutputBudget->chargeWork()) {
+            $lineEnd = strpos($text, "\n", $lineOffset);
+            $lineEnd = $lineEnd === false ? $textBytes : $lineEnd;
+            $documentTextFlowPages->addParagraph(substr($text, $lineOffset, $lineEnd - $lineOffset));
+            $lineOffset = $lineEnd + 1;
+        }
+        $documentTextFlowPages->finishPages();
+        $documentTextFlowPages->totalCharacters = max($documentTextFlowPages->totalCharacters, mb_strlen($text));
+        if ($lineOffset < $textBytes && !$documentTextFlowPages->isFull()) {
+            $documentTextOutputBudget->markTruncated();
+        }
+        $this->setFlowPages($documentText, $documentTextFlowPages);
     }
 
     /**
@@ -423,8 +490,9 @@ class DocumentTextExtractionService extends Service
     }
 
     /**
-     * Streams one XML part node by node through a {@see SafeXml} reader (no document tree; a DOCTYPE or an entity is
-     * refused); `$visitNode` answers false to stop. A part that is not well-formed ends the walk where it breaks; libxml
+     * Streams one XML part node by node through a {@see SafeXml} reader and {@see SafeXml::readNextNode()} (no document
+     * tree; a DOCTYPE or an entity is refused, in any encoding); `$visitNode` answers false to stop. An empty part is
+     * walked as no node. A part that is not well-formed ends the walk where it breaks; libxml
      * reports nothing and collects nothing.
      *
      * @param callable(XMLReader): (bool|null) $visitNode
@@ -432,11 +500,14 @@ class DocumentTextExtractionService extends Service
      */
     protected function walkXmlPart(string $xmlBytes, callable $visitNode): void
     {
+        if ($xmlBytes === '') {
+            return;
+        }
         $xmlReader = SafeXml::createReader($xmlBytes, static::MAX_XML_PART_BYTES);
         $previousErrorHandling = libxml_use_internal_errors(false);
         set_error_handler(static fn(): bool => true, E_WARNING | E_NOTICE | E_DEPRECATED);
         try {
-            while ($xmlReader->read()) {
+            while (SafeXml::readNextNode($xmlReader)) {
                 if ($visitNode($xmlReader) === false) {
                     break;
                 }
@@ -456,8 +527,9 @@ class DocumentTextExtractionService extends Service
 
     /**
      * Word: the paragraphs of `word/document.xml` (`w:t` runs, tabs, line breaks; a paragraph nested in another one,
-     * e.g. in a text box, is a paragraph of its own), each text node read once, kept up to the flow budget; the rest is
-     * only counted for {@see DocumentText::$totalPageCount}.
+     * e.g. in a text box, is a paragraph of its own), each text node read once and handed to the flow pages as its
+     * paragraph closes; an open paragraph buffers only what the pages can still take (the rest is counted). Every
+     * paragraph costs a unit of work, an empty one too.
      */
     protected function extractWordText(string $zipPath, DocumentText $documentText, int $maxExtractedPages, DocumentTextOutputBudget $documentTextOutputBudget): void
     {
@@ -466,33 +538,38 @@ class DocumentTextExtractionService extends Service
         if ($xmlBytes === null) {
             return;
         }
-        $flowOutputBudget = $this->createFlowOutputBudget($maxExtractedPages, $documentTextOutputBudget);
-        $paragraphTexts = [];
-        $openParagraphTexts = [];
+        $documentTextFlowPages = new DocumentTextFlowPages($maxExtractedPages, $documentTextOutputBudget);
+        // method-local stack of the open paragraphs: [buffered text, buffered characters, counted characters]
+        $openParagraphs = [];
         $textElementDepth = 0;
         $tabStopsDepth = 0;
-        $totalCharacters = 0;
-        $appendText = static function (string $text) use (&$openParagraphTexts, &$totalCharacters, $flowOutputBudget): void {
-            if ($openParagraphTexts === [] || $text === '') {
+        $appendText = static function (string $text) use (&$openParagraphs, $documentTextFlowPages): void {
+            if ($openParagraphs === [] || $text === '') {
                 return;
             }
-            $totalCharacters += mb_strlen($text);
-            $openParagraphTexts[array_key_last($openParagraphTexts)] .= $flowOutputBudget->takeText($text);
-        };
-        $closeParagraph = static function () use (&$openParagraphTexts, &$paragraphTexts, &$totalCharacters, $flowOutputBudget): void {
-            $paragraphText = (string)array_pop($openParagraphTexts);
-            $totalCharacters++;
-            if (!$flowOutputBudget->isExhausted || $paragraphText !== '') {
-                $paragraphTexts[] = $paragraphText;
+            $paragraphKey = array_key_last($openParagraphs);
+            $textCharacters = mb_strlen($text);
+            $openParagraphs[$paragraphKey][2] += $textCharacters;
+            $bufferRoom = $documentTextFlowPages->findCharactersWorthBuffering() - $openParagraphs[$paragraphKey][1];
+            if ($bufferRoom <= 0) {
+                return;
             }
+            $bufferedText = $textCharacters <= $bufferRoom ? $text : mb_substr($text, 0, $bufferRoom);
+            $openParagraphs[$paragraphKey][0] .= $bufferedText;
+            $openParagraphs[$paragraphKey][1] += min($textCharacters, $bufferRoom);
         };
-        $this->walkXmlPart($xmlBytes, function (XMLReader $xmlReader) use (&$openParagraphTexts, &$textElementDepth, &$tabStopsDepth, $appendText, $closeParagraph): bool {
+        $closeParagraph = static function () use (&$openParagraphs, $documentTextFlowPages, $documentTextOutputBudget): bool {
+            [$paragraphText, , $countedCharacters] = array_pop($openParagraphs);
+            $documentTextFlowPages->addParagraph($paragraphText, $countedCharacters);
+            return $documentTextOutputBudget->chargeWork();
+        };
+        $this->walkXmlPart($xmlBytes, function (XMLReader $xmlReader) use (&$openParagraphs, &$textElementDepth, &$tabStopsDepth, $appendText, $closeParagraph): bool {
             if ($xmlReader->nodeType === XMLReader::ELEMENT) {
                 $localName = $xmlReader->localName;
                 if ($localName === 'p') {
-                    $openParagraphTexts[] = '';
+                    $openParagraphs[] = ['', 0, 0];
                     if ($xmlReader->isEmptyElement) {
-                        $closeParagraph();
+                        return $closeParagraph();
                     }
                 } elseif ($localName === 't' && !$xmlReader->isEmptyElement) {
                     $textElementDepth++;
@@ -504,8 +581,8 @@ class DocumentTextExtractionService extends Service
                     $appendText("\n");
                 }
             } elseif ($xmlReader->nodeType === XMLReader::END_ELEMENT) {
-                if ($xmlReader->localName === 'p' && $openParagraphTexts !== []) {
-                    $closeParagraph();
+                if ($xmlReader->localName === 'p' && $openParagraphs !== []) {
+                    return $closeParagraph();
                 } elseif ($xmlReader->localName === 't' && $textElementDepth > 0) {
                     $textElementDepth--;
                 } elseif ($xmlReader->localName === 'tabs' && $tabStopsDepth > 0) {
@@ -517,55 +594,64 @@ class DocumentTextExtractionService extends Service
             return true;
         });
         unset($xmlBytes);
-        $this->setFlowPages($documentText, $paragraphTexts, $totalCharacters);
+        $documentTextFlowPages->finishPages();
+        $this->setFlowPages($documentText, $documentTextFlowPages);
     }
 
     /**
-     * The targets of the relationships of an OOXML part, by relationship id, as archive entry names (external targets
-     * skipped).
+     * The relationship ids the first `$maxIds` elements `$elementLocalName` of a part name (sheets of a workbook,
+     * slides of a presentation), in order ('' = the element names none); all of them are counted into
+     * {@see DocumentText::$totalPageCount}, the later ones are not kept.
      *
-     * @return array<string, string> method-local lookup: relationship id => entry name
+     * @return string[]
      */
-    protected function readRelationshipTargets(string $zipPath, string $relationshipsEntryName, string $baseDirectory): array
+    protected function readReferencedRelationshipIds(string $zipPath, string $entryName, string $elementLocalName, int $maxIds, DocumentText $documentText): array
     {
-        $targetsByRelationshipId = [];
-        $xmlBytes = $this->readXmlPartBytes($zipPath, $relationshipsEntryName);
-        if ($xmlBytes === null) {
-            return [];
-        }
-        $this->walkXmlPart($xmlBytes, static function (XMLReader $xmlReader) use (&$targetsByRelationshipId, $baseDirectory): bool {
-            if ($xmlReader->nodeType === XMLReader::ELEMENT && $xmlReader->localName === 'Relationship' && $xmlReader->getAttribute('TargetMode') !== 'External') {
-                $target = (string)$xmlReader->getAttribute('Target');
-                $targetsByRelationshipId[(string)$xmlReader->getAttribute('Id')] = str_starts_with($target, '/')
-                    ? ltrim($target, '/')
-                    : $baseDirectory . '/' . $target;
-            }
-            return true;
-        });
-        return $targetsByRelationshipId;
-    }
-
-    /**
-     * The entry names of the parts the elements `$elementLocalName` of a part name through their relationship id
-     * (sheets of a workbook, slides of a presentation), in order.
-     *
-     * @param array<string, string> $targetsByRelationshipId method-local lookup: relationship id => entry name
-     * @return array<int, string|null> method-local list: page index => entry name (null = no part)
-     */
-    protected function readReferencedPartPaths(string $zipPath, string $entryName, string $elementLocalName, array $targetsByRelationshipId): array
-    {
-        $partPaths = [];
+        $relationshipIds = [];
+        $elementCount = 0;
         $xmlBytes = $this->readXmlPartBytes($zipPath, $entryName);
         if ($xmlBytes === null) {
             return [];
         }
-        $this->walkXmlPart($xmlBytes, static function (XMLReader $xmlReader) use (&$partPaths, $elementLocalName, $targetsByRelationshipId): bool {
+        $this->walkXmlPart($xmlBytes, static function (XMLReader $xmlReader) use (&$relationshipIds, &$elementCount, $elementLocalName, $maxIds): bool {
             if ($xmlReader->nodeType === XMLReader::ELEMENT && $xmlReader->localName === $elementLocalName) {
-                $partPaths[] = $targetsByRelationshipId[(string)$xmlReader->getAttributeNs('id', static::OOXML_RELATIONSHIPS_NAMESPACE)] ?? null;
+                $elementCount++;
+                if (count($relationshipIds) < $maxIds) {
+                    $relationshipIds[] = (string)$xmlReader->getAttributeNs('id', static::OOXML_RELATIONSHIPS_NAMESPACE);
+                }
             }
             return true;
         });
-        return $partPaths;
+        $documentText->totalPageCount = $elementCount;
+        return $relationshipIds;
+    }
+
+    /**
+     * The entry names of the parts the relationship ids name, in their order (null = no part): only the targets of
+     * these ids are kept from the relationships part (external targets skipped), so its size never grows a map.
+     *
+     * @param string[] $relationshipIds
+     * @return array<int, string|null> method-local list: page index => entry name (null = no part)
+     */
+    protected function readReferencedPartPaths(string $zipPath, string $relationshipsEntryName, string $baseDirectory, array $relationshipIds): array
+    {
+        $wantedRelationshipIds = array_fill_keys(array_filter($relationshipIds, static fn(string $relationshipId): bool => $relationshipId !== ''), true);
+        $targetsByRelationshipId = [];
+        $xmlBytes = $wantedRelationshipIds !== [] ? $this->readXmlPartBytes($zipPath, $relationshipsEntryName) : null;
+        if ($xmlBytes !== null) {
+            $this->walkXmlPart($xmlBytes, static function (XMLReader $xmlReader) use (&$targetsByRelationshipId, $wantedRelationshipIds, $baseDirectory): bool {
+                if ($xmlReader->nodeType !== XMLReader::ELEMENT || $xmlReader->localName !== 'Relationship' || $xmlReader->getAttribute('TargetMode') === 'External') {
+                    return true;
+                }
+                $relationshipId = (string)$xmlReader->getAttribute('Id');
+                if (isset($wantedRelationshipIds[$relationshipId]) && !isset($targetsByRelationshipId[$relationshipId])) {
+                    $target = (string)$xmlReader->getAttribute('Target');
+                    $targetsByRelationshipId[$relationshipId] = str_starts_with($target, '/') ? ltrim($target, '/') : $baseDirectory . '/' . $target;
+                }
+                return count($targetsByRelationshipId) < count($wantedRelationshipIds);
+            });
+        }
+        return array_map(static fn(string $relationshipId): ?string => $targetsByRelationshipId[$relationshipId] ?? null, $relationshipIds);
     }
 
     /**
@@ -607,7 +693,7 @@ class DocumentTextExtractionService extends Service
         $readPartPaths = [];
         $remainingPartBytes = static::MAX_TOTAL_PAGE_PART_BYTES;
         foreach (array_slice($partPaths, 0, max(0, $maxExtractedPages)) as $partPath) {
-            if ($partPath === null || isset($readPartPaths[$partPath]) || $remainingPartBytes <= 0 || $documentTextOutputBudget->isExhausted) {
+            if ($partPath === null || isset($readPartPaths[$partPath]) || $remainingPartBytes <= 0 || $documentTextOutputBudget->isSpent()) {
                 $pageTexts[] = '';
                 continue;
             }
@@ -616,6 +702,7 @@ class DocumentTextExtractionService extends Service
                 $partBytes = $this->readXmlPartBytes($zipPath, $partPath, $remainingPartBytes);
             } catch (UntrustedContentException) {
                 $remainingPartBytes = 0;
+                $documentTextOutputBudget->markTruncated();
                 $pageTexts[] = '';
                 continue;
             }
@@ -634,9 +721,9 @@ class DocumentTextExtractionService extends Service
     {
         $documentText->documentKind = DocumentText::KIND_SPREADSHEET;
         $documentText->pageWord = 'sheet';
-        $sharedStrings = $archiveInspection->hasEntry('xl/sharedStrings.xml') ? $this->readSharedStrings($zipPath) : [];
-        $sheetTargetsByRelationshipId = $this->readRelationshipTargets($zipPath, 'xl/_rels/workbook.xml.rels', 'xl');
-        $sheetPaths = $this->readReferencedPartPaths($zipPath, 'xl/workbook.xml', 'sheet', $sheetTargetsByRelationshipId);
+        $sharedStrings = $archiveInspection->hasEntry('xl/sharedStrings.xml') ? $this->readSharedStrings($zipPath, $documentTextOutputBudget) : [];
+        $sheetRelationshipIds = $this->readReferencedRelationshipIds($zipPath, 'xl/workbook.xml', 'sheet', max(0, $maxExtractedPages), $documentText);
+        $sheetPaths = $this->readReferencedPartPaths($zipPath, 'xl/_rels/workbook.xml.rels', 'xl', $sheetRelationshipIds);
         $documentText->pageNames = $this->readNamesOfElements($zipPath, 'xl/workbook.xml', 'sheet', max(0, $maxExtractedPages));
         $documentText->pageTexts = $this->readPagePartTexts(
             $zipPath,
@@ -645,17 +732,16 @@ class DocumentTextExtractionService extends Service
             $documentTextOutputBudget,
             fn(string $sheetXmlBytes): string => $this->readSheetText($sheetXmlBytes, $sharedStrings, $documentTextOutputBudget)
         );
-        $documentText->totalPageCount = count($sheetPaths);
     }
 
     /**
      * The shared strings of a workbook: the text nodes of each `si` (each read once), each cut at
      * {@see MAX_PAGE_CHARACTERS}; at most {@see MAX_SHARED_STRINGS} strings and {@see MAX_SHARED_STRINGS_CHARACTERS}
-     * characters (later strings read as empty).
+     * characters (later strings read as empty, and nothing of them is buffered). Every string costs work.
      *
      * @return string[] method-local list: index => text
      */
-    protected function readSharedStrings(string $zipPath): array
+    protected function readSharedStrings(string $zipPath, DocumentTextOutputBudget $documentTextOutputBudget): array
     {
         $xmlBytes = $this->readXmlPartBytes($zipPath, 'xl/sharedStrings.xml');
         if ($xmlBytes === null) {
@@ -665,10 +751,10 @@ class DocumentTextExtractionService extends Service
         $sharedStringsOutputBudget = new DocumentTextOutputBudget(static::MAX_SHARED_STRINGS_CHARACTERS);
         $currentString = null;
         $textElementDepth = 0;
-        $maxStringBytes = 4 * static::MAX_PAGE_CHARACTERS;
-        $this->walkXmlPart($xmlBytes, function (XMLReader $xmlReader) use (&$sharedStrings, &$currentString, &$textElementDepth, $sharedStringsOutputBudget, $maxStringBytes): bool {
+        $this->walkXmlPart($xmlBytes, function (XMLReader $xmlReader) use (&$sharedStrings, &$currentString, &$textElementDepth, $sharedStringsOutputBudget, $documentTextOutputBudget): bool {
             if ($xmlReader->nodeType === XMLReader::ELEMENT && $xmlReader->localName === 'si') {
-                if (count($sharedStrings) >= static::MAX_SHARED_STRINGS) {
+                if (count($sharedStrings) >= static::MAX_SHARED_STRINGS || !$documentTextOutputBudget->chargeWork()) {
+                    $documentTextOutputBudget->markTruncated();
                     return false;
                 }
                 $currentString = '';
@@ -681,10 +767,21 @@ class DocumentTextExtractionService extends Service
             } elseif ($xmlReader->nodeType === XMLReader::END_ELEMENT && $xmlReader->localName === 't' && $textElementDepth > 0) {
                 $textElementDepth--;
             } elseif ($xmlReader->nodeType === XMLReader::END_ELEMENT && $xmlReader->localName === 'si' && $currentString !== null) {
-                $sharedStrings[] = $sharedStringsOutputBudget->takeText(mb_substr($currentString, 0, static::MAX_PAGE_CHARACTERS));
+                $keptString = $sharedStringsOutputBudget->takeText(mb_substr($currentString, 0, static::MAX_PAGE_CHARACTERS));
+                if (mb_strlen($keptString) < mb_strlen($currentString)) {
+                    $documentTextOutputBudget->markTruncated();
+                }
+                $sharedStrings[] = $keptString;
+                $documentTextOutputBudget->chargeWork(intdiv(strlen($currentString), 100));
                 $currentString = null;
-            } elseif ($currentString !== null && $textElementDepth > 0 && strlen($currentString) < $maxStringBytes && $this->isTextNode($xmlReader)) {
-                $currentString .= $xmlReader->value;
+            } elseif ($currentString !== null && $textElementDepth > 0 && $this->isTextNode($xmlReader)) {
+                // never more bytes than the characters the string may still keep (4 bytes a character at most)
+                $maxStringBytes = 4 * min(static::MAX_PAGE_CHARACTERS, $sharedStringsOutputBudget->remainingCharacters) + 4;
+                if (strlen($currentString) < $maxStringBytes) {
+                    $currentString .= substr($xmlReader->value, 0, $maxStringBytes - strlen($currentString));
+                } else {
+                    $documentTextOutputBudget->markTruncated();
+                }
             }
             return true;
         });
@@ -693,7 +790,9 @@ class DocumentTextExtractionService extends Service
 
     /**
      * The rows of one sheet, streamed: the row number, then the cells tab-separated in their columns; the page stops at
-     * {@see MAX_PAGE_CHARACTERS} characters (also inside a row) and when the document budget is spent.
+     * {@see MAX_PAGE_CHARACTERS} characters (also inside a row) and when the document budget is spent. Every cell and
+     * row costs work, and a cell's characters count toward the page whether or not a later cell of the same column
+     * replaces it; a cell is converted only up to what the page can still take.
      *
      * @param string[] $sharedStrings
      */
@@ -709,27 +808,35 @@ class DocumentTextExtractionService extends Service
         $cellValue = '';
         $valueElementDepth = 0;
         $maxCellBytes = 4 * static::MAX_PAGE_CHARACTERS;
-        $closeCell = function () use (&$cellValuesByColumn, &$rowCharacters, &$cellColumnIndex, &$cellType, &$cellValue, &$sheetCharacters, $sharedStrings): bool {
+        $closeCell = function () use (&$cellValuesByColumn, &$rowCharacters, &$cellColumnIndex, &$cellType, &$cellValue, &$sheetCharacters, $sharedStrings, $documentTextOutputBudget): bool {
             if ($cellColumnIndex === null || $cellValuesByColumn === null) {
                 return true;
             }
+            $pageRoom = static::MAX_PAGE_CHARACTERS - $sheetCharacters - $rowCharacters;
             $cellText = match ($cellType) {
                 's' => $sharedStrings[(int)$cellValue] ?? '',
                 'b' => $cellValue === '1' ? 'TRUE' : ($cellValue === '0' ? 'FALSE' : $cellValue),
                 default => $cellValue,
             };
-            $cellText = str_replace(["\t", "\r", "\n"], ' ', mb_substr($cellText, 0, static::MAX_PAGE_CHARACTERS));
+            $cellText = str_replace(["\t", "\r", "\n"], ' ', mb_substr($cellText, 0, max(0, $pageRoom) + 1));
+            $cellCharacters = mb_strlen($cellText);
+            $documentTextOutputBudget->chargeWork(intdiv($cellCharacters, 100));
             if ($cellText !== '') {
-                $rowCharacters += mb_strlen($cellText) + 1 - (isset($cellValuesByColumn[$cellColumnIndex]) ? mb_strlen($cellValuesByColumn[$cellColumnIndex]) + 1 : 0);
+                $rowCharacters += $cellCharacters + 1;
                 $cellValuesByColumn[$cellColumnIndex] = $cellText;
             }
             $cellColumnIndex = null;
-            return $sheetCharacters + $rowCharacters <= static::MAX_PAGE_CHARACTERS;
+            if ($sheetCharacters + $rowCharacters > static::MAX_PAGE_CHARACTERS || $documentTextOutputBudget->isSpent()) {
+                $documentTextOutputBudget->markTruncated();
+                return false;
+            }
+            return true;
         };
         $closeRow = function () use (&$rowLines, &$sheetCharacters, &$rowReference, &$cellValuesByColumn, &$rowCharacters, $documentTextOutputBudget): bool {
             if ($cellValuesByColumn === null) {
                 return true;
             }
+            $documentTextOutputBudget->chargeWork();
             if ($cellValuesByColumn !== []) {
                 $rowCells = array_fill(0, max(array_keys($cellValuesByColumn)) + 1, '');
                 foreach ($cellValuesByColumn as $columnIndex => $cellText) {
@@ -743,9 +850,13 @@ class DocumentTextExtractionService extends Service
             }
             $cellValuesByColumn = null;
             $rowCharacters = 0;
-            return $sheetCharacters <= static::MAX_PAGE_CHARACTERS && !$documentTextOutputBudget->isExhausted;
+            if ($sheetCharacters > static::MAX_PAGE_CHARACTERS || $documentTextOutputBudget->isSpent()) {
+                $documentTextOutputBudget->markTruncated();
+                return false;
+            }
+            return true;
         };
-        $this->walkXmlPart($sheetXmlBytes, function (XMLReader $xmlReader) use (&$rowReference, &$cellValuesByColumn, &$cellColumnIndex, &$cellType, &$cellValue, &$valueElementDepth, $closeCell, $closeRow, $maxCellBytes): bool {
+        $this->walkXmlPart($sheetXmlBytes, function (XMLReader $xmlReader) use (&$rowReference, &$cellValuesByColumn, &$cellColumnIndex, &$cellType, &$cellValue, &$valueElementDepth, $closeCell, $closeRow, $maxCellBytes, $documentTextOutputBudget): bool {
             if ($xmlReader->nodeType === XMLReader::ELEMENT) {
                 switch ($xmlReader->localName) {
                     case 'row':
@@ -756,8 +867,14 @@ class DocumentTextExtractionService extends Service
                         if ($cellValuesByColumn === null) {
                             return true;
                         }
+                        if (!$documentTextOutputBudget->chargeWork()) {
+                            return false;
+                        }
                         $columnIndex = $this->readColumnIndexOfCellReference((string)$xmlReader->getAttribute('r'), $cellValuesByColumn === [] ? 0 : max(array_keys($cellValuesByColumn)) + 1);
                         $cellColumnIndex = $columnIndex < static::MAX_SHEET_COLUMNS ? $columnIndex : null;
+                        if ($cellColumnIndex === null && !$xmlReader->isEmptyElement) {
+                            $documentTextOutputBudget->markTruncated();
+                        }
                         $cellType = (string)$xmlReader->getAttribute('t');
                         $cellValue = '';
                         return $xmlReader->isEmptyElement ? $closeCell() : true;
@@ -779,8 +896,12 @@ class DocumentTextExtractionService extends Service
                     default => true,
                 };
             }
-            if ($cellColumnIndex !== null && $valueElementDepth > 0 && strlen($cellValue) < $maxCellBytes && $this->isTextNode($xmlReader)) {
-                $cellValue .= $xmlReader->value;
+            if ($cellColumnIndex !== null && $valueElementDepth > 0 && $this->isTextNode($xmlReader)) {
+                if (strlen($cellValue) < $maxCellBytes) {
+                    $cellValue .= $xmlReader->value;
+                } else {
+                    $documentTextOutputBudget->markTruncated();
+                }
             }
             return true;
         });
@@ -805,8 +926,8 @@ class DocumentTextExtractionService extends Service
     {
         $documentText->documentKind = DocumentText::KIND_PRESENTATION;
         $documentText->pageWord = 'slide';
-        $slideTargetsByRelationshipId = $this->readRelationshipTargets($zipPath, 'ppt/_rels/presentation.xml.rels', 'ppt');
-        $slidePaths = $this->readReferencedPartPaths($zipPath, 'ppt/presentation.xml', 'sldId', $slideTargetsByRelationshipId);
+        $slideRelationshipIds = $this->readReferencedRelationshipIds($zipPath, 'ppt/presentation.xml', 'sldId', max(0, $maxExtractedPages), $documentText);
+        $slidePaths = $this->readReferencedPartPaths($zipPath, 'ppt/_rels/presentation.xml.rels', 'ppt', $slideRelationshipIds);
         $documentText->pageTexts = $this->readPagePartTexts(
             $zipPath,
             $slidePaths,
@@ -814,7 +935,6 @@ class DocumentTextExtractionService extends Service
             $documentTextOutputBudget,
             fn(string $slideXmlBytes): string => $this->readSlideText($slideXmlBytes, $documentTextOutputBudget)
         );
-        $documentText->totalPageCount = count($slidePaths);
     }
 
     /**
@@ -837,14 +957,21 @@ class DocumentTextExtractionService extends Service
                 $textElementDepth--;
             } elseif ($xmlReader->nodeType === XMLReader::END_ELEMENT && $xmlReader->localName === 'p' && $paragraphText !== null) {
                 if (trim($paragraphText) !== '') {
-                    $keptText = $documentTextOutputBudget->takeText(mb_substr($paragraphText, 0, static::MAX_PAGE_CHARACTERS));
+                    $keptText = $documentTextOutputBudget->takeText(mb_substr($paragraphText, 0, static::MAX_PAGE_CHARACTERS - $slideCharacters + 1));
                     $paragraphTexts[] = $keptText;
                     $slideCharacters += mb_strlen($keptText) + 1;
                 }
                 $paragraphText = null;
-                return $slideCharacters <= static::MAX_PAGE_CHARACTERS && !$documentTextOutputBudget->isExhausted;
-            } elseif ($paragraphText !== null && $textElementDepth > 0 && strlen($paragraphText) < $maxParagraphBytes && $this->isTextNode($xmlReader)) {
-                $paragraphText .= $xmlReader->value;
+                if (!$documentTextOutputBudget->chargeWork() || $slideCharacters > static::MAX_PAGE_CHARACTERS || $documentTextOutputBudget->isSpent()) {
+                    $documentTextOutputBudget->markTruncated();
+                    return false;
+                }
+            } elseif ($paragraphText !== null && $textElementDepth > 0 && $this->isTextNode($xmlReader)) {
+                if (strlen($paragraphText) < $maxParagraphBytes) {
+                    $paragraphText .= $xmlReader->value;
+                } else {
+                    $documentTextOutputBudget->markTruncated();
+                }
             }
             return true;
         });
@@ -882,67 +1009,84 @@ class DocumentTextExtractionService extends Service
         };
     }
 
-    /** OpenDocument text: every paragraph as a flow paragraph, kept up to the flow budget, the rest counted. */
+    /** OpenDocument text: every paragraph as a flow paragraph, kept up to the page cap and the budget, the rest counted. */
     protected function readOpenDocumentFlowText(string $xmlBytes, DocumentText $documentText, int $maxExtractedPages, DocumentTextOutputBudget $documentTextOutputBudget): void
     {
-        $flowOutputBudget = $this->createFlowOutputBudget($maxExtractedPages, $documentTextOutputBudget);
-        $paragraphTexts = [];
-        $totalCharacters = 0;
-        $this->walkOpenDocumentParagraphs($xmlBytes, static function (string $paragraphText) use (&$paragraphTexts, &$totalCharacters, $flowOutputBudget): bool {
-            $totalCharacters += mb_strlen($paragraphText) + 1;
-            if (!$flowOutputBudget->isExhausted) {
-                $paragraphTexts[] = $flowOutputBudget->takeText($paragraphText);
+        $documentTextFlowPages = new DocumentTextFlowPages($maxExtractedPages, $documentTextOutputBudget);
+        $this->walkOpenDocumentParagraphs(
+            $xmlBytes,
+            $documentTextOutputBudget,
+            static function (string $paragraphText, int $paragraphCharacters) use ($documentTextFlowPages, $documentTextOutputBudget): bool {
+                $documentTextFlowPages->addParagraph($paragraphText, $paragraphCharacters);
+                if ($paragraphCharacters > mb_strlen($paragraphText) && !$documentTextFlowPages->isFull()) {
+                    // cut at the paragraph cap although the pages had room for more
+                    $documentTextOutputBudget->markTruncated();
+                }
+                return true;
             }
-            return true;
-        });
-        $this->setFlowPages($documentText, $paragraphTexts, $totalCharacters);
+        );
+        $documentTextFlowPages->finishPages();
+        $this->setFlowPages($documentText, $documentTextFlowPages);
     }
 
     /**
-     * Streams the paragraphs (`text:p`, `text:h`) of an OpenDocument part to `$visitParagraph` (false = stop): the text
-     * nodes of each paragraph once, `text:s` / `text:tab` / `text:line-break` as space, tab and line end; a paragraph
-     * inside a paragraph joins the outer one. `$visitElement` sees every other element start and end first (true for an
-     * end) and may answer false to stop.
+     * Streams the paragraphs (`text:p`, `text:h`) of an OpenDocument part to `$visitParagraph` (false = stop) with their
+     * full length in characters: the text nodes of each paragraph once (buffered up to {@see MAX_PAGE_CHARACTERS}, the
+     * rest only counted), `text:s` / `text:tab` / `text:line-break` as space, tab and line end; a paragraph inside a
+     * paragraph joins the outer one. Every paragraph costs a unit of work (the walk stops when the work is spent).
+     * `$visitElement` sees every other element start and end first (true for an end) and may answer false to stop.
      *
-     * @param callable(string): bool $visitParagraph
+     * @param callable(string, int): bool $visitParagraph
      * @param (callable(XMLReader, bool): bool)|null $visitElement
      */
-    protected function walkOpenDocumentParagraphs(string $xmlBytes, callable $visitParagraph, ?callable $visitElement = null): void
+    protected function walkOpenDocumentParagraphs(string $xmlBytes, DocumentTextOutputBudget $documentTextOutputBudget, callable $visitParagraph, ?callable $visitElement = null): void
     {
         $paragraphText = '';
+        $paragraphCharacters = 0;
         $paragraphDepth = 0;
         $maxParagraphBytes = 4 * static::MAX_PAGE_CHARACTERS;
-        $this->walkXmlPart($xmlBytes, function (XMLReader $xmlReader) use (&$paragraphText, &$paragraphDepth, $maxParagraphBytes, $visitParagraph, $visitElement): bool {
+        $closeParagraph = static function () use (&$paragraphText, &$paragraphCharacters, $visitParagraph, $documentTextOutputBudget): bool {
+            $keptText = strlen($paragraphText) > static::MAX_PAGE_CHARACTERS ? mb_substr($paragraphText, 0, static::MAX_PAGE_CHARACTERS) : $paragraphText;
+            $countedCharacters = $paragraphCharacters;
+            $paragraphText = '';
+            $paragraphCharacters = 0;
+            if (!$documentTextOutputBudget->chargeWork()) {
+                return false;
+            }
+            return $visitParagraph($keptText, $countedCharacters);
+        };
+        $this->walkXmlPart($xmlBytes, function (XMLReader $xmlReader) use (&$paragraphText, &$paragraphCharacters, &$paragraphDepth, $maxParagraphBytes, $closeParagraph, $visitElement): bool {
             $isElement = $xmlReader->nodeType === XMLReader::ELEMENT;
             $isEndElement = $xmlReader->nodeType === XMLReader::END_ELEMENT;
             $isParagraphElement = ($isElement || $isEndElement) && ($xmlReader->localName === 'p' || $xmlReader->localName === 'h');
             if ($isParagraphElement && $isElement) {
-                if ($paragraphDepth === 0) {
-                    $paragraphText = '';
-                }
                 if (!$xmlReader->isEmptyElement) {
                     $paragraphDepth++;
                     return true;
                 }
-                return $paragraphDepth > 0 ? true : $visitParagraph('');
+                return $paragraphDepth > 0 ? true : $closeParagraph();
             }
             if ($isParagraphElement && $isEndElement && $paragraphDepth > 0) {
                 $paragraphDepth--;
-                return $paragraphDepth > 0 ? true : $visitParagraph(mb_substr($paragraphText, 0, static::MAX_PAGE_CHARACTERS));
+                return $paragraphDepth > 0 ? true : $closeParagraph();
             }
             if ($paragraphDepth > 0) {
-                if (strlen($paragraphText) >= $maxParagraphBytes) {
-                    return true;
-                }
+                $nodeText = '';
                 if ($isElement) {
-                    $paragraphText .= match ($xmlReader->localName) {
+                    $nodeText = match ($xmlReader->localName) {
                         's' => ' ',
                         'tab' => "\t",
                         'line-break' => "\n",
                         default => '',
                     };
                 } elseif ($this->isTextNode($xmlReader)) {
-                    $paragraphText .= $xmlReader->value;
+                    $nodeText = $xmlReader->value;
+                }
+                if ($nodeText !== '') {
+                    $paragraphCharacters += mb_strlen($nodeText);
+                    if (strlen($paragraphText) < $maxParagraphBytes) {
+                        $paragraphText .= substr($nodeText, 0, $maxParagraphBytes - strlen($paragraphText));
+                    }
                 }
                 return true;
             }
@@ -954,9 +1098,19 @@ class DocumentTextExtractionService extends Service
     }
 
     /**
+     * An attribute of an element in the element's own namespace (OpenDocument writes `table:name` on `table:table`);
+     * an element without a namespace reads the plain attribute.
+     */
+    protected function readAttributeInElementNamespace(XMLReader $xmlReader, string $attributeLocalName): string
+    {
+        $namespaceUri = (string)$xmlReader->namespaceURI;
+        return (string)($namespaceUri !== '' ? $xmlReader->getAttributeNs($attributeLocalName, $namespaceUri) : $xmlReader->getAttribute($attributeLocalName));
+    }
+
+    /**
      * OpenDocument spreadsheet: each top-level `table:table` a sheet (the first `$maxExtractedPages` read, the rest
-     * counted), its rows tab-separated with the repeats capped; a row stops at {@see MAX_PAGE_CHARACTERS} while it is
-     * built, the sheet too.
+     * counted), its rows tab-separated with the repeats capped; a cell's paragraphs are joined while they arrive, up to
+     * what the page can still take; a row stops at {@see MAX_PAGE_CHARACTERS} while it is built, the sheet too.
      */
     protected function readOpenDocumentSheets(string $xmlBytes, DocumentText $documentText, int $maxExtractedPages, DocumentTextOutputBudget $documentTextOutputBudget): void
     {
@@ -971,25 +1125,29 @@ class DocumentTextExtractionService extends Service
         $rowCells = null;
         $rowCharacters = 0;
         $cellRepeat = 1;
-        $cellParagraphs = null;
+        $cellText = null;
+        $cellTextCharacters = 0;
         $closeSheet = static function () use (&$sheetRowLines, $documentText): void {
             $documentText->pageTexts[] = implode("\n", $sheetRowLines);
             $sheetRowLines = [];
         };
-        $closeCell = static function () use (&$rowCells, &$rowCharacters, &$cellRepeat, &$cellParagraphs, &$sheetCharacters): void {
-            if ($rowCells === null || $cellParagraphs === null) {
+        $closeCell = static function () use (&$rowCells, &$rowCharacters, &$cellRepeat, &$cellText, &$sheetCharacters, $documentTextOutputBudget): void {
+            if ($rowCells === null || $cellText === null) {
                 return;
             }
-            $cellText = str_replace(["\t", "\r", "\n"], ' ', mb_substr(implode(' ', $cellParagraphs), 0, static::MAX_PAGE_CHARACTERS));
+            $cellText = str_replace(["\t", "\r", "\n"], ' ', $cellText);
             $cellCharacters = mb_strlen($cellText) + 1;
-            for ($repeatIndex = 0; $repeatIndex < $cellRepeat && count($rowCells) < static::MAX_SHEET_COLUMNS; $repeatIndex++) {
-                if ($sheetCharacters + $rowCharacters + $cellCharacters > static::MAX_PAGE_CHARACTERS && $rowCells !== []) {
+            for ($repeatIndex = 0; $repeatIndex < $cellRepeat; $repeatIndex++) {
+                if (count($rowCells) >= static::MAX_SHEET_COLUMNS || ($sheetCharacters + $rowCharacters + $cellCharacters > static::MAX_PAGE_CHARACTERS && $rowCells !== [])) {
+                    if ($cellText !== '') {
+                        $documentTextOutputBudget->markTruncated();
+                    }
                     break;
                 }
                 $rowCells[] = $cellText;
                 $rowCharacters += $cellCharacters;
             }
-            $cellParagraphs = null;
+            $cellText = null;
         };
         $closeRow = static function () use (&$sheetRowLines, &$sheetCharacters, &$isSheetFull, &$rowNumber, &$rowRepeat, &$rowCells, &$rowCharacters, $documentTextOutputBudget): void {
             if ($rowCells === null) {
@@ -1001,6 +1159,9 @@ class DocumentTextExtractionService extends Service
             if ($rowCells === []) {
                 $rowNumber += $rowRepeat;
             } else {
+                if ($rowRepeat > static::MAX_ODF_REPEAT) {
+                    $documentTextOutputBudget->markTruncated();
+                }
                 $rowBody = "\t" . implode("\t", $rowCells);
                 for ($repeatIndex = 0; $repeatIndex < min($rowRepeat, static::MAX_ODF_REPEAT); $repeatIndex++) {
                     $rowNumber++;
@@ -1009,7 +1170,8 @@ class DocumentTextExtractionService extends Service
                         $sheetRowLines[] = $rowLine;
                         $sheetCharacters += mb_strlen($rowLine) + 1;
                     }
-                    if ($sheetCharacters > static::MAX_PAGE_CHARACTERS || $documentTextOutputBudget->isExhausted) {
+                    if (!$documentTextOutputBudget->chargeWork() || $sheetCharacters > static::MAX_PAGE_CHARACTERS || $documentTextOutputBudget->isSpent()) {
+                        $documentTextOutputBudget->markTruncated();
                         $isSheetFull = true;
                         break;
                     }
@@ -1020,13 +1182,24 @@ class DocumentTextExtractionService extends Service
         };
         $this->walkOpenDocumentParagraphs(
             $xmlBytes,
-            static function (string $paragraphText) use (&$cellParagraphs, &$isSheetRead, &$isSheetFull): bool {
-                if ($isSheetRead && !$isSheetFull && $cellParagraphs !== null) {
-                    $cellParagraphs[] = $paragraphText;
+            $documentTextOutputBudget,
+            static function (string $paragraphText, int $paragraphCharacters) use (&$cellText, &$cellTextCharacters, &$isSheetRead, &$isSheetFull, &$sheetCharacters, &$rowCharacters, $documentTextOutputBudget): bool {
+                if (!$isSheetRead || $isSheetFull || $cellText === null) {
+                    return true;
                 }
+                $joinedText = ($cellText !== '' ? ' ' : '') . $paragraphText;
+                $joinedCharacters = mb_strlen($joinedText);
+                $cellRoom = static::MAX_PAGE_CHARACTERS - $sheetCharacters - $rowCharacters - $cellTextCharacters;
+                if ($paragraphCharacters > mb_strlen($paragraphText) || $joinedCharacters > $cellRoom) {
+                    $documentTextOutputBudget->markTruncated();
+                    $joinedText = $cellRoom > 0 ? mb_substr($joinedText, 0, $cellRoom) : '';
+                    $joinedCharacters = mb_strlen($joinedText);
+                }
+                $cellText .= $joinedText;
+                $cellTextCharacters += $joinedCharacters;
                 return true;
             },
-            static function (XMLReader $xmlReader, bool $isEnd) use (&$sheetCount, &$tableDepth, &$isSheetRead, &$sheetRowLines, &$sheetCharacters, &$isSheetFull, &$rowNumber, &$rowRepeat, &$rowCells, &$cellRepeat, &$cellParagraphs, $documentText, $maxExtractedPages, $closeSheet, $closeCell, $closeRow): bool {
+            function (XMLReader $xmlReader, bool $isEnd) use (&$sheetCount, &$tableDepth, &$isSheetRead, &$sheetRowLines, &$sheetCharacters, &$isSheetFull, &$rowNumber, &$rowRepeat, &$rowCells, &$cellRepeat, &$cellText, &$cellTextCharacters, $documentText, $maxExtractedPages, $closeSheet, $closeCell, $closeRow, $documentTextOutputBudget): bool {
                 $localName = $xmlReader->localName;
                 $isStart = $xmlReader->nodeType === XMLReader::ELEMENT;
                 if ($localName === 'table' && $isStart) {
@@ -1039,7 +1212,7 @@ class DocumentTextExtractionService extends Service
                         $isSheetFull = false;
                         $rowNumber = 0;
                         if ($isSheetRead) {
-                            $documentText->pageNames[] = (string)$xmlReader->getAttributeNs('name', (string)$xmlReader->namespaceURI);
+                            $documentText->pageNames[] = $this->readAttributeInElementNamespace($xmlReader, 'name');
                         }
                     }
                     if (!$isEnd) {
@@ -1058,7 +1231,7 @@ class DocumentTextExtractionService extends Service
                 }
                 if ($localName === 'table-row') {
                     if ($isStart) {
-                        $rowRepeat = max(1, (int)$xmlReader->getAttributeNs('number-rows-repeated', (string)$xmlReader->namespaceURI));
+                        $rowRepeat = max(1, (int)$this->readAttributeInElementNamespace($xmlReader, 'number-rows-repeated'));
                         $rowCells = [];
                     }
                     if ($isEnd) {
@@ -1066,8 +1239,13 @@ class DocumentTextExtractionService extends Service
                     }
                 } elseif ($localName === 'table-cell' || $localName === 'covered-table-cell') {
                     if ($isStart && $rowCells !== null) {
-                        $cellRepeat = min(static::MAX_ODF_REPEAT, max(1, (int)$xmlReader->getAttributeNs('number-columns-repeated', (string)$xmlReader->namespaceURI)));
-                        $cellParagraphs = [];
+                        if (!$documentTextOutputBudget->chargeWork()) {
+                            return false;
+                        }
+                        $declaredCellRepeat = max(1, (int)$this->readAttributeInElementNamespace($xmlReader, 'number-columns-repeated'));
+                        $cellRepeat = min(static::MAX_ODF_REPEAT, $declaredCellRepeat);
+                        $cellText = '';
+                        $cellTextCharacters = 0;
                     }
                     if ($isEnd) {
                         $closeCell();
@@ -1087,8 +1265,15 @@ class DocumentTextExtractionService extends Service
         $slideCharacters = 0;
         $this->walkOpenDocumentParagraphs(
             $xmlBytes,
-            static function (string $paragraphText) use (&$slideParagraphs, &$slideCharacters, $documentTextOutputBudget): bool {
-                if ($slideParagraphs !== null && $slideCharacters <= static::MAX_PAGE_CHARACTERS) {
+            $documentTextOutputBudget,
+            static function (string $paragraphText, int $paragraphCharacters) use (&$slideParagraphs, &$slideCharacters, $documentTextOutputBudget): bool {
+                if ($slideParagraphs === null || $paragraphText === '') {
+                    return true;
+                }
+                if ($slideCharacters > static::MAX_PAGE_CHARACTERS || $paragraphCharacters > mb_strlen($paragraphText)) {
+                    $documentTextOutputBudget->markTruncated();
+                }
+                if ($slideCharacters <= static::MAX_PAGE_CHARACTERS) {
                     $keptText = $documentTextOutputBudget->takeText($paragraphText);
                     $slideParagraphs[] = $keptText;
                     $slideCharacters += mb_strlen($keptText) + 1;
@@ -1114,41 +1299,24 @@ class DocumentTextExtractionService extends Service
         $documentText->totalPageCount = $slideCount;
     }
 
-    /**
-     * Pages of about {@see DocumentText::FLOW_PAGE_CHARACTERS} for a document without pages of its own; a page
-     * breaks between paragraphs (a longer paragraph is a page of its own). `$totalCharacters` (all characters, also
-     * those not kept) counts the pages past the kept ones.
-     *
-     * @param string[] $paragraphTexts
-     */
-    protected function setFlowPages(DocumentText $documentText, array $paragraphTexts, int $totalCharacters = 0): void
+    /** The pages built by {@see DocumentTextFlowPages} into the document; a cut it made marks the document truncated. */
+    protected function setFlowPages(DocumentText $documentText, DocumentTextFlowPages $documentTextFlowPages): void
     {
-        $pageTexts = [];
-        $currentPageText = '';
-        foreach ($paragraphTexts as $paragraphText) {
-            $paragraphText = rtrim($paragraphText);
-            if ($currentPageText !== '' && mb_strlen($currentPageText) + mb_strlen($paragraphText) > DocumentText::FLOW_PAGE_CHARACTERS) {
-                $pageTexts[] = rtrim($currentPageText);
-                $currentPageText = '';
-            }
-            $currentPageText .= ($currentPageText === '' ? '' : "\n") . $paragraphText;
-        }
-        if (trim($currentPageText) !== '') {
-            $pageTexts[] = rtrim($currentPageText);
-        }
-        $documentText->pageTexts = $pageTexts;
-        $documentText->totalPageCount = max(count($pageTexts), (int)ceil($totalCharacters / DocumentText::FLOW_PAGE_CHARACTERS));
+        $documentText->pageTexts = $documentTextFlowPages->pageTexts;
+        $documentText->totalPageCount = $documentTextFlowPages->countTotalPages();
+        $documentText->isTruncated = $documentText->isTruncated || $documentTextFlowPages->isTruncated;
     }
 
-    /** Keeps at most {@see DocumentTextExtractionSettings::$maxExtractedPages} pages, each at most {@see MAX_PAGE_CHARACTERS}. */
+    /** Keeps at most {@see DocumentTextExtractionSettings::$maxExtractedPages} pages, each at most {@see MAX_PAGE_CHARACTERS} (a cut marks the document truncated). */
     protected function limitPages(DocumentText $documentText, DocumentTextExtractionSettings $settings): void
     {
         $documentText->totalPageCount = max($documentText->totalPageCount, count($documentText->pageTexts));
         $documentText->pageTexts = array_slice($documentText->pageTexts, 0, $settings->maxExtractedPages);
         $documentText->pageNames = array_slice($documentText->pageNames, 0, $settings->maxExtractedPages);
         foreach ($documentText->pageTexts as $pageIndex => $pageText) {
-            if (mb_strlen($pageText) > static::MAX_PAGE_CHARACTERS) {
+            if (strlen($pageText) > static::MAX_PAGE_CHARACTERS && mb_strlen($pageText) > static::MAX_PAGE_CHARACTERS) {
                 $documentText->pageTexts[$pageIndex] = mb_substr($pageText, 0, static::MAX_PAGE_CHARACTERS);
+                $documentText->isTruncated = true;
             }
         }
     }

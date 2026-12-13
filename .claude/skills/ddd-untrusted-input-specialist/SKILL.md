@@ -40,7 +40,7 @@ dimensions).
 | decode an image | `RasterImageDecoder::readBlob($bytes)` / `readFirstFrameOfFile($path)`; `probe($bytes)` → `RasterImageInfo` (width, height, mimeType from the bytes); `detectFormat()` / `isAllowed()`; encode with `setOutputFormat($imagick, 'jpg')` (upper-case coder name) | `new Imagick()` + `readImageBlob()` (the magic bytes pick the coder: PostScript runs Ghostscript) |
 | fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds, $followMetaRefresh, $crossOriginRequestHeaderNames)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `charset`, `refusalReason`); several at once: `fetchMultiple($urls, …, $maxConcurrency)` → `GuardedHttpFetchResults`; the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
 | a fetched HTML page as text for a model | `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown` (`title`, `markdown`, `isTruncated`); `convertPlainTextToMarkdown()`; below | an own DOM walk, a third-party HTML parser, `strip_tags()` |
-| parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` (reads UTF-8 whatever the page declares, `SafeXml::HTML_PARSE_IGNORE_ENCODING`: convert first with `HtmlMarkdownConverter::convertToUtf8()`; invalid UTF-8 is replaced by U+FFFD, never read as Latin-1) / `createReader()`; no libxml error is collected or reported (`SafeXml::LIBXML_SILENT_FLAGS`, internal error list off during the parse) | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()`, `libxml_use_internal_errors(true)` around a parse of foreign bytes (every error kept in memory) |
+| parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` (reads UTF-8 whatever the page declares, `SafeXml::HTML_PARSE_IGNORE_ENCODING`: convert first with `HtmlMarkdownConverter::convertToUtf8()`; invalid UTF-8 is replaced by U+FFFD, never read as Latin-1) / `createReader()` read node by node with `SafeXml::readNextNode()` (refuses a DOCTYPE in any encoding: the byte check before the parse sees only ASCII-compatible text; an empty document is refused before the parser); no libxml error is collected or reported (`SafeXml::LIBXML_SILENT_FLAGS`, internal error list off during the parse) | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()`, `libxml_use_internal_errors(true)` around a parse of foreign bytes (every error kept in memory) |
 | a path from a request | `ContainedPath::resolveExistingFile($root, $relative, ['svg'])` / `resolveNewFile()` | `file_get_contents($root . $requestDto->path)` |
 | run a converter / scanner | `IsolatedProcess::create($binary, $arguments, $workingDirectory, $timeout)` + `createWorkingDirectory()` / `removeWorkingDirectory()` | `exec()`, `shell_exec()`, `Process::fromShellCommandline()`, foreign names on a command line |
 | run a converter without network, other processes or host files (Linux) | `IsolatedProcess::createSandboxed($binary, $arguments, $workingDirectory, $isolatedSandboxSettings)` → `IsolatedSandboxProcess` (bubblewrap; below) | a converter of a shared worker on the host's network |
@@ -59,7 +59,8 @@ dimensions).
 $settings = null): DocumentText` (container service) reads a foreign document page by page; it never throws for the
 document: an unreadable one comes back with `DocumentText::$failureReason` (too large, legacy Office, a plain ZIP, a
 damaged or hostile file, poppler or PHP ext-zip missing, a tool that timed out, could not start or was ended by a
-signal). `extractDocumentTextOfFileContent(FileContent)` takes a file of a file source (`ddd-files-specialist`).
+signal), or a reader failing on the content in a way of its own (a `ValueError`: answered as a reason and logged).
+`extractDocumentTextOfFileContent(FileContent)` takes a file of a file source (`ddd-files-specialist`).
 
 - **Kind from the bytes:** `%PDF-` (`isPdf()`), `PK\x03\x04` (OOXML by `word/document.xml`, `xl/workbook.xml`,
   `ppt/presentation.xml`; OpenDocument by `mimetype` + `content.xml`), OLE (refused: legacy Office), else plain text
@@ -72,13 +73,16 @@ signal). `extractDocumentTextOfFileContent(FileContent)` takes a file of a file 
   there; the error output is discarded as it comes (nothing is buffered, nothing spills into a temporary file). A
   Symfony process exception (timeout, start failure, signal) becomes the failure reason; an OCR page that fails reads
   as empty. A text layer under `MIN_TEXT_LAYER_CHARACTERS` is read by `pdftoppm` + `tesseract` (`ocr`, `maxOcrPages`,
-  `ocrLanguages` → `buildOcrArguments()`). Every other kind is pure PHP.
+  `ocrLanguages` → `buildOcrArguments()`), page by page against the document budget and `maxOcrSeconds` for all of
+  it (each process gets at most the seconds left): OCR stops when either is spent, the pages left unread mark the
+  result truncated. Every other kind is pure PHP.
 - **Office / ODF:** the ZIP is checked by `ArchiveInspector::inspectZip()` with `MAX_ARCHIVE_ENTRIES`,
   `MAX_ARCHIVE_UNCOMPRESSED_BYTES`, `MAX_ARCHIVE_COMPRESSION_RATIO` (a bomb is refused before an entry is read), each
-  XML part read with `readEntry()` up to `MAX_XML_PART_BYTES` and streamed through `SafeXml::createReader()` (a DOCTYPE,
-  an entity: refused; no document tree, so a 49 MB part stays under 200 MB of process memory); every text node is read
+  XML part read with `readEntry()` up to `MAX_XML_PART_BYTES` and streamed through `SafeXml::createReader()` and `SafeXml::readNextNode()` (a
+  DOCTYPE in any encoding, an entity: refused; an empty part is no text; no document tree, so a 49 MB part stays under 200 MB of process memory); every text node is read
   once (nested `t` or paragraph elements never repeat text); macros (`vbaProject.bin`) are never read; external
-  relationships are skipped. Sheets and slides: each part read once (a second reference to it is an empty page), the
+  relationships are skipped; only the relationships the first `maxExtractedPages` sheet or slide references name are
+  kept (later references only counted). Sheets and slides: each part read once (a second reference to it is an empty page), the
   first `maxExtractedPages` only (the rest counted), together at most
   `DocumentTextExtractionService::MAX_TOTAL_PAGE_PART_BYTES` (later pages stay empty); OpenDocument sheets and slides
   past `maxExtractedPages` are counted in the same stream, never built. Shared strings: at most
@@ -87,19 +91,25 @@ signal). `extractDocumentTextOfFileContent(FileContent)` takes a file of a file 
 - **Caps:** `maxDocumentBytes` (larger: unread, failure reason), `maxExtractedPages` (`totalPageCount` still counts
   all), `DocumentTextExtractionService::MAX_DOCUMENT_CHARACTERS` kept for the whole document (a
   `DocumentTextOutputBudget`, charged as text is collected: `DocumentTextOutputBudget::takeText()`,
-  `DocumentTextOutputBudget::$remainingCharacters`, `DocumentTextOutputBudget::$isExhausted`; Word, OpenDocument text
-  and plain text keep one flow page more than `maxExtractedPages` and count the rest), `MAX_PAGE_CHARACTERS` per page
-  in characters, not bytes (held while a row is built: one cell or shared string repeated over columns and rows cannot
-  grow a row past it), `MAX_SHEET_COLUMNS` per row, `MAX_ODF_REPEAT` per repeated row or cell; text without pages of
-  its own is cut into pages of `DocumentText::FLOW_PAGE_CHARACTERS`.
+  `DocumentTextOutputBudget::$remainingCharacters`, `DocumentTextOutputBudget::$isExhausted`),
+  `DocumentTextExtractionService::MAX_DOCUMENT_WORK_UNITS` of work for the whole document
+  (`DocumentTextOutputBudget::chargeWork()`: every paragraph, sheet row and cell, shared string and line costs, empty
+  ones too, a cell or string also per 100 characters; a cell written over the same column still counts toward the
+  page), `MAX_PAGE_CHARACTERS` per page in characters, not bytes (held while a row or an OpenDocument cell is built, a
+  cell converted only up to what the page can still take), `MAX_SHEET_COLUMNS` per row, `MAX_ODF_REPEAT` per repeated
+  row or cell. Text without pages of its own (Word, OpenDocument text, plain text) goes paragraph by paragraph into
+  `DocumentTextFlowPages`: pages of `DocumentText::FLOW_PAGE_CHARACTERS`, a longer paragraph cut into several pages,
+  runs of empty paragraphs kept as one empty line, the first `maxExtractedPages` pages kept and the rest counted.
+  Text a cap cut or left out sets `DocumentText::$isTruncated` (`DocumentTextOutputBudget::isTruncated()`,
+  `markTruncated()`); pages past `maxExtractedPages` only raise `totalPageCount`. Nothing is shortened silently.
 - **Result:** `DocumentText` (`sha256`, `documentKind` `KIND_PDF` / `KIND_WORD` / `KIND_SPREADSHEET` /
   `KIND_PRESENTATION` / `KIND_TEXT` / `KIND_UNSUPPORTED`, `pageWord` page / sheet / slide, `pageTexts`, `pageNames`,
-  `totalPageCount`, `readByOcr`, `failureReason`; `hasText()`, `countExtractedPages()`, `getShortDocumentId()`,
+  `totalPageCount`, `readByOcr`, `isTruncated`, `failureReason`; `hasText()`, `countExtractedPages()`, `getShortDocumentId()`,
   `renderPagesForModel($fromPage, $toPage, $maxCharacters)` → `DocumentTextPagesRead` with `nextPage`). The text is
   foreign: a model reads it as data.
 - **Settings** `Common.DocumentTextExtraction` (`config/app/Common/DocumentTextExtraction.php`, per key through
   `Config::getSetting()`; `getSettings()` → `DocumentTextExtractionSettings`, `fromConfigNode()`): `maxDocumentBytes`
-  25 MB, `maxExtractedPages` 500, `ocr`, `ocrLanguages`, `maxOcrPages` 50, `textFileExtensions`, `cacheGroup`,
+  25 MB, `maxExtractedPages` 500, `ocr`, `ocrLanguages`, `maxOcrPages` 50, `maxOcrSeconds` 300, `textFileExtensions`, `cacheGroup`,
   `cacheTtlSeconds` 86400 (0 = not cached). The text is cached by the sha256 of the bytes; a cache outage only costs the
   extraction.
 - **Seams:** every step is a protected method (`extractWordText()`, `readSheetText()`, `walkXmlPart()`, …); tests

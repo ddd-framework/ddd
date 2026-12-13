@@ -159,7 +159,7 @@ class DocumentTextFixtures
     public static function buildXlsxFromXml(string $sharedStringItemsXml, string $rowsXml): string
     {
         $namespaces = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
-        return static::buildZip([
+        return static::buildZipUnderRatioCap([
             'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook ' . $namespaces . '><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>',
             'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
             'xl/sharedStrings.xml' => '<?xml version="1.0" encoding="UTF-8"?><sst ' . $namespaces . '>' . $sharedStringItemsXml . '</sst>',
@@ -196,6 +196,58 @@ class DocumentTextFixtures
         ]);
     }
 
+    /** A Word file whose document part is `$documentXml` as given (any encoding, even empty). */
+    public static function buildDocxFromDocumentXml(string $documentXml): string
+    {
+        return static::buildZipUnderRatioCap([
+            '[Content_Types].xml' => '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+            'word/document.xml' => $documentXml,
+        ]);
+    }
+
+    /** A Word file whose body is `$bodyXml` (prefix `w`). */
+    public static function buildDocxFromBodyXml(string $bodyXml): string
+    {
+        return static::buildDocxFromDocumentXml('<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' . $bodyXml . '</w:body></w:document>');
+    }
+
+    /** An OpenDocument file of the type `$mimeType` whose `content.xml` is `$contentXml` as given. */
+    public static function buildOpenDocumentFromContentXml(string $mimeType, string $contentXml): string
+    {
+        return static::buildZipUnderRatioCap(['mimetype' => $mimeType, 'content.xml' => $contentXml]);
+    }
+
+    /** An OpenDocument spreadsheet whose `office:spreadsheet` holds `$spreadsheetXml` (prefixes `table`, `text`). */
+    public static function buildOdsFromSpreadsheetXml(string $spreadsheetXml): string
+    {
+        return static::buildOpenDocumentFromContentXml(
+            'application/vnd.oasis.opendocument.spreadsheet',
+            '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:spreadsheet>'
+                . $spreadsheetXml . '</office:spreadsheet></office:body></office:document-content>'
+        );
+    }
+
+    /**
+     * A workbook whose workbook part names `$sheetCount` sheets, each through a relationship of its own, all of them
+     * targets of one sheet part holding `$sheetText`.
+     */
+    public static function buildXlsxWithManySheetRelationships(int $sheetCount, string $sheetText): string
+    {
+        $namespaces = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+        $sheetsXml = '';
+        $relationshipsXml = '';
+        for ($sheetIndex = 1; $sheetIndex <= $sheetCount; $sheetIndex++) {
+            $sheetsXml .= '<sheet name="S' . $sheetIndex . '" sheetId="' . $sheetIndex . '" r:id="rId' . $sheetIndex . '"/>';
+            $relationshipsXml .= '<Relationship Id="rId' . $sheetIndex . '" Type="worksheet" Target="worksheets/sheet1.xml"/>';
+        }
+        return static::buildZipUnderRatioCap([
+            'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook ' . $namespaces . '><sheets>' . $sheetsXml . '</sheets></workbook>',
+            'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' . $relationshipsXml . '</Relationships>',
+            'xl/worksheets/sheet1.xml' => '<?xml version="1.0" encoding="UTF-8"?><worksheet ' . $namespaces . '><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>'
+                . htmlspecialchars($sheetText, ENT_XML1) . '</t></is></c></row></sheetData></worksheet>',
+        ]);
+    }
+
     /** A Word file whose document part declares an external entity (XXE): the parser must refuse it. */
     public static function buildDocxWithExternalEntity(): string
     {
@@ -224,6 +276,19 @@ class DocumentTextFixtures
     public static function buildLegacyOfficeBytes(): string
     {
         return "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" . str_repeat("\0", 504);
+    }
+
+    /**
+     * A ZIP of the entries and a random padding entry that keeps the whole archive under the compression-ratio cap
+     * (repetitive XML alone compresses far beyond it).
+     *
+     * @param array<string, string> $entriesByName
+     */
+    public static function buildZipUnderRatioCap(array $entriesByName): string
+    {
+        $uncompressedBytes = array_sum(array_map('strlen', $entriesByName));
+        $entriesByName['padding/random.bin'] = random_bytes(max(1_000, intdiv($uncompressedBytes, 100)));
+        return static::buildZip($entriesByName);
     }
 
     /** @param array<string, string> $entriesByName */
