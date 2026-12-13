@@ -248,7 +248,7 @@ public ?int $accountId;
 
 **Canonical pattern:** `#[NotNull] public ?Type $name;` — nullable PHP type for hydration, attribute for DB constraint.
 
-Reference uses in the codebase: `Track::$accountId`, `Track::$startsAt`, `Track::$endsAt`, `Account::$worldId`, `Campaign::$worldId/$startDate/$endDate`.
+Reference uses in the codebase: `Track::$accountId`, `Track::$startsAt`, `Track::$endsAt`, an application's `Account` (`worldId`), `Campaign::$worldId/$startDate/$endDate`.
 
 If you forget `#[NotNull]` on a property that should be NOT NULL, the schema-diff endpoint will surface it as a `MODIFY [allowsNull]` against the live database after the next regeneration.
 

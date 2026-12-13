@@ -466,7 +466,7 @@ Database tables and schema changes are managed **manually and separately** by th
 
 ### `postProcessAfterMapping` Must Respect the Active Default Select
 
-When overriding `postProcessAfterMapping()` in a DB repository to synthesise derived properties from loaded columns (defaults, inherited values from parent entities, generated URLs, …), each synthesis block must be **gated on whether the property is in the active default select**. Callers that narrow the select (via `Entity::getDefaultQueryOptions()->setSelect(...)`, possibly under a `setDefaultQueryOptionsSnapshot()` scope) expect synthesis-driven side effects to be skipped for excluded properties.
+When overriding `postProcessAfterMapping()` in a DB repository to synthesise derived properties from loaded columns (defaults, inherited values from parent entities, generated URLs, …), each synthesis block must be **gated on whether the property is in the active default select**. Callers that narrow the select (via the entity class's `getDefaultQueryOptions()->setSelect(...)`, possibly under a `setDefaultQueryOptionsSnapshot()` scope) expect synthesis-driven side effects to be skipped for excluded properties.
 
 **Pattern:**
 

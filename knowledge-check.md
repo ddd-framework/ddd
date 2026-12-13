@@ -1,51 +1,68 @@
-# Knowledge check 4.4.0
+# Knowledge check 4.5.0
 
-Version: 4.4.0
-Since: v4.3.3
+Version: 4.5.0
+Since: v4.4.0
 
 ## Changelog entries
 
-- fix(entities): the ChangeHistory column `updated` is written on every write of the framework, on MariaDB and PostgreSQL: a new row (`update()`, `insert()`, a new row of `batchUpdate()`) gets `updated` = the time of the write (before: NULL until the row's first full update), and `updatePartialIgnoringRights()` writes `updated` with the named columns (before: never; `created` stays untouched). The generated tables carry no `ON UPDATE CURRENT_TIMESTAMP` and no trigger, so on PostgreSQL a row inserted and afterwards only written partially or by raw SQL kept `updated` NULL for good, and `orderBy=updated desc` was arbitrary; MariaDB tables created with `ON UPDATE CURRENT_TIMESTAMP` hid it. Raw SQL and DQL updates of an application are not covered: they set `updated` themselves (`… = ` . `EntityManagerFactory::getDialect()->now()`). — `ddd-entity-specialist` › SKILL.md (ChangeHistory: "What a write does with the two columns": every write incl. insert, batch and partial write; raw SQL / DQL set `updated` themselves); `ddd-service-specialist` › SKILL.md (atomic SQL rules: raw SQL / DQL sets `updated`; `updatePartialIgnoringRights()` adds `updated`, never `created`)
-- feat(db): `app:db:fill-missing-updated-from-created [--dry-run] [--table=…] [--batch-size=5000]` sets `updated = created` on the rows written before this release (`updated` NULL, `created` set) of every table of a DB entity with ChangeHistory, excluded tables left out; MariaDB and PostgreSQL, idempotent, in id windows (one UPDATE per window), a table or column the database does not have is skipped. Service: `ChangeHistoryUpdatedTimeBackfillService` (`fillMissingUpdatedFromCreated()`, `fillMissingUpdatedFromCreatedInTables()`, `getSqlTableNamesWithChangeHistory()`), results `UpdatedTimeBackfillTableResults`. **Applications:** nothing is required. Run the command once per database (after `--dry-run`) to give old rows an `updated`. Until then rows without `updated` sort after all others for `orderBy=updated desc` (QueryOptions and DQL sort NULL as the smallest value on both engines) and in no defined order among themselves: order lists by `updated desc, id desc`. Own raw SQL on PostgreSQL sorts NULL first for `DESC` unless it says `NULLS LAST`. — `ddd-cli-command-specialist` › SKILL.md (built-in commands table: options, service, result value objects; layout tree); `ddd-entity-specialist` › SKILL.md (ChangeHistory: old rows, the command, NULL order, `updated desc, id desc`); `ddd-query-options-specialist` › SKILL.md (OrderBy: NULL smallest on both engines, `id` as last sort column, old rows until the backfill; added in this pass)
+- feat(untrusted): `DocumentTextExtractionService` (`DDD\Infrastructure\Services`) reads the text of a foreign document page by page — PDF (poppler, OCR by tesseract), Word, Excel, PowerPoint (OOXML), OpenDocument, plain text — with the kind taken from the bytes, the ZIP checked by `ArchiveInspector` (a bomb refused), the XML parsed by `SafeXml` (a DOCTYPE or entity refused), caps on bytes, pages, characters, columns and repeats; every kind but PDF in PHP alone. `extractDocumentText($bytes, $fileName, $contentType)`, `extractDocumentTextOfFileContent($fileContent)`; result `DocumentText` (`renderPagesForModel()` → `DocumentTextPagesRead`); settings `Common.DocumentTextExtraction` (`DocumentTextExtractionSettings`; `cacheTtlSeconds` 0 = not cached). Moved from ddd-agents, so a package without ddd-agents reads document text; nothing to do for an application. — `ddd-untrusted-input-specialist` › SKILL.md (helper table row, section "Document text": kind from the bytes, PDF, Office / ODF, caps, result, settings, seams; description names `DocumentTextExtractionService` and "reading a document's text"); `ddd-files-specialist` › SKILL.md ("Who builds on it": `extractDocumentTextOfFileContent()`); AGENTS.md (Untrusted Input, Key Files)
+- fix(untrusted): `DocumentTextExtractionService` holds its caps against amplification inside a small file: each sheet or slide part is read once (a workbook naming one sheet 9 000 times took 1.4 GB from 45 KB; a second reference is now an empty page), only the first `maxExtractedPages` are read and together at most `DocumentTextExtractionService::MAX_TOTAL_PAGE_PART_BYTES` (200 MB); a row stops at `MAX_PAGE_CHARACTERS` while it is built (one shared string or OpenDocument cell repeated over columns and rows: a 150 KB `.ods` exhausted 1 GB); `pdftotext` output is read up to `DocumentTextExtractionService::MAX_PDF_TEXT_BYTES` (100 MB) and the process stopped there. — `ddd-untrusted-input-specialist` › SKILL.md (Document text: PDF output cap, sheet and slide parts read once / page cap / byte budget, row cap while built; added in this pass)
+- PDF text needs poppler-utils (`pdftotext`, `pdfinfo`; `pdftoppm` for OCR) and OCR `tesseract` (plus its language packs for `ocrLanguages`, e.g. `tesseract-ocr-deu`); without them a PDF comes back with a failure reason and every other kind is still read in PHP (`ext-dom`; Office and OpenDocument also need `ext-zip`, which Core does not require: without it they come back with a failure reason). `prlimit` (util-linux) caps the processes' memory where installed. Nothing runs Ghostscript or LibreOffice. — `ddd-untrusted-input-specialist` › SKILL.md (Document text: poppler, tesseract, `buildOcrArguments()`, failure reasons incl. poppler or ext-zip missing); `config/app/Common/DocumentTextExtraction.php` (header comment)
+- New settings `Common.DocumentTextExtraction` (`config/app/Common/DocumentTextExtraction.php`, per key, stage files apply): `maxDocumentBytes` (25 MB), `maxExtractedPages` (500), `ocr` (true), `ocrLanguages` ([] = English), `maxOcrPages` (50), `textFileExtensions`, `cacheGroup` (null = default group), `cacheTtlSeconds` (86 400; 0 = not cached). No env variable. The extracted text is cached by the sha256 of the bytes in that cache group. — `ddd-untrusted-input-specialist` › SKILL.md (Document text › Settings); `config/app/Common/DocumentTextExtraction.php`; `ddd-standards` (settings via `Config::getSetting()`, no env)
+- The XML of an Office file is parsed as a DOM: a large sheet takes native (libxml) memory outside PHP's `memory_limit` — a worker that reads foreign workbooks needs headroom (about 1.5 GB for a 50 MB sheet part). — `ddd-untrusted-input-specialist` › SKILL.md (Document text › Office / ODF: DOM memory outside `memory_limit`; added in this pass)
+- No breaking change: new classes only; nothing changes for an application that does not call the service. — none needed (no breaking change)
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `ChangeHistoryUpdatedTimeBackfillService` | src/Domain/Common/Services/ChangeHistoryUpdatedTimeBackfillService.php | .claude/skills/ddd-cli-command-specialist/SKILL.md |
-| `FillMissingUpdatedFromCreated` | src/Symfony/Commands/Base/Database/FillMissingUpdatedFromCreated.php | .claude/skills/ddd-cli-command-specialist/SKILL.md |
-| `UpdatedTimeBackfillTableResult` | src/Domain/Common/Entities/ChangeHistoryBackfill/UpdatedTimeBackfillTableResult.php | .claude/skills/ddd-cli-command-specialist/SKILL.md |
-| `UpdatedTimeBackfillTableResults` | src/Domain/Common/Entities/ChangeHistoryBackfill/UpdatedTimeBackfillTableResults.php | .claude/skills/ddd-cli-command-specialist/SKILL.md |
+| `DocumentText` | src/Infrastructure/Untrusted/DocumentText.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `DocumentTextExtractionService` | src/Infrastructure/Services/DocumentTextExtractionService.php | .claude/skills/ddd-files-specialist/SKILL.md |
+| `DocumentTextExtractionSettings` | src/Infrastructure/Untrusted/DocumentTextExtractionSettings.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `DocumentTextPagesRead` | src/Infrastructure/Untrusted/DocumentTextPagesRead.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change since v4.3.3 (commits `98728c7`, `0713bb7`). Loaded
-  `ddd-composer-update-version` (Step 5a); read the `## Unreleased` entries, the net diff `v4.3.3..HEAD` and the
-  skills that teach it.
-- Verified against code: `DBEntity::mapCreatedAndUpdatedTime()` now writes the modified column whenever a time is set
-  and the model has the column (insert, update, batch row); `DBEntity::updatePartialIgnoringRights()` writes the named
-  fields plus `updated` (`getFieldNamesOfPartialWrite()`, protected; never `created`). `SqlDialect::now()` exists on
-  both dialects, as the changelog and skills name it. `ChangeHistoryUpdatedTimeBackfillService` (public
-  `DDD\Domain\Common\Services` namespace, fetched with `getService()`) skips excluded tables and STI subclasses, checks
-  the live columns through `information_schema` (`current_schema()` / `DATABASE()`), counts, then one
-  `UPDATE … SET updated = created WHERE updated IS NULL AND created IS NOT NULL AND id >= ? AND id < ?` per window of
-  `ChangeHistoryUpdatedTimeBackfillService::DEFAULT_BATCH_SIZE`; dry run counts only. The command
-  (`FillMissingUpdatedFromCreated::COMMAND_NAME`) prints a table of touched or skipped tables and a summary. The NULL
-  ordering claim holds: `NullsOrderingTrait` / `PostgresSqlWalker` append `NULLS FIRST` / `NULLS LAST` so DQL sorts
-  NULL as the smallest value on PostgreSQL as on MariaDB; `updated` is a sort key through `FiltersDefinitions`.
-- Behaviour change an application checks: nothing required. A new row now has `updated` = its insert time (before:
-  NULL until a full update), and a partial write moves `updated`; screens that read "never edited" from `updated` NULL
-  no longer can (compare with `created`). Own raw SQL / DQL updates set `updated` themselves. Run
-  `app:db:fill-missing-updated-from-created --dry-run`, then without it, once per database.
-- Skills new or updated, their `description` triggers: no new skill. `ddd-entity-specialist` names "ChangeHistory" and
-  "auditing" (description at 1024 characters), `ddd-cli-command-specialist` the built-in `app:db` commands, and
-  `ddd-query-options-specialist` sorting / `orderBy=`; the trigger questions below route to them.
-- References and READMEs updated: `ddd-query-options-specialist` › SKILL.md OrderBy gained the NULL order and the
-  stable-order rule (this pass). README: no change (it documents no ChangeHistory write semantics).
-- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no symbol renamed or
-  removed. `ddd-composer-update-version/references/ddd-3.0-migration.md` describes 3.0's `created` handling and stays
-  true. No skill says `updated` stays NULL on insert or that a partial write leaves it alone any more.
-- Standards (`ddd-standards`): no token, secret, setting or env variable. No finding.
+- Checked by: a fresh session that did not build the change since v4.4.0 (commits `33cca7b` docs(endpoint), `b0b3947`
+  the extraction). Loaded `ddd-composer-update-version` (Step 5a), `ddd-untrusted-input-specialist`,
+  `ddd-skill-creator`; read the `## Unreleased` entries, the net diff `v4.4.0..HEAD` and the skills that teach it.
+- Verified against code: kind from the magic bytes (`isPdf()`, `PK\x03\x04`, OLE refused), plain text only for valid
+  UTF-8 without NUL and a text extension or `text/*` type; PDF through `IsolatedProcess::create()` (`pdfinfo`,
+  `pdftotext`, `pdftoppm` + `tesseract`, argument arrays, server-generated paths); ZIP through
+  `ArchiveInspector::inspectZip()` (entries, 1 GB expanded, ratio 200) before any entry is read; each XML part through
+  `ArchiveInspector::readEntry()` (50 MB) and `SafeXml::loadXml()` (DOCTYPE / entity refused: XXE test); macros never
+  read; external relationships skipped; settings per key through `Config::getSetting()`; cache by sha256 + settings,
+  a cache outage only costs the extraction. Sink scan green (no raw sink).
+- Attacker review, findings fixed in this pass (`fix(untrusted)` commit, tests added; each new test fails on the
+  reviewed code): (1) a workbook or presentation naming one sheet / slide part thousands of times parsed it every time
+  (45 KB → 1.4 GB, 9 000 parses; a 500 KB file with one 49 MB sheet named 20 times: 64 s, 3 GB RSS) — now each part
+  once, the first `maxExtractedPages` only, `MAX_TOTAL_PAGE_PART_BYTES` together; (2) a row was checked against the
+  page cap only after it was built: one shared string or ODF cell repeated over 200 columns / 100 rows multiplied it
+  (a 150 KB `.ods` exhausted 1 GB) — now the row stops at the cap; (3) `pdftotext` output was buffered whole — now read
+  up to `MAX_PDF_TEXT_BYTES` and the process stopped; (4) `ext-zip` is no Core requirement: without it an Office file
+  threw an `Error` — now a failure reason.
+- Open, not blocking: poppler / tesseract run as `IsolatedProcess::create()` (time limit, `prlimit` where installed,
+  descriptors closed, stripped env), not in the bubblewrap sandbox; OCR has no total time budget (up to `maxOcrPages`
+  × 60 s); `pdftoppm -r 200` has no pixel cap for huge page sizes (bounded by time limit and `prlimit`); the XML is a
+  DOM (a 49 MB part: about 1.6 GB native memory, outside `memory_limit`; a streaming reader would bound it).
+- Skills new or updated, their `description` triggers: no new skill. `ddd-untrusted-input-specialist`: the change had
+  shortened the description and still left it at 1,033 characters (over the 1,024 limit) while dropping "no env
+  proxy", "for a model", "read-only root" and `UntrustedSinkScanTestCase`; rewritten to 1,024 with all of them back and
+  `DocumentTextExtractionService` (PDF/Office text) and "reading a document's text" kept. The skill body is 540 lines
+  (497 at v4.4.0, over the 500-line budget): moving the GuardedHttpFetchService and HtmlMarkdownConverter sections
+  into `references/` is a follow-up. `ddd-files-specialist` points at the service from "Who builds on it".
+- References and READMEs updated: `ddd-untrusted-input-specialist` › SKILL.md (Document text: PDF output cap, part
+  budget, row cap, DOM memory, ext-zip). README: no change (it lists no untrusted helpers individually).
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): four statements named
+  members that do not exist and failed the consistency check: `ddd-entity-specialist` (an application's `Account`
+  `worldId` named as a Core member), `ddd-composer-update-version` › references/ddd-3.0-migration.md (the removed
+  `persistCron()`), references/symfony-7.4-migration.md (the removed `sortByPhase()`), AGENTS.md (`getDefaultQueryOptions()`
+  named on `Entity`); reworded so they name no missing member. The endpoint docs commit (`expand()` on every route that
+  accepts expand) contradicts nothing. ddd-agents keeps its own copy of the extraction until it moves onto Core's
+  (different namespace, no clash).
+- Standards (`ddd-standards`): no token, no secret; settings in `config/app/Common/DocumentTextExtraction.php` read
+  per key through `Config::getSetting()`, no env variable. Untrusted-input rule: foreign bytes parsed only through
+  `SafeXml` / `ArchiveInspector` / `IsolatedProcess`; no finding left.
 
 ## Trigger questions
 
@@ -53,6 +70,6 @@ A session given only the skill descriptions; the skill it picked:
 
 | Question | Picked | Expected |
 |---|---|---|
-| On PostgreSQL the `updated` column of our ChangeHistory entities is NULL for most rows. Why, and how do we fix the existing rows? | ddd-entity-specialist | ddd-entity-specialist |
-| How do I fill missing `updated` timestamps in all tables after the framework upgrade? | ddd-cli-command-specialist | ddd-cli-command-specialist |
-| Our admin list sorted by `orderBy=updated desc` shows the history in a random order. How do we get a stable order? | ddd-query-options-specialist | ddd-query-options-specialist |
+| A user uploads a Word file or a PDF and our agent must read its text page by page for the model. What do we use and how? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| Our worker ran out of memory while reading the text of an uploaded Excel workbook. What limits does the extraction have? | ddd-untrusted-input-specialist (+ ddd-message-handler-specialist) | ddd-untrusted-input-specialist |
+| I have a file reference like drive/123 from a file source; how do I get the text of that document? | ddd-files-specialist (+ ddd-untrusted-input-specialist) | ddd-files-specialist → points at the service |

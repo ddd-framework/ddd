@@ -164,7 +164,7 @@ time.
   - **Code written against the pre-release `postgres` branch**: `UpsertSpec::$columns` is a `ColumnWrites` set —
     `new UpsertSpec($table, ColumnWrites::fromColumnWrites(...$columnWrites))`, emptiness is `->count() === 0`. The
     `DdlRenderer` methods return `DdlStatements` (`withPhase()`, `withoutPhase()`, `sortedByPhase()`,
-    `getSqlList()`; the static `DdlStatement::sortByPhase()` is gone), `LockKey::internalKey()` returns an
+    `getSqlList()`; the static `sortByPhase()` of `DdlStatement` is gone), `LockKey::internalKey()` returns an
     `AdvisoryLockKeyPair`, and the copy service returns `CopyTableResults`.
   - **Unreleased installs** (`dev-*` or path repository), on every driver: the guard refuses a connection to a
     production host / port read from `DB_PRODUCTION_HOSTS` / `DB_PRODUCTION_PORTS` (comma-separated), and refuses
