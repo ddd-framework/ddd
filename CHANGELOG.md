@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.7.0
 
 - fix(untrusted): `RasterImageDecoder` no longer sets an ImageMagick time limit. On ImageMagick 6 (6.9.11, Debian /
   Ubuntu) an exceeded `time` resource does not throw: it exits the whole PHP process with code 1 (`time limit
