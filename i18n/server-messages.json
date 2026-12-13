@@ -1,0 +1,355 @@
+{
+    "generatedBy": "ddd-server-messages build — keys generated from src/, hints written by hand and kept",
+    "format": 1,
+    "package": "mgamadeus/ddd",
+    "scanDirectories": [],
+    "excludedFiles": [],
+    "keys": [
+        {
+            "key": "A group trend needs its environment, not \"all\".",
+            "text": "A group trend needs its environment, not \"all\".",
+            "hint": "Issues admin, trend of one error group: the caller asked with environment \"all\"; pick one environment (e.g. production) and ask again.",
+            "origins": [
+                "IssuesControllerTrait::getIssuesTrend"
+            ]
+        },
+        {
+            "key": "A group trend takes no list filter (status, search, section, release).",
+            "text": "A group trend takes no list filter (status, search, section, release).",
+            "hint": "Issues admin, trend of one error group: list filters do not apply to one group; drop status, search, section and release from the request.",
+            "origins": [
+                "IssuesControllerTrait::getIssuesTrend"
+            ]
+        },
+        {
+            "key": "Account not found or current Auth Account is not authorized to access it",
+            "text": "Account not found or current Auth Account is not authorized to access it",
+            "hint": "Account lookup: the account does not exist or the signed-in account may not see it; check the id or e-mail, or sign in with an account that has access.",
+            "origins": [
+                "AccountsService::find",
+                "AccountsService::findByEmail",
+                "AccountsService::getAuthAccount"
+            ]
+        },
+        {
+            "key": "Encryption cannot be performed without an encryption password set in Encrypt class",
+            "text": "Encryption cannot be performed without an encryption password set in Encrypt class",
+            "hint": "Reading or saving an encrypted field: no encryption password is set for its scope; the caller unlocks the scope (enters its password) or an operator configures the scope's key, then retries.",
+            "origins": [
+                "DBEntity::mapPropertyToEntity",
+                "DBEntity::mapPropertyToRepository"
+            ]
+        },
+        {
+            "key": "EncryptionScope not found",
+            "text": "EncryptionScope not found",
+            "hint": "Encryption scopes: no scope has the given id or name; the caller checks the scope id or name and picks an existing scope.",
+            "origins": [
+                "EncryptionScopesService::getEncryptionScopeById",
+                "EncryptionScopesService::getEncryptionScopeByName",
+                "EncryptionScopesService::getScopePassword"
+            ]
+        },
+        {
+            "key": "Every entry of `sqlTableNames` must be a non-empty table name.",
+            "text": "Every entry of `sqlTableNames` must be a non-empty table name.",
+            "hint": "Schema diff admin, apply diffs: the list of tables holds an empty entry; remove it and send only the table names to apply.",
+            "origins": [
+                "DatabaseModelsControllerTrait::applyDatabaseSchemaDiffs"
+            ]
+        },
+        {
+            "key": "Expand options are invalid, check e.g. count of opening and closing parentheses",
+            "text": "Expand options are invalid, check e.g. count of opening and closing parentheses",
+            "hint": "Query parameter expand of a list or detail request: the expression cannot be parsed; the caller fixes its syntax (matching parentheses, property names) and sends it again.",
+            "origins": [
+                "ExpandOptions::fromString"
+            ]
+        },
+        {
+            "key": "Insufficient permissions to access endpoint",
+            "text": "Insufficient permissions to access endpoint",
+            "hint": "Any API route: the signed-in account lacks the role this route requires; sign in with an account that has the role, or ask an administrator to grant it.",
+            "origins": [
+                "CorsListener::onKernelException"
+            ]
+        },
+        {
+            "key": "Invalid decryption password",
+            "text": "Invalid decryption password",
+            "hint": "Unlocking an encryption scope: the password given does not decrypt the scope's key; the caller enters the correct password and tries again.",
+            "origins": [
+                "EncryptionScope::decryptScopePassword",
+                "EncryptionScopePassword::decryptScopePassword"
+            ]
+        },
+        {
+            "key": "Invalid image format",
+            "text": "Invalid image format",
+            "hint": "Media item content: the stored or uploaded bytes are no readable picture; the caller uploads the picture again as JPEG, PNG, GIF, WebP or HEIC.",
+            "origins": [
+                "MediaItemContentTrait::populateMediaItemContentInfo"
+            ]
+        },
+        {
+            "key": "No EncryptionScopePassword available for given encryptionPassword",
+            "text": "No EncryptionScopePassword available for given encryptionPassword",
+            "hint": "Reading or saving an encrypted field: the password given unlocks no key of the field's scope; the caller enters the scope's password again or asks for access to the scope.",
+            "origins": [
+                "DBEntity::mapPropertyToEntity",
+                "DBEntity::mapPropertyToRepository"
+            ]
+        },
+        {
+            "key": "No EncryptionScopePassword found for given password",
+            "text": "No EncryptionScopePassword found for given password",
+            "hint": "Unlocking an encryption scope: no key of the scope matches the password given; the caller checks the password or asks the scope's owner for access.",
+            "origins": [
+                "EncryptionScopesService::getScopePassword"
+            ]
+        },
+        {
+            "key": "No image content available to display.",
+            "text": "No image content available to display.",
+            "hint": "Showing a photo: the photo record has no picture bytes stored; the caller uploads the picture again or picks another photo.",
+            "origins": [
+                "Photo::outputImage"
+            ]
+        },
+        {
+            "key": "No source specified",
+            "text": "No source specified",
+            "hint": "Loading a media item's content: neither a source URL nor a public URL is set on the item; the caller sets the item's source or uploads the file again.",
+            "origins": [
+                "MediaItemContentTrait::loadFromSource"
+            ]
+        },
+        {
+            "key": "OrderBy definitions are syntactical incorrect",
+            "text": "OrderBy definitions are syntactical incorrect",
+            "hint": "Query parameter orderBy of a list request: the sort expression cannot be parsed; the caller writes it as property name plus asc or desc, separated by commas.",
+            "origins": [
+                "OrderByOptions::fromString"
+            ]
+        },
+        {
+            "key": "Password is wrong, decryption failed",
+            "text": "Password is wrong, decryption failed",
+            "hint": "Unlocking an encryption scope: the password does not decrypt the scope's key; the caller enters the correct password and tries again.",
+            "origins": [
+                "EncryptionScopesService::getScopePassword"
+            ]
+        },
+        {
+            "key": "QueryOptions: fulltext operators (ft, fb) require a non-empty string value",
+            "text": "QueryOptions: fulltext operators (ft, fb) require a non-empty string value",
+            "hint": "Query parameter filters of a list request: a fulltext filter (ft, fb) has no search text; the caller enters search words or removes the filter.",
+            "origins": [
+                "FilterOptionsConstraintValidator::validate"
+            ]
+        },
+        {
+            "key": "QueryOptions: if operator is bw (between), in or ni (not in), value has to be array formatted",
+            "text": "QueryOptions: if operator is bw (between), in or ni (not in), value has to be array formatted",
+            "hint": "Query parameter filters of a list request: bw, in and ni need a list value such as [1,2]; the caller writes the value as a list in brackets.",
+            "origins": [
+                "FilterOptionsConstraintValidator::validate"
+            ]
+        },
+        {
+            "key": "QueryOptions: if type is EXPRESSION operation has to be initialied",
+            "text": "QueryOptions: if type is EXPRESSION operation has to be initialied",
+            "hint": "Query parameter filters of a list request: a filter expression has no operator; the caller writes property, operator and value, e.g. status eq 'ACTIVE'.",
+            "origins": [
+                "FilterOptionsConstraintValidator::validate"
+            ]
+        },
+        {
+            "key": "QueryOptions: if type is EXPRESSION property has to be initialied and set",
+            "text": "QueryOptions: if type is EXPRESSION property has to be initialied and set",
+            "hint": "Query parameter filters of a list request: a filter expression names no property; the caller writes property, operator and value, e.g. status eq 'ACTIVE'.",
+            "origins": [
+                "FilterOptionsConstraintValidator::validate"
+            ]
+        },
+        {
+            "key": "QueryOptions: if type is EXPRESSION value has to be initialied",
+            "text": "QueryOptions: if type is EXPRESSION value has to be initialied",
+            "hint": "Query parameter filters of a list request: a filter expression has no value; the caller writes property, operator and value, e.g. status eq 'ACTIVE'.",
+            "origins": [
+                "FilterOptionsConstraintValidator::validate"
+            ]
+        },
+        {
+            "key": "Request contains invalid data",
+            "text": "Request contains invalid data",
+            "hint": "Any form or request: one or more fields failed validation (the answer lists them); the caller corrects the named fields and sends the request again.",
+            "origins": [
+                "DatabaseRepoEntity::persistEntity",
+                "FiltersOptions::fromString",
+                "RequestDto::setPropertiesFromRequest"
+            ]
+        },
+        {
+            "key": "Select definitions are syntactically incorrect",
+            "text": "Select definitions are syntactically incorrect",
+            "hint": "Query parameter select of a list or detail request: the field list cannot be parsed; the caller lists property names separated by commas.",
+            "origins": [
+                "SelectOptions::fromString"
+            ]
+        },
+        {
+            "key": "The command isn't in this build, so this cron can't be switched on. Change the command, or leave the cron off or delete it.",
+            "text": "The command isn't in this build, so this cron can't be switched on. Change the command, or leave the cron off or delete it.",
+            "hint": "Crons admin, switching a cron on: its console command no longer exists in the deployed version; the operator picks another command, leaves the cron off or deletes it.",
+            "origins": [
+                "CronsManagementService"
+            ]
+        },
+        {
+            "key": "The command isn't in this build.",
+            "text": "The command isn't in this build.",
+            "hint": "Crons admin, create or edit form: the chosen console command does not exist in the deployed version; the operator picks a command from the offered list.",
+            "origins": [
+                "CronsManagementService"
+            ]
+        },
+        {
+            "key": "The content does not exist",
+            "text": "The content does not exist",
+            "hint": "Downloading or streaming a stored file: the object is missing in the storage; the caller reloads the list, the file may have been deleted, or uploads it again.",
+            "origins": [
+                "ObjectStorageStreamResponseDto::fromObjectStorage"
+            ]
+        },
+        {
+            "key": "The cron is invalid.",
+            "text": "The cron is invalid.",
+            "hint": "Crons admin, saving a cron: a field failed validation (the answer names it); the operator corrects the schedule, command or arguments and saves again.",
+            "origins": [
+                "CronsManagementService::assertCronIsValid"
+            ]
+        },
+        {
+            "key": "The file is no raster picture (JPEG, PNG, GIF, WebP or HEIC).",
+            "text": "The file is no raster picture (JPEG, PNG, GIF, WebP or HEIC).",
+            "hint": "Copying or publishing a picture whose metadata must be removed: the bytes are no supported raster picture; the caller uses a JPEG, PNG, GIF, WebP or HEIC file.",
+            "origins": [
+                "FileSourcesService::removeImageMetadata"
+            ]
+        },
+        {
+            "key": "The runner is about to start this cron. Try again in a minute.",
+            "text": "The runner is about to start this cron. Try again in a minute.",
+            "hint": "Crons admin, editing or deleting a cron: the scheduler is starting it right now; the operator waits a minute and repeats the action.",
+            "origins": [
+                "CronsManagementService"
+            ]
+        },
+        {
+            "key": "The trend window end (\"to\") must be after its start (\"from\").",
+            "text": "The trend window end (\"to\") must be after its start (\"from\").",
+            "hint": "Issues admin, trend chart: the chosen time range ends before it starts; the caller picks an end date after the start date.",
+            "origins": [
+                "IssuesOverviewService::resolveTrendInterval"
+            ]
+        },
+        {
+            "key": "The window is empty: \"from\" must be before \"to\"",
+            "text": "The window is empty: \"from\" must be before \"to\"",
+            "hint": "Workers admin, statistics and history: the chosen time range ends before it starts; the caller picks an end time after the start time.",
+            "origins": [
+                "WorkersOverviewService::createInterval"
+            ]
+        },
+        {
+            "key": "The worker monitoring is switched off: the worker processes are not known and cannot be asked to restart",
+            "text": "The worker monitoring is switched off: the worker processes are not known and cannot be asked to restart",
+            "hint": "Workers admin, restart button: worker monitoring is off in this deployment; an operator enables it in the settings or restarts the workers on the servers.",
+            "origins": [
+                "WorkersControllerTrait::requestWorkersRestart"
+            ]
+        },
+        {
+            "key": "This command can't be scheduled from the admin: it carries no #[CronSchedulable].",
+            "text": "This command can't be scheduled from the admin: it carries no #[CronSchedulable].",
+            "hint": "Crons admin, create or edit form: this console command is not released for scheduling from the admin; the operator picks another command or a developer marks it schedulable.",
+            "origins": [
+                "CronsManagementService"
+            ]
+        },
+        {
+            "key": "This cron is running. Wait for the run to finish, then delete it.",
+            "text": "This cron is running. Wait for the run to finish, then delete it.",
+            "hint": "Crons admin, delete button: the cron is running right now; the operator waits until the run has finished (see its executions) and deletes it then.",
+            "origins": [
+                "CronsManagementService::deleteCron"
+            ]
+        },
+        {
+            "key": "This cron is running. Wait for the run to finish.",
+            "text": "This cron is running. Wait for the run to finish.",
+            "hint": "Crons admin, run now or edit: the cron is running right now; the operator waits until the run has finished (see its executions) and repeats the action.",
+            "origins": [
+                "CronsManagementService"
+            ]
+        },
+        {
+            "key": "This isn't a valid cron expression. Use five fields: minute, hour, day of month, month, day of week.",
+            "text": "This isn't a valid cron expression. Use five fields: minute, hour, day of month, month, day of week.",
+            "hint": "Crons admin, schedule field and its live preview: the expression cannot be parsed; the operator writes five fields, e.g. */15 * * * * for every 15 minutes.",
+            "origins": [
+                "CronSchedulePreview"
+            ]
+        },
+        {
+            "key": "Token authentication failed",
+            "text": "Token authentication failed",
+            "hint": "Sign-in with a token (API key, login link or session token): the token is invalid or expired; the caller signs in again or requests a new token.",
+            "origins": [
+                "LoginTokenAuthenticator::authenticate",
+                "TokenAuthenticator::authenticate"
+            ]
+        },
+        {
+            "key": "Token is not an access token",
+            "text": "Token is not an access token",
+            "hint": "API request with a bearer token: the token given is of another kind (e.g. a refresh token); the caller sends its access token or signs in again.",
+            "origins": [
+                "TokenAuthenticator::authenticate"
+            ]
+        },
+        {
+            "key": "Turn this cron on first.",
+            "text": "Turn this cron on first.",
+            "hint": "Crons admin, run now button: the cron is switched off and cannot be run; the operator switches it on first, then presses run now again.",
+            "origins": [
+                "CronsManagementService::scheduleCronToRunNow"
+            ]
+        },
+        {
+            "key": "`entityName` must not be empty.",
+            "text": "`entityName` must not be empty.",
+            "hint": "Schema diff admin, model code of one entity: no entity name was given; the caller picks an entity from the list and asks again.",
+            "origins": [
+                "DatabaseModelsControllerTrait::findDatabaseEntityClassNameByName"
+            ]
+        },
+        {
+            "key": "`sqlTableNames` must be a list of table names, not an object.",
+            "text": "`sqlTableNames` must be a list of table names, not an object.",
+            "hint": "Schema diff admin, apply diffs: the table selection was sent as an object; the caller sends a list of table names (JSON array).",
+            "origins": [
+                "DatabaseModelsControllerTrait::applyDatabaseSchemaDiffs"
+            ]
+        },
+        {
+            "key": "`sqlTableNames` must be null (apply every diff) or name at least one table.",
+            "text": "`sqlTableNames` must be null (apply every diff) or name at least one table.",
+            "hint": "Schema diff admin, apply diffs: the table selection is an empty list; the caller selects at least one table or sends null to apply every diff.",
+            "origins": [
+                "DatabaseModelsControllerTrait::applyDatabaseSchemaDiffs"
+            ]
+        }
+    ]
+}
