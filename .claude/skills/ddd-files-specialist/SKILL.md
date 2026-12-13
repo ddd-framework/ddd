@@ -1,6 +1,6 @@
 ---
 name: ddd-files-specialist
-description: "Builds and wires file sources in mgamadeus/ddd: files of any store (media library, attachments, a drive) behind one port, named by a reference <source>/<id>. Covers FileReference (names a FILE, never a record), FileReferences, the FileSource port (tag ddd.file_source, repository rights, audience per file, cap before the read, measured type/size/sha256), FileSourcesService (facts, content, previews, removeImageMetadata), FileAudience, FileFamily, the flow rule FileFlowPolicyService (FileFlowTarget, FileFlowDecision, the permissive default, the opt-in audience rule, a host rule skeleton with consent and expiry), where each check sits (25 MB / 50 MP / edge 16-2048), FileSourcesControllerTrait, a source skeleton and checklist. Use when adding a file source, exposing stored files to the agent or the drive, a reference does not resolve, a file is not found for a caller, deciding who may copy a file where, replacing the flow rule, serving a file by reference, or rendering a picture of a stored file."
+description: "Builds and wires file sources in mgamadeus/ddd: files of any store behind one port, named by a reference <source>/<id>. Covers FileReference (a FILE, never a record), the FileSource port (tag ddd.file_source, rights, audience per file, cap before the read, measured type/size/sha256), FileSourcesService (facts, content, compact previews, ready pictures of a source via ReadyImagePreviewFileSourceInterface, THUMBNAIL/TILE/PREVIEW, removeImageMetadata), FileAudience, FileFamily, the flow rule FileFlowPolicyService (permissive default, opt-in audience rule, host rule with consent and expiry), where each check sits (25 MB / 50 MP), FileSourcesControllerTrait, source skeleton, checklist. Use when adding a file source, exposing stored files to the agent or the drive, a reference does not resolve, a file is not found for a caller, deciding who may copy a file where, replacing the flow rule, serving a file by reference, rendering a picture of a stored file, or a preview is a huge PNG."
 metadata:
   author: mgamadeus
   version: 1.1.1
@@ -64,7 +64,8 @@ a new prefix without any change of their own.
 | `FileFacts` | `fileReference`, `name`, `family` (`FileFamily`), `contentType`, `sizeBytes`, `sha256`, `width`, `height`, `aiImageKind` (the AI mark the source's record holds: `AIImageKind::GENERATED` / `EDITED` / `NOT_AI`, null = unknown; a sink falls back to the bytes), `audience` (`FileAudience`), `isContentUntrusted` (default true), `containerLabel` (where it lies, for people), `openLink`; `isImage()` |
 | `FileFactsSet` | the facts a caller may read; `findByFileReference()` |
 | `FileContent` | `fileFacts` plus bytes (`fromFactsAndContent()`, `getContent()`, `getSizeBytes()`, `getContentStream()`); the bytes are never serialized |
-| `FileImagePreview` | a rendered picture: `fileFacts`, `contentType` (`image/jpeg` or `image/png`), `width`, `height`, `getContent()` |
+| `FileImagePreview` | a picture of a file: `fileFacts`, `contentType` (measured: `image/jpeg`, `image/png`, `image/webp`, `image/gif`), `width`, `height`, `FileImagePreview::$isReadyInSource` (the source's store had it ready), `FileImagePreview::$cacheMaxAgeSeconds` (a ready picture: how long a browser may keep it), `getContent()` |
+| `FilePreviewVariant` | the picture sizes: `THUMBNAIL` (320 px), `TILE` (960 px), `PREVIEW` (2048 px); `isKnown()`, `getDefaultEdgePixels()` |
 | `FileAudience` | `PUBLIC` < `SHARED` < `INTERNAL` < `PERSONAL` (`getRestrictionRank()`, `isKnown()`): who may see a file |
 | `FileFamily` | `IMAGE`, `PDF`, `DOCUMENT`, `SPREADSHEET`, `PRESENTATION`, `TEXT`, `RIDE_FILE` (GPX only; FIT and TCX are `OTHER`), `VIDEO`, `OTHER`; `fromContentType($contentType, $name)` |
 | `FileFlowTarget` | where a file goes: `forStore($storeName, $audience, $containerLabel, $isOwnContainer, $folderPath)`, `forModel()`, `forOperator()` |
@@ -215,10 +216,45 @@ without any `services.yaml` entry, and `FileSourcesService::setFileSources()` re
 | `readFileContent(FileReference, int $maxBytes, ?int $maxSourcePixels = null): FileContent` | the bytes with their facts; over the byte cap = 400; with `$maxSourcePixels` a picture whose facts name more pixels is refused (400) before a byte is read |
 | `requireSourcePixelsWithinCap(FileReference, int $maxSourcePixels): void` | that check alone (facts without width/height pass; the decoder measures after the read); every sink that reads a picture (an import, a file route, an attachment) calls it or passes the cap |
 | `renderImagePreview(FileReference, int $maxEdgePixels, ?$maxSourceBytes, ?$maxSourcePixels): FileImagePreview` | a picture for viewing: decoded pinned by `RasterImageDecoder` (JPEG, PNG, GIF, WebP, HEIC by magic bytes), first frame, upright, metadata removed, colour profile kept, never enlarged, PNG with alpha else JPEG; source caps 25 MB and 50 megapixels by default |
-| `renderImagePreviewOfContent(FileContent, …)` | the same for bytes already read |
+| `renderImagePreviewOfContent(FileContent, …)` | the same for bytes already read (PNG of any size: for readers that need PNG, e.g. a model) |
+| `FileSourcesService::renderCompactImagePreview(FileReference, int $maxEdgePixels, ?$maxSourceBytes, ?$maxSourcePixels, ?$maxPreviewBytes)` / `FileSourcesService::renderCompactImagePreviewOfContent(FileContent, …)` | a picture for a browser, within a byte cap (`FileSourcesService::findCompactImagePreviewMaxBytes()`: a quarter byte per pixel of the edge's square, at least `FileSourcesService::COMPACT_PREVIEW_MIN_MAX_BYTES` 64 KB — 320 px 64 KB, 960 px 225 KB, 2048 px 1 MB): JPEG without transparency; with transparency PNG while it takes at most 1/`FileSourcesService::COMPACT_PREVIEW_PNG_SHARE_OF_MAX_BYTES` of the cap, else WebP (JPEG on white without a WebP coder); the qualities of `FileSourcesService::COMPACT_PREVIEW_QUALITY_STEPS` first, then smaller, aimed at the cap (at most `FileSourcesService::COMPACT_PREVIEW_MAX_DOWNSCALE_ROUNDS` rounds, each edge by at most `FileSourcesService::COMPACT_PREVIEW_DOWNSCALE_FACTOR`); never a huge PNG |
+| `FileSourcesService::findReadyImagePreview(FileFacts, string $previewVariant, ?int $maxEdgePixels): ?FileImagePreview` | the source's ready picture (below); null when it has none, keeps none, or answers bytes that are no inline raster picture (`FileSourcesService::READY_PREVIEW_FORMATS`), over `FileSourcesService::READY_PREVIEW_MAX_BYTES` (8 MB) or above 2048 px (dropped, a warning in the log) |
+| `FileSourcesService::findOrRenderImagePreview(FileFacts, string $previewVariant, ?int $maxEdgePixels, …)` | a browser's picture of a file: the ready one, else a compact one rendered from a picture; a file that is no picture and has none ready: 400 |
 | `removeImageMetadata(string $bytes): string` | EXIF / XMP / IPTC removed (orientation applied first, colour profile kept); bytes unchanged when nothing has to go; a HEIC picture is always rewritten as JPEG (JPEG stays JPEG, the other formats keep theirs) — the sink takes content type and name extension from the result; for a sink whose decision says `stripsMetadata`; the AI mark stays (3.56.0): XMP naming an AI digital source type (`AIImageDigitalSourceType`) leaves exactly the fixed packet of `AIImageIptcTag` for its kind, every other XMP field goes (JPEG, PNG, WebP; HEIC → JPEG with the mark; a GIF cannot carry it); hook `isAIMarkKeptOnMetadataRemoval()` |
 
 A reference typed by anyone — a model included — resolves only here, under the running account's rights.
+
+## Ready pictures of a source: `ReadyImagePreviewFileSourceInterface`
+
+A store that keeps pictures of its files ready (derivatives rendered once per version, e.g. by a drive service)
+implements this optional extension of `FileSource` beside it; a source without it is unchanged and its pictures are
+rendered by the server:
+
+```php
+class DriveFileSourceService extends Service implements FileSource, ReadyImagePreviewFileSourceInterface
+{
+    public function findReadyImagePreview(string $id, string $previewVariant, int $maxEdgePixels): ?FileImagePreview
+    {
+        // the same rights and release checks as readFileContent(); null while none is ready (pending, failed, absent)
+        $derivativeBytes = …;   // the ready THUMBNAIL / TILE / PREVIEW of the released version, through the backend
+        if ($derivativeBytes === null) {
+            return null;
+        }
+        $fileImagePreview = new FileImagePreview();
+        $fileImagePreview->contentType = 'image/webp';   // Core measures type, width and height from the bytes again
+        $fileImagePreview->width = 0;
+        $fileImagePreview->height = 0;
+        $fileImagePreview->cacheMaxAgeSeconds = 86400;   // never changes for its version
+        $fileImagePreview->setContent($derivativeBytes);
+        return $fileImagePreview;
+    }
+}
+```
+
+- Bytes only, no URL of a store; raster bytes a browser shows inline (JPEG, PNG, GIF, WebP), without metadata.
+- A file that is no picture (a PDF, a slide) may have one: the route then shows it; the server renders pictures only.
+- `FileSourcesService` asks the source first (`findReadyImagePreview()`, `findOrRenderImagePreview()`) and renders
+  from the original when it answers null or something it cannot serve.
 
 ## The flow rule: `FileFlowPolicyService`
 
@@ -356,11 +392,17 @@ class AdminFilesController extends AdminController
 
 - `GET /{source}/{id}/facts` → `FileSourceFileFactsGetResponseDto` (name, family, measured type, size, audience,
   container).
-- `GET /{source}/{id}/content?variant=ORIGINAL|PREVIEW|THUMBNAIL` → `UntrustedContentResponseDto`: ORIGINAL the stored
+- `GET /{source}/{id}/content?variant=ORIGINAL|THUMBNAIL|TILE|PREVIEW` → `UntrustedContentResponseDto`: ORIGINAL the stored
   bytes (inline only for raster pictures, else attachment, `nosniff`, sandbox CSP, at most 50 MB:
   `getFileContentMaxBytes()`; no pixel cap, the original is never decoded here — a host that serves originals to a
-  decoding client returns one from `getFileContentMaxSourcePixels()`, refused from the facts before the read); PREVIEW (2048 px) and THUMBNAIL (320 px) rendered by the server, pictures only.
-  `Cache-Control: private, max-age=300`, `private, no-store` for PERSONAL.
+  decoding client returns one from `getFileContentMaxSourcePixels()`, refused from the facts before the read);
+  THUMBNAIL (320 px, `getFileThumbnailEdgePixels()`), TILE (960 px, `FileSourceFileContentGetRequestDto::VARIANT_TILE`, `getFileTileEdgePixels()`) and PREVIEW (2048 px,
+  `getFilePreviewEdgePixels()`): the source's ready picture when it has one (also for a PDF or another document), else
+  a compact picture rendered by the server from a picture (`renderCompactImagePreview()`: JPEG, WebP, PNG only when small).
+  A client shows a grid cell up to ~200 px with THUMBNAIL, a larger cell or card with TILE, a viewer with PREVIEW.
+  `Cache-Control: private, max-age=300`; a ready picture `private, max-age=<the source's, at most
+  getFileReadyPreviewMaxCacheSeconds(): one day>` with an `ETag` of its bytes (the URL names the file, not its
+  version); `private, no-store` for PERSONAL.
 - Both ask the flow rule with `forOperator()`; a file the caller may not read is 404.
 - Bytes reach the browser only through this route and the session: no presigned URL, no object key. Mount it only
   for callers trusted with every source's own rights (an admin firewall); client or partner audiences get their own
@@ -383,7 +425,9 @@ class AdminFilesController extends AdminController
 | a file is "not found" although it exists | the caller lacks the read right on the entity (intended), or the id fails the source's own pattern |
 | `… is too large to be read here` | the caller's cap (`readFileContent` / the route's `getFileContentMaxBytes()`); the source's cap check runs first |
 | a copy is refused | the application's own flow rule (Core's default refuses none since 3.55.0; before, the audience rule did) |
-| `… is no picture that can be rendered` | PREVIEW/THUMBNAIL of a non-raster file (SVG, PDF): only ORIGINAL exists for it |
+| `… is no picture that can be rendered` | THUMBNAIL/TILE/PREVIEW of a non-raster file (SVG, PDF) whose source has no ready picture: only ORIGINAL exists for it |
+| a ready picture is not used, the server renders | the source does not implement `ReadyImagePreviewFileSourceInterface`, answered null (pending), or answered bytes Core drops (the log names why) |
+| a preview is a large PNG | the reader calls `renderImagePreview()` (PNG of any size, for models); a browser route uses `renderCompactImagePreview()` / `findOrRenderImagePreview()` |
 
 ## Cross-reference
 

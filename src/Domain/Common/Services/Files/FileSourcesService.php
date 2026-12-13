@@ -8,12 +8,14 @@ use DDD\Domain\Common\Entities\Files\Sources\FileContent;
 use DDD\Domain\Common\Entities\Files\Sources\FileFacts;
 use DDD\Domain\Common\Entities\Files\Sources\FileFactsSet;
 use DDD\Domain\Common\Entities\Files\Sources\FileImagePreview;
+use DDD\Domain\Common\Entities\Files\Sources\FilePreviewVariant;
 use DDD\Domain\Common\Entities\Files\Sources\FileReference;
 use DDD\Domain\Common\Entities\Files\Sources\FileReferences;
 use DDD\Domain\Common\Entities\MediaItems\AIImageDigitalSourceType;
 use DDD\Domain\Common\Entities\MediaItems\AIImageIptcTag;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
+use DDD\Infrastructure\Services\DDDService;
 use DDD\Infrastructure\Services\Service;
 use DDD\Infrastructure\Untrusted\RasterImageDecoder;
 use DDD\Infrastructure\Untrusted\UnsupportedImageFormatException;
@@ -21,6 +23,7 @@ use Imagick;
 use ImagickException;
 use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 use Symfony\Contracts\Service\Attribute\Required;
+use Throwable;
 use UnexpectedValueException;
 
 /**
@@ -44,6 +47,35 @@ class FileSourcesService extends Service
 
     /** @var int JPEG quality of rendered pictures and of copies written without metadata */
     public const int JPEG_QUALITY = 88;
+
+    /** @var int[] JPEG and WebP qualities a compact picture tries, best first, until its bytes fit the cap */
+    public const array COMPACT_PREVIEW_QUALITY_STEPS = [82, 72, 62, 50];
+
+    /**
+     * @var int How often a compact picture is made smaller when no quality fits: each round aims its edges at the cap
+     * (the square root of cap / smallest bytes, at most COMPACT_PREVIEW_DOWNSCALE_FACTOR), never below PREVIEW_MIN_EDGE_PIXELS
+     */
+    public const int COMPACT_PREVIEW_MAX_DOWNSCALE_ROUNDS = 6;
+
+    /** @var float The largest factor a downscale round applies to both edges */
+    public const float COMPACT_PREVIEW_DOWNSCALE_FACTOR = 0.8;
+
+    /** @var int The smallest byte cap of a compact picture, whatever its edge */
+    public const int COMPACT_PREVIEW_MIN_MAX_BYTES = 65536;
+
+    /** @var int A transparent picture stays PNG only up to this share of its byte cap (1/n); above, it becomes WebP */
+    public const int COMPACT_PREVIEW_PNG_SHARE_OF_MAX_BYTES = 4;
+
+    /** @var int The largest ready picture a source may answer; a larger one is dropped and the picture rendered */
+    public const int READY_PREVIEW_MAX_BYTES = 8388608;
+
+    /** @var string[] The formats a ready picture may have: raster formats a browser shows inline */
+    public const array READY_PREVIEW_FORMATS = [
+        RasterImageDecoder::FORMAT_JPEG,
+        RasterImageDecoder::FORMAT_PNG,
+        RasterImageDecoder::FORMAT_GIF,
+        RasterImageDecoder::FORMAT_WEBP,
+    ];
 
     /** @var string[] Profiles that describe the picture's colours and stay when the metadata is removed */
     public const array KEPT_IMAGE_PROFILES = ['icc', 'icm'];
@@ -195,7 +227,8 @@ class FileSourcesService extends Service
 
     /**
      * A picture of an image file for viewing: decoded with the pinned raster decoder, turned upright, without
-     * metadata, its longest edge at most $maxEdgePixels (never enlarged), as JPEG or with transparency as PNG.
+     * metadata, its longest edge at most $maxEdgePixels (never enlarged), as JPEG or with transparency as PNG (of any
+     * size: for a reader that needs PNG, e.g. a model; a browser gets {@see renderCompactImagePreview()}).
      *
      * @throws BadRequestException When the file is no raster picture, or over the caps
      * @throws NotFoundException When there is no such file for the caller
@@ -209,6 +242,93 @@ class FileSourcesService extends Service
         $maxSourcePixels ??= static::PREVIEW_SOURCE_MAX_PIXELS;
         $fileContent = $this->readFileContent($fileReference, $maxSourceBytes ?? static::PREVIEW_SOURCE_MAX_BYTES, $maxSourcePixels);
         return $this->renderImagePreviewOfContent($fileContent, $maxEdgePixels, $maxSourcePixels);
+    }
+
+    /**
+     * A picture of an image file for a browser: as {@see renderImagePreview()}, but its bytes within a cap
+     * ({@see findCompactImagePreviewMaxBytes()} of the edge unless `$maxPreviewBytes` names one): JPEG without
+     * transparency; with transparency PNG while it is small, else WebP; the quality, then the size lowered until it
+     * fits ({@see renderCompactImagePreviewOfContent()}).
+     *
+     * @throws BadRequestException When the file is no raster picture, or over the caps
+     * @throws NotFoundException When there is no such file for the caller
+     */
+    public function renderCompactImagePreview(
+        FileReference $fileReference,
+        int $maxEdgePixels,
+        ?int $maxSourceBytes = null,
+        ?int $maxSourcePixels = null,
+        ?int $maxPreviewBytes = null
+    ): FileImagePreview {
+        $maxSourcePixels ??= static::PREVIEW_SOURCE_MAX_PIXELS;
+        $fileContent = $this->readFileContent($fileReference, $maxSourceBytes ?? static::PREVIEW_SOURCE_MAX_BYTES, $maxSourcePixels);
+        return $this->renderCompactImagePreviewOfContent($fileContent, $maxEdgePixels, $maxSourcePixels, $maxPreviewBytes);
+    }
+
+    /**
+     * The picture of a file in a variant for a browser: the source's ready picture when it has one
+     * ({@see findReadyImagePreview()}), else a compact picture rendered from the original
+     * ({@see renderCompactImagePreview()}, pictures only). `$fileFacts` are the facts the caller already read
+     * ({@see requireFileFacts()}) under its rights.
+     *
+     * @param string $previewVariant One of {@see FilePreviewVariant::VARIANTS}
+     * @param int|null $maxEdgePixels The longest edge; null = the variant's ({@see FilePreviewVariant::getDefaultEdgePixels()})
+     * @throws BadRequestException When the file is no picture and its source has none ready, or over the caps
+     * @throws NotFoundException When there is no such file for the caller
+     */
+    public function findOrRenderImagePreview(
+        FileFacts $fileFacts,
+        string $previewVariant,
+        ?int $maxEdgePixels = null,
+        ?int $maxSourceBytes = null,
+        ?int $maxSourcePixels = null
+    ): FileImagePreview {
+        $maxEdgePixels = $this->clampPreviewEdgePixels($maxEdgePixels ?? FilePreviewVariant::getDefaultEdgePixels($previewVariant));
+        $readyImagePreview = $this->findReadyImagePreview($fileFacts, $previewVariant, $maxEdgePixels);
+        if ($readyImagePreview !== null) {
+            return $readyImagePreview;
+        }
+        if (!$fileFacts->isImage()) {
+            throw new BadRequestException(sprintf(
+                '%s is no picture and its source has no picture of it ready; only the file itself can be read.',
+                $fileFacts->fileReference->toString()
+            ));
+        }
+        return $this->renderCompactImagePreview($fileFacts->fileReference, $maxEdgePixels, $maxSourceBytes, $maxSourcePixels);
+    }
+
+    /**
+     * The ready picture the file's source holds in a variant ({@see ReadyImagePreviewFileSourceInterface}): null when
+     * the source has none ready, does not keep ready pictures, or answers bytes that are no picture a browser shows
+     * inline (JPEG, PNG, GIF, WebP), are over {@see READY_PREVIEW_MAX_BYTES} or have an edge above
+     * {@see PREVIEW_MAX_EDGE_PIXELS} (dropped with a warning in the log). Type, width and height are measured from the
+     * bytes. `$fileFacts` are the facts the caller already read under its rights; the source checks them again.
+     *
+     * @throws BadRequestException When the source is not registered, or refuses the file
+     * @throws NotFoundException When there is no such file for the caller
+     */
+    public function findReadyImagePreview(FileFacts $fileFacts, string $previewVariant, ?int $maxEdgePixels = null): ?FileImagePreview
+    {
+        $fileSource = $this->requireFileSource($fileFacts->fileReference);
+        if (!$fileSource instanceof ReadyImagePreviewFileSourceInterface || !FilePreviewVariant::isKnown($previewVariant)) {
+            return null;
+        }
+        $maxEdgePixels = $this->clampPreviewEdgePixels($maxEdgePixels ?? FilePreviewVariant::getDefaultEdgePixels($previewVariant));
+        $readyImagePreview = $fileSource->findReadyImagePreview($fileFacts->fileReference->id, $previewVariant, $maxEdgePixels);
+        if ($readyImagePreview === null) {
+            return null;
+        }
+        $refusalReason = $this->measureReadyImagePreview($readyImagePreview);
+        if ($refusalReason !== null) {
+            $this->logDroppedReadyImagePreview($fileFacts, $previewVariant, $refusalReason);
+            return null;
+        }
+        $readyImagePreview->fileFacts = $fileFacts;
+        $readyImagePreview->isReadyInSource = true;
+        if ($readyImagePreview->cacheMaxAgeSeconds !== null && $readyImagePreview->cacheMaxAgeSeconds < 0) {
+            $readyImagePreview->cacheMaxAgeSeconds = null;
+        }
+        return $readyImagePreview;
     }
 
     /**
@@ -242,53 +362,41 @@ class FileSourcesService extends Service
      */
     public function renderImagePreviewOfContent(FileContent $fileContent, int $maxEdgePixels, ?int $maxSourcePixels = null): FileImagePreview
     {
-        $referenceText = $fileContent->fileFacts->fileReference->toString();
-        $bytes = $fileContent->getContent();
-        $maxEdgePixels = max(static::PREVIEW_MIN_EDGE_PIXELS, min(static::PREVIEW_MAX_EDGE_PIXELS, $maxEdgePixels));
-        $imagick = null;
-        try {
-            $rasterImageInfo = RasterImageDecoder::probe($bytes);
-            $pixelCount = $rasterImageInfo->width * $rasterImageInfo->height;
-            $maxSourcePixels ??= static::PREVIEW_SOURCE_MAX_PIXELS;
-            if ($pixelCount > $maxSourcePixels) {
-                throw new BadRequestException(sprintf(
-                    '%s has too many pixels to be rendered (%d x %d, at most %d megapixels).',
-                    $referenceText,
-                    $rasterImageInfo->width,
-                    $rasterImageInfo->height,
-                    intdiv($maxSourcePixels, 1000000)
-                ));
-            }
-            $imagick = $this->decodeFirstFrameUpright($bytes);
-            $this->removeMetadataOfImage($imagick);
-            $width = $imagick->getImageWidth();
-            $height = $imagick->getImageHeight();
-            $longestEdge = max($width, $height);
-            if ($longestEdge > $maxEdgePixels) {
-                $scale = $maxEdgePixels / $longestEdge;
-                $imagick->thumbnailImage(max(1, (int)round($width * $scale)), max(1, (int)round($height * $scale)));
-            }
-            $hasTransparency = $imagick->getImageAlphaChannel();
-            if ($hasTransparency) {
-                RasterImageDecoder::setOutputFormat($imagick, RasterImageDecoder::FORMAT_PNG);
-            } else {
-                RasterImageDecoder::setOutputFormat($imagick, RasterImageDecoder::FORMAT_JPEG);
-                $imagick->setImageCompressionQuality(static::JPEG_QUALITY);
-            }
-            $fileImagePreview = new FileImagePreview();
-            $fileImagePreview->fileFacts = $fileContent->fileFacts;
-            $fileImagePreview->contentType = $hasTransparency ? 'image/png' : 'image/jpeg';
-            $fileImagePreview->width = $imagick->getImageWidth();
-            $fileImagePreview->height = $imagick->getImageHeight();
-            $fileImagePreview->setContent($imagick->getImageBlob());
-            return $fileImagePreview;
-        } catch (UnsupportedImageFormatException) {
-            throw new BadRequestException(sprintf('%s is no picture that can be rendered (JPEG, PNG, GIF, WebP or HEIC).', $referenceText));
-        } catch (ImagickException $imagickException) {
-            throw new BadRequestException(sprintf('%s could not be decoded as a picture: %s', $referenceText, $imagickException->getMessage()));
-        } finally {
-            $imagick?->clear();
-        }
+        return $this->buildImagePreviewOfContent($fileContent, $maxEdgePixels, $maxSourcePixels, null);
+    }
+
+    /**
+     * {@see self::renderCompactImagePreview()} for bytes that were already read: the picture within `$maxPreviewBytes`
+     * (null = {@see findCompactImagePreviewMaxBytes()} of the edge). Without transparency JPEG; with transparency PNG
+     * while the PNG takes at most 1/{@see COMPACT_PREVIEW_PNG_SHARE_OF_MAX_BYTES} of the cap, else WebP (JPEG on white
+     * where ImageMagick has no WebP coder). The qualities of {@see COMPACT_PREVIEW_QUALITY_STEPS} are tried first, then
+     * the picture is made smaller, aimed at the cap ({@see COMPACT_PREVIEW_MAX_DOWNSCALE_ROUNDS}); when nothing fits
+     * (a picture of noise at the smallest edge), the smallest encoding is answered.
+     *
+     * @throws BadRequestException When the bytes are no raster picture, or have more pixels than the cap
+     */
+    public function renderCompactImagePreviewOfContent(
+        FileContent $fileContent,
+        int $maxEdgePixels,
+        ?int $maxSourcePixels = null,
+        ?int $maxPreviewBytes = null
+    ): FileImagePreview {
+        $maxEdgePixels = $this->clampPreviewEdgePixels($maxEdgePixels);
+        return $this->buildImagePreviewOfContent(
+            $fileContent,
+            $maxEdgePixels,
+            $maxSourcePixels,
+            max(1, $maxPreviewBytes ?? $this->findCompactImagePreviewMaxBytes($maxEdgePixels))
+        );
+    }
+
+    /**
+     * The byte cap of a compact picture with this longest edge: a quarter byte per pixel of the square of the edge, at
+     * least {@see COMPACT_PREVIEW_MIN_MAX_BYTES} (320 px: 64 KB, 960 px: 225 KB, 2048 px: 1 MB).
+     */
+    public function findCompactImagePreviewMaxBytes(int $maxEdgePixels): int
+    {
+        return max(static::COMPACT_PREVIEW_MIN_MAX_BYTES, intdiv($maxEdgePixels * $maxEdgePixels, 4));
     }
 
     /**
@@ -355,6 +463,217 @@ class FileSourcesService extends Service
             throw new BadRequestException('The picture could not be decoded: ' . $imagickException->getMessage());
         } finally {
             $imagick?->clear();
+        }
+    }
+
+    /**
+     * Decodes, turns, strips and scales a picture; with `$maxPreviewBytes` encodes it compactly
+     * ({@see encodeImagePreviewWithinBytes()}), else as JPEG or with transparency as PNG.
+     *
+     * @throws BadRequestException When the bytes are no raster picture, or have more pixels than the cap
+     */
+    protected function buildImagePreviewOfContent(
+        FileContent $fileContent,
+        int $maxEdgePixels,
+        ?int $maxSourcePixels,
+        ?int $maxPreviewBytes
+    ): FileImagePreview {
+        $referenceText = $fileContent->fileFacts->fileReference->toString();
+        $bytes = $fileContent->getContent();
+        $maxEdgePixels = $this->clampPreviewEdgePixels($maxEdgePixels);
+        $imagick = null;
+        try {
+            $rasterImageInfo = RasterImageDecoder::probe($bytes);
+            $pixelCount = $rasterImageInfo->width * $rasterImageInfo->height;
+            $maxSourcePixels ??= static::PREVIEW_SOURCE_MAX_PIXELS;
+            if ($pixelCount > $maxSourcePixels) {
+                throw new BadRequestException(sprintf(
+                    '%s has too many pixels to be rendered (%d x %d, at most %d megapixels).',
+                    $referenceText,
+                    $rasterImageInfo->width,
+                    $rasterImageInfo->height,
+                    intdiv($maxSourcePixels, 1000000)
+                ));
+            }
+            $imagick = $this->decodeFirstFrameUpright($bytes);
+            $this->removeMetadataOfImage($imagick);
+            $width = $imagick->getImageWidth();
+            $height = $imagick->getImageHeight();
+            $longestEdge = max($width, $height);
+            if ($longestEdge > $maxEdgePixels) {
+                $scale = $maxEdgePixels / $longestEdge;
+                $imagick->thumbnailImage(max(1, (int)round($width * $scale)), max(1, (int)round($height * $scale)));
+            }
+            $fileImagePreview = new FileImagePreview();
+            $fileImagePreview->fileFacts = $fileContent->fileFacts;
+            if ($maxPreviewBytes !== null) {
+                $this->encodeImagePreviewWithinBytes($imagick, $fileImagePreview, $maxPreviewBytes);
+                return $fileImagePreview;
+            }
+            $hasTransparency = (bool)$imagick->getImageAlphaChannel();
+            if ($hasTransparency) {
+                RasterImageDecoder::setOutputFormat($imagick, RasterImageDecoder::FORMAT_PNG);
+            } else {
+                RasterImageDecoder::setOutputFormat($imagick, RasterImageDecoder::FORMAT_JPEG);
+                $imagick->setImageCompressionQuality(static::JPEG_QUALITY);
+            }
+            $fileImagePreview->contentType = $hasTransparency ? 'image/png' : 'image/jpeg';
+            $fileImagePreview->width = $imagick->getImageWidth();
+            $fileImagePreview->height = $imagick->getImageHeight();
+            $fileImagePreview->setContent($imagick->getImageBlob());
+            return $fileImagePreview;
+        } catch (UnsupportedImageFormatException) {
+            throw new BadRequestException(sprintf('%s is no picture that can be rendered (JPEG, PNG, GIF, WebP or HEIC).', $referenceText));
+        } catch (ImagickException $imagickException) {
+            throw new BadRequestException(sprintf('%s could not be decoded as a picture: %s', $referenceText, $imagickException->getMessage()));
+        } finally {
+            $imagick?->clear();
+        }
+    }
+
+    /**
+     * Encodes a decoded, scaled picture within `$maxPreviewBytes` into `$fileImagePreview` (type, size, bytes): see
+     * {@see renderCompactImagePreviewOfContent()}. May scale `$imagick` down further.
+     *
+     * @throws ImagickException
+     */
+    protected function encodeImagePreviewWithinBytes(Imagick $imagick, FileImagePreview $fileImagePreview, int $maxPreviewBytes): void
+    {
+        $hasTransparency = (bool)$imagick->getImageAlphaChannel();
+        if ($hasTransparency) {
+            $pngBytes = $this->encodeImageInFormat($imagick, RasterImageDecoder::FORMAT_PNG, null);
+            if (strlen($pngBytes) <= intdiv($maxPreviewBytes, static::COMPACT_PREVIEW_PNG_SHARE_OF_MAX_BYTES)) {
+                $this->setEncodedImagePreview($fileImagePreview, $imagick, RasterImageDecoder::FORMAT_PNG, $pngBytes);
+                return;
+            }
+        }
+        $format = RasterImageDecoder::FORMAT_JPEG;
+        if ($hasTransparency) {
+            if ($this->isWebpEncodingAvailable()) {
+                $format = RasterImageDecoder::FORMAT_WEBP;
+            } else {
+                $imagick->setImageBackgroundColor('white');
+                $imagick->setImageAlphaChannel(Imagick::ALPHACHANNEL_REMOVE);
+            }
+        }
+        $smallestBytes = null;
+        $smallestWidth = $imagick->getImageWidth();
+        $smallestHeight = $imagick->getImageHeight();
+        for ($downscaleRound = 0; $downscaleRound <= static::COMPACT_PREVIEW_MAX_DOWNSCALE_ROUNDS; $downscaleRound++) {
+            foreach (static::COMPACT_PREVIEW_QUALITY_STEPS as $quality) {
+                $encodedBytes = $this->encodeImageInFormat($imagick, $format, $quality);
+                if ($smallestBytes === null || strlen($encodedBytes) < strlen($smallestBytes)) {
+                    $smallestBytes = $encodedBytes;
+                    $smallestWidth = $imagick->getImageWidth();
+                    $smallestHeight = $imagick->getImageHeight();
+                }
+                if (strlen($encodedBytes) <= $maxPreviewBytes) {
+                    $this->setEncodedImagePreview($fileImagePreview, $imagick, $format, $encodedBytes);
+                    return;
+                }
+            }
+            $longestEdge = max($imagick->getImageWidth(), $imagick->getImageHeight());
+            if ($downscaleRound === static::COMPACT_PREVIEW_MAX_DOWNSCALE_ROUNDS || $longestEdge <= static::PREVIEW_MIN_EDGE_PIXELS) {
+                break;
+            }
+            // aim at the cap: bytes grow with the pixel count, so the edges shrink by the square root (a little more)
+            $scale = min(static::COMPACT_PREVIEW_DOWNSCALE_FACTOR, 0.95 * sqrt($maxPreviewBytes / max(1, strlen((string)$smallestBytes))));
+            $scale = max($scale, static::PREVIEW_MIN_EDGE_PIXELS / $longestEdge);
+            $imagick->thumbnailImage(
+                max(1, (int)round($imagick->getImageWidth() * $scale)),
+                max(1, (int)round($imagick->getImageHeight() * $scale))
+            );
+        }
+        $fileImagePreview->contentType = RasterImageDecoder::MIME_TYPES[$format];
+        $fileImagePreview->width = $smallestWidth;
+        $fileImagePreview->height = $smallestHeight;
+        $fileImagePreview->setContent((string)$smallestBytes);
+    }
+
+    /**
+     * The picture's bytes in a format (`$quality` for JPEG and WebP; null = the coder's default); `$imagick` stays as it is.
+     *
+     * @throws ImagickException
+     */
+    protected function encodeImageInFormat(Imagick $imagick, string $format, ?int $quality): string
+    {
+        $encodedImagick = clone $imagick;
+        try {
+            RasterImageDecoder::setOutputFormat($encodedImagick, $format);
+            if ($quality !== null) {
+                $encodedImagick->setImageCompressionQuality($quality);
+            }
+            return $encodedImagick->getImageBlob();
+        } finally {
+            $encodedImagick->clear();
+        }
+    }
+
+    /**
+     * @throws ImagickException
+     */
+    protected function setEncodedImagePreview(FileImagePreview $fileImagePreview, Imagick $imagick, string $format, string $encodedBytes): void
+    {
+        $fileImagePreview->contentType = RasterImageDecoder::MIME_TYPES[$format];
+        $fileImagePreview->width = $imagick->getImageWidth();
+        $fileImagePreview->height = $imagick->getImageHeight();
+        $fileImagePreview->setContent($encodedBytes);
+    }
+
+    /** Whether ImageMagick can write WebP here; without it a transparent compact picture becomes JPEG on white */
+    protected function isWebpEncodingAvailable(): bool
+    {
+        return Imagick::queryFormats(RasterImageDecoder::FORMAT_WEBP) !== [];
+    }
+
+    /** The longest edge within {@see PREVIEW_MIN_EDGE_PIXELS} and {@see PREVIEW_MAX_EDGE_PIXELS} */
+    protected function clampPreviewEdgePixels(int $maxEdgePixels): int
+    {
+        return max(static::PREVIEW_MIN_EDGE_PIXELS, min(static::PREVIEW_MAX_EDGE_PIXELS, $maxEdgePixels));
+    }
+
+    /**
+     * Measures a source's ready picture from its bytes (type, width, height); the reason it cannot be served, null when
+     * it can.
+     */
+    protected function measureReadyImagePreview(FileImagePreview $readyImagePreview): ?string
+    {
+        $bytes = $readyImagePreview->getContent();
+        if ($bytes === '') {
+            return 'the picture is empty';
+        }
+        if (strlen($bytes) > static::READY_PREVIEW_MAX_BYTES) {
+            return sprintf('the picture has %d bytes, at most %d are served', strlen($bytes), static::READY_PREVIEW_MAX_BYTES);
+        }
+        try {
+            $rasterImageInfo = RasterImageDecoder::probe($bytes);
+        } catch (UnsupportedImageFormatException|ImagickException) {
+            return 'the bytes are no raster picture';
+        }
+        if (!in_array($rasterImageInfo->format, static::READY_PREVIEW_FORMATS, true)) {
+            return sprintf('%s is no format a browser shows inline', $rasterImageInfo->format);
+        }
+        if (max($rasterImageInfo->width, $rasterImageInfo->height) > static::PREVIEW_MAX_EDGE_PIXELS || min($rasterImageInfo->width, $rasterImageInfo->height) < 1) {
+            return sprintf('the picture has %d x %d pixels, at most %d on its longest edge', $rasterImageInfo->width, $rasterImageInfo->height, static::PREVIEW_MAX_EDGE_PIXELS);
+        }
+        $readyImagePreview->contentType = $rasterImageInfo->mimeType;
+        $readyImagePreview->width = $rasterImageInfo->width;
+        $readyImagePreview->height = $rasterImageInfo->height;
+        return null;
+    }
+
+    /** A ready picture the source answered but that cannot be served: the picture is rendered instead, the log tells why */
+    protected function logDroppedReadyImagePreview(FileFacts $fileFacts, string $previewVariant, string $refusalReason): void
+    {
+        try {
+            DDDService::instance()->getLogger()->warning(sprintf(
+                'The ready %s picture of %s was not served (%s); it is rendered from the file instead.',
+                $previewVariant,
+                $fileFacts->fileReference->toString(),
+                $refusalReason
+            ));
+        } catch (Throwable) {
+            // no logger (a process without a container): the fallback still serves the picture
         }
     }
 

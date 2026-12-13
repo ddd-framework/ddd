@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Tests\Presentation\Api\Admin\Common;
 
 use DDD\Domain\Common\Entities\Files\Sources\FileAudience;
+use DDD\Domain\Common\Entities\Files\Sources\FilePreviewVariant;
 use DDD\Domain\Common\Services\Files\FileSourcesService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\NotFoundException;
@@ -12,6 +13,7 @@ use DDD\Presentation\Api\Admin\Common\Files\Dtos\FileSourceFileContentGetRequest
 use DDD\Presentation\Api\Admin\Common\Files\Dtos\FileSourceFileGetRequestDto;
 use DDD\Tests\Domain\Common\Files\Fixtures\FixtureFileSource;
 use DDD\Tests\Domain\Common\Files\Fixtures\FixtureImages;
+use DDD\Tests\Domain\Common\Files\Fixtures\FixtureReadyPreviewFileSource;
 use DDD\Tests\Presentation\Api\Admin\Common\Fixtures\FixtureFileSourcesController;
 use DDD\Tests\Presentation\Api\Admin\Common\Fixtures\FixtureForbiddingFileSourcesController;
 use ReflectionClass;
@@ -121,6 +123,58 @@ class FileSourcesControllerTraitTest extends AdminControllerTraitTestCase
         } catch (BadRequestException $badRequestException) {
             $this->assertStringContainsString('only variant=ORIGINAL', $badRequestException->getMessage());
         }
+    }
+
+    public function testATileIsRenderedAtItsEdge(): void
+    {
+        $controller = (new ReflectionClass(FixtureFileSourcesController::class))->newInstanceWithoutConstructor();
+        $tileResponse = $controller->getFileContent($this->buildContentRequest('1', FileSourceFileContentGetRequestDto::VARIANT_TILE), $this->buildFileSourcesService());
+        $this->assertSame('image/jpeg', $tileResponse->headers->get('Content-Type'));
+        $tileSize = getimagesizefromstring((string)$tileResponse->getContent());
+        $this->assertSame([800, 400], [$tileSize[0], $tileSize[1]], 'never enlarged above the original');
+        $this->assertSame('300', $tileResponse->headers->getCacheControlDirective('max-age'));
+        $this->assertTrue($tileResponse->headers->hasCacheControlDirective('private'));
+    }
+
+    protected function buildReadyPreviewFileSourcesService(string $audience = FileAudience::INTERNAL): FileSourcesService
+    {
+        $readyPreviewFileSource = new FixtureReadyPreviewFileSource(
+            'media',
+            ['1' => FixtureImages::buildJpeg(1600, 1200), '2' => '%PDF-1.4 a document'],
+            ['1' => 'image/jpeg', '2' => 'application/pdf'],
+            $audience
+        );
+        $readyPreviewFileSource->readyPictureBytesByIdAndVariant = [
+            '1:' . FilePreviewVariant::TILE => FixtureImages::buildInFormat(960, 720, 'WEBP'),
+            '2:' . FilePreviewVariant::THUMBNAIL => FixtureImages::buildInFormat(226, 320, 'WEBP'),
+        ];
+        $fileSourcesService = new FileSourcesService();
+        $fileSourcesService->setFileSources([$readyPreviewFileSource]);
+        return $fileSourcesService;
+    }
+
+    public function testAReadyPictureOfTheSourceIsServedPrivateWithItsCacheTimeCapped(): void
+    {
+        $controller = (new ReflectionClass(FixtureFileSourcesController::class))->newInstanceWithoutConstructor();
+        $tileResponse = $controller->getFileContent($this->buildContentRequest('1', FileSourceFileContentGetRequestDto::VARIANT_TILE), $this->buildReadyPreviewFileSourcesService());
+        $this->assertSame('image/webp', $tileResponse->headers->get('Content-Type'));
+        $this->assertStringStartsWith('inline', (string)$tileResponse->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('.webp', (string)$tileResponse->headers->get('Content-Disposition'));
+        $this->assertSame('nosniff', $tileResponse->headers->get('X-Content-Type-Options'));
+        $this->assertSame('86400', $tileResponse->headers->getCacheControlDirective('max-age'), 'the source\'s 30 days are capped at one day');
+        $this->assertTrue($tileResponse->headers->hasCacheControlDirective('private'));
+        $this->assertFalse($tileResponse->headers->hasCacheControlDirective('public'));
+        $this->assertMatchesRegularExpression('/^"[0-9a-f]{32}"$/', (string)$tileResponse->headers->get('ETag'));
+
+        $pdfThumbnailResponse = $controller->getFileContent($this->buildContentRequest('2', FileSourceFileContentGetRequestDto::VARIANT_THUMBNAIL), $this->buildReadyPreviewFileSourcesService());
+        $this->assertSame('image/webp', $pdfThumbnailResponse->headers->get('Content-Type'), 'a document shows its ready picture');
+
+        $personalResponse = $controller->getFileContent(
+            $this->buildContentRequest('1', FileSourceFileContentGetRequestDto::VARIANT_TILE),
+            $this->buildReadyPreviewFileSourcesService(FileAudience::PERSONAL)
+        );
+        $this->assertTrue($personalResponse->headers->hasCacheControlDirective('no-store'));
+        $this->assertNull($personalResponse->headers->get('ETag'));
     }
 
     public function testAPersonalFileIsNotKeptByTheBrowser(): void

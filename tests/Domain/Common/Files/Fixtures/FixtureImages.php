@@ -54,4 +54,37 @@ class FixtureImages
         $imagick->clear();
         return $profileNames;
     }
+
+    /** A picture in a format (WEBP, PNG, JPEG) of one colour */
+    public static function buildInFormat(int $width, int $height, string $format): string
+    {
+        $imagick = new Imagick();
+        $imagick->newImage($width, $height, new ImagickPixel('#43A047'));
+        $imagick->setImageFormat($format);
+        $bytes = $imagick->getImageBlob();
+        $imagick->clear();
+        return $bytes;
+    }
+
+    /**
+     * A picture of random noise (it compresses badly, like a photo at its worst); with $withTransparency as a PNG with
+     * a gradient of transparency, else as a JPEG of top quality
+     */
+    public static function buildNoisyPicture(int $width, int $height, bool $withTransparency): string
+    {
+        $imagick = new Imagick();
+        $imagick->newImage($width, $height, new ImagickPixel('#808080'));
+        $imagick->addNoiseImage(Imagick::NOISE_RANDOM);
+        if ($withTransparency) {
+            $imagick->setImageAlphaChannel(Imagick::ALPHACHANNEL_SET);
+            $imagick->evaluateImage(Imagick::EVALUATE_MULTIPLY, 0.6, Imagick::CHANNEL_ALPHA);
+            $imagick->setImageFormat('PNG');
+        } else {
+            $imagick->setImageFormat('JPEG');
+            $imagick->setImageCompressionQuality(100);
+        }
+        $bytes = $imagick->getImageBlob();
+        $imagick->clear();
+        return $bytes;
+    }
 }

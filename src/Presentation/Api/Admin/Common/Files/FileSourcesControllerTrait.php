@@ -7,6 +7,8 @@ namespace DDD\Presentation\Api\Admin\Common\Files;
 use DDD\Domain\Common\Entities\Files\Sources\FileAudience;
 use DDD\Domain\Common\Entities\Files\Sources\FileFacts;
 use DDD\Domain\Common\Entities\Files\Sources\FileFlowTarget;
+use DDD\Domain\Common\Entities\Files\Sources\FileImagePreview;
+use DDD\Domain\Common\Entities\Files\Sources\FilePreviewVariant;
 use DDD\Domain\Common\Services\Files\FileFlowPolicyService;
 use DDD\Domain\Common\Services\Files\FileSourcesService;
 use DDD\Infrastructure\Exceptions\BadRequestException;
@@ -66,12 +68,15 @@ trait FileSourcesControllerTrait
     }
 
     /**
-     * The bytes of one file. `variant=THUMBNAIL` and `PREVIEW` answer a picture rendered by the server (upright,
-     * without metadata, at most 320 or 2048 pixels on its longest edge) and exist for pictures only; `ORIGINAL`
-     * (default) answers the stored bytes, a raster picture inline and anything else as an attachment.
+     * The bytes of one file. `variant=THUMBNAIL`, `TILE` and `PREVIEW` answer a picture of at most 320, 960 or 2048
+     * pixels on its longest edge: the source's ready picture when it keeps one
+     * ({@see \DDD\Domain\Common\Services\Files\ReadyImagePreviewFileSourceInterface}; also for a PDF or another
+     * document), else rendered by the server from a picture (upright, without metadata, within a byte cap: JPEG, a
+     * transparent picture PNG while small, else WebP). `ORIGINAL` (default) answers the stored bytes, a raster picture
+     * inline and anything else as an attachment.
      *
      * @throws ForbiddenException
-     * @throws BadRequestException When the source is not registered, the file is too large, or a rendered variant is asked of a file that is no picture
+     * @throws BadRequestException When the source is not registered, the file is too large, or a picture is asked of a file that is no picture and has none ready
      * @throws NotFoundException When there is no such file for the caller
      */
     #[Get('/{source}/{id}/content', requirements: FileSourceFileGetRequestDto::PATH_REQUIREMENTS)]
@@ -96,25 +101,24 @@ trait FileSourcesControllerTrait
                 $headers
             );
         }
-        if (!$fileFacts->isImage()) {
-            throw new BadRequestException(sprintf(
-                '%s is no picture: only variant=ORIGINAL exists for it.',
-                $fileReference->toString()
-            ));
+        $previewEdgePixels = $this->getFilePreviewVariantEdgePixels($requestDto->variant);
+        $fileImagePreview = $fileSourcesService->findReadyImagePreview($fileFacts, $requestDto->variant, $previewEdgePixels);
+        if ($fileImagePreview === null) {
+            if (!$fileFacts->isImage()) {
+                throw new BadRequestException(sprintf(
+                    '%s is no picture and has no picture of it ready: only variant=ORIGINAL exists for it.',
+                    $fileReference->toString()
+                ));
+            }
+            $fileImagePreview = $fileSourcesService->renderCompactImagePreview($fileReference, $previewEdgePixels);
         }
-        $fileImagePreview = $fileSourcesService->renderImagePreview(
-            $fileReference,
-            $requestDto->variant === FileSourceFileContentGetRequestDto::VARIANT_THUMBNAIL
-                ? $this->getFileThumbnailEdgePixels()
-                : $this->getFilePreviewEdgePixels()
-        );
         return new UntrustedContentResponseDto(
             $fileImagePreview->getContent(),
             $fileImagePreview->contentType,
-            pathinfo($fileFacts->name, PATHINFO_FILENAME) . ($fileImagePreview->contentType === 'image/png' ? '.png' : '.jpg'),
+            pathinfo($fileFacts->name, PATHINFO_FILENAME) . $this->getFileImagePreviewExtension($fileImagePreview->contentType),
             true,
             200,
-            $headers
+            $this->getFileImagePreviewHeaders($fileFacts, $fileImagePreview)
         );
     }
 
@@ -165,10 +169,65 @@ trait FileSourcesControllerTrait
         return 320;
     }
 
+    /** The longest edge of `variant=TILE` */
+    protected function getFileTileEdgePixels(): int
+    {
+        return FilePreviewVariant::TILE_EDGE_PIXELS;
+    }
+
     /** The longest edge of `variant=PREVIEW` */
     protected function getFilePreviewEdgePixels(): int
     {
         return FileSourcesService::PREVIEW_MAX_EDGE_PIXELS;
+    }
+
+    /** The longest edge of a picture variant (THUMBNAIL, TILE, PREVIEW), from the three hooks above */
+    protected function getFilePreviewVariantEdgePixels(string $previewVariant): int
+    {
+        return match ($previewVariant) {
+            FilePreviewVariant::THUMBNAIL => $this->getFileThumbnailEdgePixels(),
+            FilePreviewVariant::TILE => $this->getFileTileEdgePixels(),
+            default => $this->getFilePreviewEdgePixels(),
+        };
+    }
+
+    /**
+     * The longest a browser may keep a source's ready picture, in seconds (the source's own
+     * {@see FileImagePreview::$cacheMaxAgeSeconds} is capped by it). One day: the route's URL names the file, not its
+     * version, so a new version shows at the latest a day later in a browser that kept the old picture.
+     */
+    protected function getFileReadyPreviewMaxCacheSeconds(): int
+    {
+        return 86400;
+    }
+
+    /**
+     * The cache headers of a picture: a person's own file is not kept; a ready picture as long as its source says, at
+     * most {@see getFileReadyPreviewMaxCacheSeconds()}, with an ETag of its bytes; a rendered one like any file
+     * ({@see getFileContentCacheControl()}). Always private: never a shared cache.
+     *
+     * @return string[] Header values by name
+     */
+    protected function getFileImagePreviewHeaders(FileFacts $fileFacts, FileImagePreview $fileImagePreview): array
+    {
+        if ($fileFacts->audience === FileAudience::PERSONAL || !$fileImagePreview->isReadyInSource || $fileImagePreview->cacheMaxAgeSeconds === null) {
+            return ['Cache-Control' => $this->getFileContentCacheControl($fileFacts)];
+        }
+        return [
+            'Cache-Control' => sprintf('private, max-age=%d', min($fileImagePreview->cacheMaxAgeSeconds, $this->getFileReadyPreviewMaxCacheSeconds())),
+            'ETag' => '"' . substr(hash('sha256', $fileImagePreview->getContent()), 0, 32) . '"',
+        ];
+    }
+
+    /** The file name extension of a picture's content type */
+    protected function getFileImagePreviewExtension(string $contentType): string
+    {
+        return match ($contentType) {
+            'image/png' => '.png',
+            'image/webp' => '.webp',
+            'image/gif' => '.gif',
+            default => '.jpg',
+        };
     }
 
     /** A browser may keep a file for a short while, never a shared cache; a person's own file is not kept at all */

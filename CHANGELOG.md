@@ -2,6 +2,26 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- feat(files): a file source may answer pictures of its files itself. The optional extension
+  `ReadyImagePreviewFileSourceInterface` (`findReadyImagePreview($id, $previewVariant, $maxEdgePixels)`) returns the
+  store's ready picture (`FileImagePreview`, bytes only) or null; `FileSourcesService::findReadyImagePreview()` asks it
+  and measures type and size from the bytes (no inline raster picture, over `READY_PREVIEW_MAX_BYTES` or above 2048 px:
+  dropped with a warning, the picture rendered instead), `findOrRenderImagePreview()` falls back to the server's render.
+  The variants are `FilePreviewVariant` (`THUMBNAIL` 320 px, `TILE` 960 px, `PREVIEW` 2048 px). A source that does not
+  implement it is unchanged.
+- feat(files): the file route (`FileSourcesControllerTrait`) takes `variant=TILE` (960 px, hook
+  `getFileTileEdgePixels()`), serves the source's ready picture first (also for a PDF or another document that has one)
+  with `Cache-Control: private, max-age=<the source's, at most getFileReadyPreviewMaxCacheSeconds(), one day>` and an
+  `ETag`, and renders the others compactly: `FileSourcesService::renderCompactImagePreview()` /
+  `renderCompactImagePreviewOfContent()` keep the bytes within a cap per edge (`findCompactImagePreviewMaxBytes()`: 64 KB
+  at 320 px, 225 KB at 960 px, 1 MB at 2048 px) — JPEG without transparency, with transparency PNG only while small,
+  else WebP — and lower quality, then size until the picture fits. Before, a transparent picture came back as a PNG of
+  any size (4.7 MB for one preview). `renderImagePreview()` / `renderImagePreviewOfContent()` keep JPEG and PNG for
+  readers that need them (models). Nothing to do for an application; one that overrides the route's
+  `getFileContent()` adopts `findReadyImagePreview()` and `renderCompactImagePreview()` there.
+
 ## 4.5.0
 
 - feat(untrusted): `DocumentTextExtractionService` (`DDD\Infrastructure\Services`) reads the text of a foreign
