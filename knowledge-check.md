@@ -1,65 +1,53 @@
-# Knowledge check 4.7.0
+# Knowledge check 4.7.1
 
-Version: 4.7.0
-Since: v4.6.0
+Version: 4.7.1
+Since: v4.7.0
 
 ## Changelog entries
 
-- fix(untrusted): `RasterImageDecoder` no longer sets an ImageMagick time limit. On ImageMagick 6 (6.9.11, Debian / Ubuntu) an exceeded `time` resource does not throw: it exits the whole PHP process with code 1 (`time limit exceeded … GetImagePixelCache` on stderr) — a Messenger worker died, a PHP-FPM child would end mid-request with a 502 and no log entry. The limit was process-wide and counted from the first pixel access after it was set, not per decode, so a long-lived worker died on a tiny picture 30 s after its first decode. `applyResourceLimits()` now calls the new `RasterImageDecoder::liftTimeLimit()`: an unlimited time resource stays untouched, a finite one (`MAGICK_TIME_LIMIT`, `policy.xml`, other code) is raised to `TIME_LIMIT_LIFTED_SECONDS` (one year), which also restarts its clock. Decode time stays bounded by the pixel, area, memory and disk limits. `TIME_SECONDS` is deprecated and no longer applied. — `ddd-untrusted-input-specialist` › SKILL.md (helper table row "decode an image": no time limit, `liftTimeLimit()`, never `RESOURCETYPE_TIME`; section "The ImageMagick policy" › "No time limit in ImageMagick — ever": the IM6 exit, the process-wide clock, `liftTimeLimit()`, `TIME_LIMIT_LIFTED_SECONDS`, `TIME_SECONDS` deprecated, time bound by a process); docblocks of `RasterImageDecoder`
-- feat(untrusted): `app:untrusted-input:check-runtime` reports `imagemagick-time-limit`: UNSAFE (exit 1) when ImageMagick 6 keeps a time limit from `policy.xml`, SAFE without one or on ImageMagick 7 (which throws). `ImageMagickProbeAnswer` carries the child's `timeLimitSeconds` (optional). — `ddd-untrusted-input-specialist` › SKILL.md (Enforcement › Runtime check: `imagemagick-time-limit` UNSAFE; "No time limit" section: `IMAGEMAGICK_TIME_LIMIT_CHECK_NAME`, `$timeLimitSeconds`, `hasTimeLimitCeiling()`); `references/imagemagick-policy.md` (no `time` resource, the check); README › Untrusted input step 3 (exit 1 on an IM6 `time` limit); the command's own description
-- Host / operator: remove `<policy domain="resource" name="time" …/>` from the image's `policy.xml` (the template in the skill `ddd-untrusted-input-specialist` had `time` 60; Imagick cannot raise a policy ceiling, and on ImageMagick 6 one read longer than it ends the process) and do not set `MAGICK_TIME_LIMIT`. Until then the runtime check fails on ImageMagick 6 images. A hard time bound belongs to the process (`IsolatedProcess`, the worker's limits), never to ImageMagick. — `ddd-untrusted-input-specialist` › `references/imagemagick-policy.md` (template without `time`, "No `time` resource" bullet: remove the line, no `MAGICK_TIME_LIMIT`); CHANGELOG `**Host / operator:**` (rewritten in this pass: the exact line, its usual path `/etc/ImageMagick-6/policy.xml`, the env variable, the UNSAFE text and exit 1 in the image build, IM7 SAFE, no signature change)
+- fix(untrusted): every sandbox run gets an info file of its own (`<workingDirectory>.sandbox-info-<random>.json`, `IsolatedProcess::SANDBOX_INFO_FILE_INFIX`). The name was derived from the working directory alone, and a caller that keeps only `->process` never removed it, so the SECOND `IsolatedProcess::createSandboxed()` in one working directory (text, then OCR page by page) failed with "The sandbox info file cannot be created exclusively". The file is still created exclusively, now through `IsolatedProcess::createSandboxInfoFileAtPath()`. `IsolatedProcess::removeWorkingDirectory()` also removes the info files of its working directory (`IsolatedProcess::removeSandboxInfoFiles()`); `IsolatedSandboxProcess::removeSandboxInfoFile()` is unchanged. — `ddd-untrusted-input-specialist` › SKILL.md (bubblewrap sandbox section, info-file bullet: `createSandboxInfoFile()` / `createSandboxInfoFileAtPath()`, the per-run name with `SANDBOX_INFO_FILE_INFIX`, several runs in one working directory, `removeWorkingDirectory()` / `removeSandboxInfoFiles()`); docblocks of `IsolatedProcess`
+- test: `GuardedHttpFetchNetworkTest` stops the workers of its `php -S` server (PHP_CLI_SERVER_WORKERS) before the parent, also from a shutdown function; they outlived every run before. — none needed: test-suite hygiene, no behaviour of the package changes (the test's own docblock and the CHANGELOG describe it)
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `ImageMagickProbeAnswer::$timeLimitSeconds` | src/Infrastructure/Untrusted/ImageMagickProbeAnswer.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `ImageMagickProbeAnswer::hasTimeLimitCeiling()` | src/Infrastructure/Untrusted/ImageMagickProbeAnswer.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `RasterImageDecoder::TIME_LIMIT_LIFTED_SECONDS` | src/Infrastructure/Untrusted/RasterImageDecoder.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `RasterImageDecoder::liftTimeLimit()` | src/Infrastructure/Untrusted/RasterImageDecoder.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_TIME_LIMIT_CHECK_NAME` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `IsolatedProcess::SANDBOX_INFO_FILE_INFIX` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `IsolatedProcess::createSandboxInfoFileAtPath()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `IsolatedProcess::removeSandboxInfoFiles()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change. `git log v4.6.0..origin/main`: one commit, `59b60d77`
-  fix(untrusted) (`b0b39477` DocumentTextExtractionService is already in v4.6.0). Loaded `ddd-composer-update-version`
-  (Step 5a), `ddd-untrusted-input-specialist`, `ddd-skill-creator`; read the `## Unreleased` entries, the net diff
-  `v4.6.0..HEAD` (code, tests, skill, reference, README).
-- Verified against code: `applyResourceLimits()` no longer sets `RESOURCETYPE_TIME`, it calls `liftTimeLimit()`, which
-  leaves a resource at or above `PHP_INT_MAX` untouched and sets every finite one to `TIME_LIMIT_LIFTED_SECONDS`
-  (31 536 000); the probe child reads the time resource after `applyResourceLimits()`, so an environment limit is
-  lifted (SAFE) and only a `policy.xml` ceiling stays below one year (`hasTimeLimitCeiling()`); the check is UNSAFE
-  only for a major version below 7 (an unreadable version counts as 6), SAFE on 7, BROKEN without a valid answer or
-  without `timeLimitSeconds`; the result is memoized like the other ImageMagick probes and probed afresh by the
-  command. A record without `timeLimitSeconds` still parses (null); a non-numeric value refuses the record.
-- Signatures (`git diff v4.6.0 -- src`): only additions (2 public constants, 1 public static method, 1 public
-  property, 1 public method, 2 protected methods); no public or protected signature removed or changed.
-  `TIME_SECONDS` keeps type and value (deprecated); the value of `IMAGEMAGICK_PROBE_CHILD_CODE` changed (one more
-  record field), which only matters to a subclass that replaced the child code.
+- Checked by: a fresh session that did not build the change. `git log v4.7.0..HEAD`: `44747513` test (php -S
+  workers), `3359164d` fix(untrusted). Loaded `ddd-composer-update-version` (Step 5a); read the `## Unreleased`
+  entries, the net diff `v4.7.0..HEAD` (code, tests, skill, CHANGELOG), `ddd-standards` and its references.
+- Verified against code: `createSandboxInfoFile()` builds `<workingDirectory>` + `SANDBOX_INFO_FILE_INFIX` + 16 hex
+  characters (`random_bytes(8)`) + `.json` and creates it through `createSandboxInfoFileAtPath()` (`fopen` mode `x`,
+  0600; the exception text is unchanged); `removeSandboxInfoFiles()` globs that pattern beside the working directory and
+  unlinks files and links (never follows them); `removeWorkingDirectory()` calls it first, also when the directory is
+  gone already; the probe's own fixed-name cleanup was dropped in favour of it. The callers in Core that remove their
+  working directory (`DocumentTextExtractionService`) need no change.
+- Signatures (`git diff v4.7.0 -- src`): only additions (1 public constant, 2 public static methods); no public or
+  protected signature removed or changed. `IsolatedSandboxProcess::removeSandboxInfoFile()` and `$sandboxInfoPath`
+  are unchanged, so callers that remove the file per run (e.g. a module's converter service) keep working.
 - Skills new or updated, their `description` triggers: no new skill. `ddd-untrusted-input-specialist` body updated by
-  the change. Its description did not surface the new knowledge: a routing test with the listing alone sent "a
-  worker exits with time limit exceeded GetImagePixelCache" to `ddd-message-handler-specialist` first. This pass added
-  "ImageMagick policy.xml (no time limit)" and the trigger "a worker or PHP-FPM exits on an image with time limit
-  exceeded", and dropped parenthesised details already covered by the triggers (no env proxy, read-only root,
-  PDF/Office text, page as markdown, nosniff/CSP, text cells): 1,021 characters (limit 1,024), no hash character,
-  strict YAML parse OK. The re-test routed all three questions to it first. Body 588 lines (over the 500-line budget
-  before this release, not grown past it by this pass; a split into references is a follow-up).
-- References and READMEs updated: by the change — `references/imagemagick-policy.md` (template without `time`, the
-  bullet), README › Untrusted input step 3; by this pass — CHANGELOG `**Host / operator:**` (exact line, path,
-  `MAGICK_TIME_LIMIT`, the UNSAFE message and exit 1 in the image build, IM7, no signature change).
-- Stale knowledge removed: searched skills, references, README, docblocks and config for `TIME_SECONDS`,
-  `RESOURCETYPE_TIME`, `name="time"`, `MAGICK_TIME_LIMIT`: no text still recommends a time resource or `TIME_SECONDS`
-  (the only mentions are the deprecation and the "remove it" notes). Older CHANGELOG entries describe their release
-  and stay. Packages that ship their own `policy.xml` are outside Core: ddd-clouddrive-server's
-  `docker/imagemagick-policy.xml` still has `<policy domain="resource" name="time" value="60"/>` (line 13) on
-  ImageMagick 6 (`/etc/ImageMagick-6/policy.xml`) and runs `app:untrusted-input:check-runtime` in its image build —
-  its build turns red when it moves to this release until that line goes (reported to the maintainer, not changed
-  here). ddd-agent-sandbox's runner image uses Debian's ImageMagick 7 policy with appended coder denies and no `time`
-  line in the repository; it runs no PHP check.
-- Standards (`ddd-standards`): no token, signed link, secret, setting or env variable added; the change removes a
-  reliance on `MAGICK_TIME_LIMIT`.
-- Server messages: `bin/ddd-server-messages build --check`: 42 server messages, 0 problems (no new exception
-  text; the new check details are runtime check output, not exceptions).
+  the change. Its description already names `IsolatedProcess (bubblewrap sandbox, gVisor)`, "reading a document's
+  text", "PDF" and "running a converter", which route the failure (OCR of a scanned PDF, a second sandbox run) to it;
+  the description stays as is (1,021 characters, limit 1,024).
+- References and READMEs updated: none needed. README › Untrusted input names `IsolatedProcess` only as a helper;
+  `references/sandbox-under-gvisor.md` mentions "the info file" without a name or a count, which still holds.
+- Stale knowledge removed: searched skills, references, README, docblocks, config and tests for `.sandbox-info.json`,
+  `sandbox-info` and "info file" wording: the fixed name is gone everywhere (the only hits are the new per-run pattern in
+  the CHANGELOG entry and the `IsolatedProcess` docblock); "a file beside the working directory" (SKILL.md) and "written
+  next to it" (`createSandboxed()` docblock) still hold. Older CHANGELOG entries describe their release and stay.
+  Packages that link here: the cloud drive server module calls `removeSandboxInfoFile()` per run and never builds the
+  name itself; nothing stale there.
+- Standards (`ddd-standards`): no token, signed link, HMAC, secret, setting or env variable added; the random part of
+  the file name is `random_bytes()`, a name, not a credential.
+- Server messages: `bin/ddd-server-messages build --check`: 42 server messages, 0 problems (the exception text is
+  unchanged).
+- Gate: `bin/ddd-knowledge-check release` with `composer.json` at 4.7.1: 3 new symbols, 3 named, 0 not named; 1577
+  symbols and 45 links checked, 0 findings; OK.
 
 ## Trigger questions
 
@@ -67,7 +55,5 @@ A session given only the skill descriptions; the skill it picked:
 
 | Question | Picked | Expected |
 |---|---|---|
-| Our Messenger worker exits with code 1 and stderr says "time limit exceeded `GetImagePixelCache'" after an image upload; no exception is logged. | before this pass: ddd-message-handler-specialist (+ ddd-untrusted-input-specialist); after the description fix: ddd-untrusted-input-specialist (+ ddd-message-handler-specialist) | ddd-untrusted-input-specialist |
-| After upgrading, our image build fails: `app:untrusted-input:check-runtime` reports `imagemagick-time-limit` UNSAFE. What do I change? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
-| Should I set `Imagick::setResourceLimit(RESOURCETYPE_TIME)` to bound how long decoding an upload may take? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
-| PHP-FPM answers 502 with nothing logged for some uploaded pictures; the host runs ImageMagick 6 with our policy.xml. | ddd-untrusted-input-specialist (+ ddd-issues-log-specialist) | ddd-untrusted-input-specialist |
+| OCR of scanned PDFs fails on the second page with "The sandbox info file cannot be created exclusively"; the text pass of the same file worked. | ddd-untrusted-input-specialist (+ ddd-service-specialist) | ddd-untrusted-input-specialist |
+| Can I run two `IsolatedProcess::createSandboxed()` calls in the same working directory, and who removes the info files afterwards? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
