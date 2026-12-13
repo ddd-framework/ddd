@@ -24,7 +24,8 @@ class DocumentTextExtractionServiceTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->memoryAtStart = memory_get_peak_usage();
+        memory_reset_peak_usage();
+        $this->memoryAtStart = memory_get_usage();
     }
 
     public function testAPdfIsReadPageByPage(): void
@@ -232,6 +233,114 @@ class DocumentTextExtractionServiceTest extends TestCase
         } finally {
             IsolatedProcess::removeWorkingDirectory($workingDirectory);
         }
+    }
+
+    public function testOpenDocumentSheetsPastThePageCapAreCountedNotExtracted(): void
+    {
+        $documentTextExtractionService = new DocumentTextExtractionServiceDouble();
+        $documentTextExtractionService->settingsByName = ['maxExtractedPages' => 3];
+
+        $documentText = $documentTextExtractionService->extractDocumentText(DocumentTextFixtures::buildOdsWithManyFullSheets(600), 'Many.ods');
+
+        self::assertNull($documentText->failureReason);
+        self::assertSame(600, $documentText->totalPageCount);
+        self::assertSame(3, $documentText->countExtractedPages());
+        self::assertSame(['Sheet1', 'Sheet2', 'Sheet3'], $documentText->pageNames);
+        self::assertLessThan(32 * 1024 * 1024, memory_get_peak_usage() - $this->memoryAtStart, 'sheets past the cap are never built');
+    }
+
+    public function testAWordDocumentStopsAtTheDocumentBudgetAndCountsTheRest(): void
+    {
+        $documentTextExtractionService = new SmallBudgetDocumentTextExtractionServiceDouble();
+        $paragraphs = [];
+        for ($paragraphNumber = 1; $paragraphNumber <= 200; $paragraphNumber++) {
+            $paragraphs[] = str_pad("Paragraph {$paragraphNumber} ", 100, 'w');
+        }
+
+        $documentText = $documentTextExtractionService->extractDocumentText(DocumentTextFixtures::buildDocx($paragraphs), 'Long.docx');
+
+        self::assertLessThanOrEqual(1_000 + 20, mb_strlen(implode("\n", $documentText->pageTexts)));
+        self::assertStringContainsString('Paragraph 1 ', $documentText->pageTexts[0]);
+        self::assertGreaterThanOrEqual(7, $documentText->totalPageCount, 'the paragraphs past the budget are still counted');
+    }
+
+    public function testNestedTextElementsAreReadOnce(): void
+    {
+        $documentTextExtractionService = new DocumentTextExtractionServiceDouble();
+
+        $workbook = $documentTextExtractionService->extractDocumentText(
+            DocumentTextFixtures::buildXlsxFromXml('<si><t>ab<t>cd</t></t></si>', '<row r="1"><c r="A1" t="s"><v>0</v></c></row>'),
+            'Nested.xlsx'
+        );
+        $presentation = $documentTextExtractionService->extractDocumentText(
+            DocumentTextFixtures::buildPptxFromSlideXml('<a:p><a:r><a:t>one<a:t>two</a:t></a:t></a:r></a:p>'),
+            'Nested.pptx'
+        );
+
+        self::assertSame("1\tabcd", $workbook->pageTexts[0]);
+        self::assertSame('onetwo', $presentation->pageTexts[0]);
+    }
+
+    public function testSharedStringsPastTheirBudgetReadAsEmpty(): void
+    {
+        $documentTextExtractionService = new SmallBudgetDocumentTextExtractionServiceDouble();
+        $sharedStringItemsXml = '';
+        for ($stringIndex = 0; $stringIndex < 100; $stringIndex++) {
+            $sharedStringItemsXml .= '<si><t>' . str_pad("String{$stringIndex}", 50, 's') . '</t></si>';
+        }
+
+        $documentText = $documentTextExtractionService->extractDocumentText(
+            DocumentTextFixtures::buildXlsxFromXml($sharedStringItemsXml, '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>99</v></c></row>'),
+            'Strings.xlsx'
+        );
+
+        self::assertStringStartsWith("1\tString0", $documentText->pageTexts[0]);
+        self::assertStringNotContainsString('String99', $documentText->pageTexts[0]);
+    }
+
+    public function testThePageCapCountsCharactersNotBytes(): void
+    {
+        $documentTextExtractionService = new SmallPageDocumentTextExtractionServiceDouble();
+        $umlautText = str_repeat('ä', 80);
+
+        $documentText = $documentTextExtractionService->extractDocumentText(
+            DocumentTextFixtures::buildXlsxFromXml('', '<row r="1"><c r="A1" t="inlineStr"><is><t>' . $umlautText . '</t></is></c></row>'),
+            'Umlauts.xlsx'
+        );
+
+        self::assertSame("1\t" . $umlautText, $documentText->pageTexts[0], '82 characters fit a page of 100 characters (164 bytes)');
+    }
+
+    public function testTheErrorOutputOfAProcessIsReadAndDiscarded(): void
+    {
+        $documentTextExtractionService = new DocumentTextExtractionServiceDouble();
+        $workingDirectory = IsolatedProcess::createWorkingDirectory('document-text-test');
+        try {
+            $noisyProcess = IsolatedProcess::create(PHP_BINARY, ['-r', 'fwrite(STDERR, str_repeat("e", 20000000)); echo "done";'], $workingDirectory, 30);
+
+            $output = $documentTextExtractionService->readProcessOutputUpToForTest($noisyProcess, 1_000);
+
+            self::assertSame('done', $output);
+            self::assertSame('', $noisyProcess->getErrorOutput(), 'no error output is kept in a buffer or a temporary file');
+            self::assertLessThan(8 * 1024 * 1024, memory_get_peak_usage() - $this->memoryAtStart);
+        } finally {
+            IsolatedProcess::removeWorkingDirectory($workingDirectory);
+        }
+    }
+
+    public function testAToolThatTimesOutOrCannotStartIsAFailureReason(): void
+    {
+        $timingOutService = new FailingToolDocumentTextExtractionServiceDouble();
+        $notStartingService = new FailingToolDocumentTextExtractionServiceDouble();
+        $notStartingService->toolCommand = ['/nonexistent/document-tool'];
+
+        $timedOutDocument = $timingOutService->extractDocumentText("%PDF-1.4\n%%EOF\n", 'Slow.pdf');
+        $notStartedDocument = $notStartingService->extractDocumentText("%PDF-1.4\n%%EOF\n", 'Missing.pdf');
+
+        self::assertSame(DocumentText::KIND_PDF, $timedOutDocument->documentKind);
+        self::assertStringContainsString('timed out', (string)$timedOutDocument->failureReason);
+        self::assertNotNull($notStartedDocument->failureReason);
+        self::assertFalse($notStartedDocument->hasText());
     }
 
     public function testADocumentOverTheByteCapIsNotRead(): void

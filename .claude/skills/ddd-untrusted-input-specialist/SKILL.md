@@ -58,30 +58,40 @@ dimensions).
 `extractDocumentText(string $bytes, string $fileName = '', ?string $contentType = null, ?DocumentTextExtractionSettings
 $settings = null): DocumentText` (container service) reads a foreign document page by page; it never throws for the
 document: an unreadable one comes back with `DocumentText::$failureReason` (too large, legacy Office, a plain ZIP, a
-damaged or hostile file, poppler or PHP ext-zip missing). `extractDocumentTextOfFileContent(FileContent)` takes a file of a file source
-(`ddd-files-specialist`).
+damaged or hostile file, poppler or PHP ext-zip missing, a tool that timed out, could not start or was ended by a
+signal). `extractDocumentTextOfFileContent(FileContent)` takes a file of a file source (`ddd-files-specialist`).
 
 - **Kind from the bytes:** `%PDF-` (`isPdf()`), `PK\x03\x04` (OOXML by `word/document.xml`, `xl/workbook.xml`,
   `ppt/presentation.xml`; OpenDocument by `mimetype` + `content.xml`), OLE (refused: legacy Office), else plain text
   only when the bytes are valid UTF-8 without NUL AND the extension (`textFileExtensions`) or a `text/*` type says
   text. Name and type never pick another kind.
 - **PDF:** poppler `pdfinfo` / `pdftotext` as `IsolatedProcess` (time limit `PROCESS_TIMEOUT_SECONDS`, `prlimit`
-  address-space cap where installed; not the bubblewrap sandbox); the `pdftotext` output is read while it runs, at most
-  `DocumentTextExtractionService::MAX_PDF_TEXT_BYTES` (the process is stopped there: compressed text cannot fill the
-  memory). A text layer under `MIN_TEXT_LAYER_CHARACTERS` is read by `pdftoppm` + `tesseract` (`ocr`, `maxOcrPages`,
+  address-space cap where installed; not the bubblewrap sandbox). Both output streams are read while the tool runs:
+  standard output up to `DocumentTextExtractionService::MAX_PDF_TEXT_BYTES` (`pdftotext`) or
+  `DocumentTextExtractionService::MAX_TOOL_OUTPUT_BYTES` (`pdfinfo`, `pdftoppm`, `tesseract`), the process stopped
+  there; the error output is discarded as it comes (nothing is buffered, nothing spills into a temporary file). A
+  Symfony process exception (timeout, start failure, signal) becomes the failure reason; an OCR page that fails reads
+  as empty. A text layer under `MIN_TEXT_LAYER_CHARACTERS` is read by `pdftoppm` + `tesseract` (`ocr`, `maxOcrPages`,
   `ocrLanguages` → `buildOcrArguments()`). Every other kind is pure PHP.
 - **Office / ODF:** the ZIP is checked by `ArchiveInspector::inspectZip()` with `MAX_ARCHIVE_ENTRIES`,
   `MAX_ARCHIVE_UNCOMPRESSED_BYTES`, `MAX_ARCHIVE_COMPRESSION_RATIO` (a bomb is refused before an entry is read), each
-  XML part read with `readEntry()` up to `MAX_XML_PART_BYTES` and parsed by `SafeXml` (a DOCTYPE, an entity: refused);
-  macros (`vbaProject.bin`) are never read; external relationships are skipped. Sheets and slides: each part read once
-  (a second reference to it is an empty page), the first `maxExtractedPages` only, together at most
-  `DocumentTextExtractionService::MAX_TOTAL_PAGE_PART_BYTES` (later pages stay empty) — a few kilobytes naming one
-  sheet thousands of times cannot make it be parsed thousands of times. The XML is a DOM: a part of
-  `MAX_XML_PART_BYTES` can take over a gigabyte of native (libxml) memory outside PHP's `memory_limit`.
+  XML part read with `readEntry()` up to `MAX_XML_PART_BYTES` and streamed through `SafeXml::createReader()` (a DOCTYPE,
+  an entity: refused; no document tree, so a 49 MB part stays under 200 MB of process memory); every text node is read
+  once (nested `t` or paragraph elements never repeat text); macros (`vbaProject.bin`) are never read; external
+  relationships are skipped. Sheets and slides: each part read once (a second reference to it is an empty page), the
+  first `maxExtractedPages` only (the rest counted), together at most
+  `DocumentTextExtractionService::MAX_TOTAL_PAGE_PART_BYTES` (later pages stay empty); OpenDocument sheets and slides
+  past `maxExtractedPages` are counted in the same stream, never built. Shared strings: at most
+  `DocumentTextExtractionService::MAX_SHARED_STRINGS` strings and
+  `DocumentTextExtractionService::MAX_SHARED_STRINGS_CHARACTERS` characters (later ones read as empty).
 - **Caps:** `maxDocumentBytes` (larger: unread, failure reason), `maxExtractedPages` (`totalPageCount` still counts
-  all), `MAX_PAGE_CHARACTERS` per page (held while a row is built: one cell or shared string repeated over columns and
-  rows cannot grow a row past it), `MAX_SHEET_COLUMNS` per row, `MAX_ODF_REPEAT` per repeated row or cell; text
-  without pages of its own is cut into pages of `DocumentText::FLOW_PAGE_CHARACTERS`.
+  all), `DocumentTextExtractionService::MAX_DOCUMENT_CHARACTERS` kept for the whole document (a
+  `DocumentTextOutputBudget`, charged as text is collected: `DocumentTextOutputBudget::takeText()`,
+  `DocumentTextOutputBudget::$remainingCharacters`, `DocumentTextOutputBudget::$isExhausted`; Word, OpenDocument text
+  and plain text keep one flow page more than `maxExtractedPages` and count the rest), `MAX_PAGE_CHARACTERS` per page
+  in characters, not bytes (held while a row is built: one cell or shared string repeated over columns and rows cannot
+  grow a row past it), `MAX_SHEET_COLUMNS` per row, `MAX_ODF_REPEAT` per repeated row or cell; text without pages of
+  its own is cut into pages of `DocumentText::FLOW_PAGE_CHARACTERS`.
 - **Result:** `DocumentText` (`sha256`, `documentKind` `KIND_PDF` / `KIND_WORD` / `KIND_SPREADSHEET` /
   `KIND_PRESENTATION` / `KIND_TEXT` / `KIND_UNSUPPORTED`, `pageWord` page / sheet / slide, `pageTexts`, `pageNames`,
   `totalPageCount`, `readByOcr`, `failureReason`; `hasText()`, `countExtractedPages()`, `getShortDocumentId()`,
@@ -92,8 +102,8 @@ damaged or hostile file, poppler or PHP ext-zip missing). `extractDocumentTextOf
   25 MB, `maxExtractedPages` 500, `ocr`, `ocrLanguages`, `maxOcrPages` 50, `textFileExtensions`, `cacheGroup`,
   `cacheTtlSeconds` 86400 (0 = not cached). The text is cached by the sha256 of the bytes; a cache outage only costs the
   extraction.
-- **Seams:** every step is a protected method (`extractWordText()`, `readSheetText()`, …); tests override
-  `readSetting()` and `resolveCacheGroup()`.
+- **Seams:** every step is a protected method (`extractWordText()`, `readSheetText()`, `walkXmlPart()`, …); tests
+  override `readSetting()`, `resolveCacheGroup()` and `createToolProcess()` (the poppler / tesseract process).
 
 ### Foreign URLs (`GuardedHttpFetchService`)
 

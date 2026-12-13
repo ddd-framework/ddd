@@ -153,6 +153,49 @@ class DocumentTextFixtures
         ]);
     }
 
+    /**
+     * A workbook of one sheet from raw XML: the `si` elements of the shared strings and the rows of the sheet.
+     */
+    public static function buildXlsxFromXml(string $sharedStringItemsXml, string $rowsXml): string
+    {
+        $namespaces = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+        return static::buildZip([
+            'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook ' . $namespaces . '><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>',
+            'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+            'xl/sharedStrings.xml' => '<?xml version="1.0" encoding="UTF-8"?><sst ' . $namespaces . '>' . $sharedStringItemsXml . '</sst>',
+            'xl/worksheets/sheet1.xml' => '<?xml version="1.0" encoding="UTF-8"?><worksheet ' . $namespaces . '><sheetData>' . $rowsXml . '</sheetData></worksheet>',
+        ]);
+    }
+
+    /** A presentation of one slide whose shape tree is `$shapeTreeXml` (DrawingML prefix `a`). */
+    public static function buildPptxFromSlideXml(string $shapeTreeXml): string
+    {
+        return static::buildZip([
+            'ppt/presentation.xml' => '<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>',
+            'ppt/_rels/presentation.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>',
+            'ppt/slides/slide1.xml' => '<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>' . $shapeTreeXml . '</p:spTree></p:cSld></p:sld>',
+        ]);
+    }
+
+    /**
+     * An OpenDocument spreadsheet of `$sheetCount` sheets, each a row repeated 100 times of 200 cells with a text of
+     * its own: every sheet alone fills a page; a random padding entry keeps the archive under the ratio cap.
+     */
+    public static function buildOdsWithManyFullSheets(int $sheetCount): string
+    {
+        $tablesXml = '';
+        for ($sheetIndex = 0; $sheetIndex < $sheetCount; $sheetIndex++) {
+            $tablesXml .= '<table:table table:name="Sheet' . ($sheetIndex + 1) . '"><table:table-row table:number-rows-repeated="100"><table:table-cell table:number-columns-repeated="200"><text:p>'
+                . bin2hex(random_bytes(6)) . '</text:p></table:table-cell></table:table-row></table:table>';
+        }
+        return static::buildZip([
+            'mimetype' => 'application/vnd.oasis.opendocument.spreadsheet',
+            'content.xml' => '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:spreadsheet>'
+                . $tablesXml . '</office:spreadsheet></office:body></office:document-content>',
+            'Pictures/padding.bin' => random_bytes(200_000),
+        ]);
+    }
+
     /** A Word file whose document part declares an external entity (XXE): the parser must refuse it. */
     public static function buildDocxWithExternalEntity(): string
     {

@@ -17,8 +17,19 @@ Notes on what applications must do after an upgrade. Every release is described 
   now an empty page), only the first `maxExtractedPages` are read and together at most
   `DocumentTextExtractionService::MAX_TOTAL_PAGE_PART_BYTES` (200 MB); a row stops at `MAX_PAGE_CHARACTERS` while it is
   built (one shared string or OpenDocument cell repeated over columns and rows: a 150 KB `.ods` exhausted 1 GB);
-  `pdftotext` output is read up to `DocumentTextExtractionService::MAX_PDF_TEXT_BYTES` (100 MB) and the process
+  `pdftotext` output is read up to `DocumentTextExtractionService::MAX_PDF_TEXT_BYTES` (64 MB) and the process
   stopped there.
+- fix(untrusted): `DocumentTextExtractionService` streams every Office and OpenDocument XML part
+  (`SafeXml::createReader()`, no document tree: a 49 MB sheet part fell from 1.6 GB to under 200 MB of process
+  memory) and reads each text node once (nested `t` elements counted text twice); a `DocumentTextOutputBudget` of
+  `DocumentTextExtractionService::MAX_DOCUMENT_CHARACTERS` (20 million) stops collection across the whole document,
+  shared strings stop at `DocumentTextExtractionService::MAX_SHARED_STRINGS` /
+  `DocumentTextExtractionService::MAX_SHARED_STRINGS_CHARACTERS`; OpenDocument sheets and slides past
+  `maxExtractedPages` are counted, never built; `MAX_PAGE_CHARACTERS` counts characters again (a byte cut kept half a
+  page of multibyte text); the error output of poppler and tesseract is discarded as it is read (it was buffered
+  whole, spilling into a temporary file) and their standard output capped at
+  `DocumentTextExtractionService::MAX_TOOL_OUTPUT_BYTES`; a Symfony process exception (timeout, start failure, signal)
+  is a failure reason instead of escaping.
 
 **Host / operator:**
 
@@ -31,8 +42,8 @@ Notes on what applications must do after an upgrade. Every release is described 
   apply): `maxDocumentBytes` (25 MB), `maxExtractedPages` (500), `ocr` (true), `ocrLanguages` ([] = English),
   `maxOcrPages` (50), `textFileExtensions`, `cacheGroup` (null = default group), `cacheTtlSeconds` (86 400; 0 = not
   cached). No env variable. The extracted text is cached by the sha256 of the bytes in that cache group.
-- The XML of an Office file is parsed as a DOM: a large sheet takes native (libxml) memory outside PHP's
-  `memory_limit` — a worker that reads foreign workbooks needs headroom (about 1.5 GB for a 50 MB sheet part).
+- The XML of an Office file is streamed (no document tree): a worker reading a 50 MB sheet part stays under about
+  200 MB of process memory; the kept text is at most 20 million characters per document.
 - No breaking change: new classes only; nothing changes for an application that does not call the service.
 
 ## 4.4.0
