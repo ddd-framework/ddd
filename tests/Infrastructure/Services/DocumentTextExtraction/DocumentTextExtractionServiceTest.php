@@ -9,6 +9,7 @@ use DDD\Domain\Common\Entities\Files\Sources\FileFacts;
 use DDD\Infrastructure\Services\DocumentTextExtractionService;
 use DDD\Infrastructure\Untrusted\DocumentText;
 use DDD\Infrastructure\Untrusted\DocumentTextExtractionSettings;
+use DDD\Infrastructure\Untrusted\IsolatedProcess;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\ExecutableFinder;
 
@@ -19,6 +20,13 @@ use Symfony\Component\Process\ExecutableFinder;
  */
 class DocumentTextExtractionServiceTest extends TestCase
 {
+    protected int $memoryAtStart = 0;
+
+    protected function setUp(): void
+    {
+        $this->memoryAtStart = memory_get_peak_usage();
+    }
+
     public function testAPdfIsReadPageByPage(): void
     {
         $this->skipWithoutPoppler();
@@ -164,6 +172,66 @@ class DocumentTextExtractionServiceTest extends TestCase
         self::assertLessThan(200_000, strlen($zipBombBytes));
         self::assertFalse($documentText->hasText());
         self::assertStringContainsString('compressed beyond the allowed ratio', (string)$documentText->failureReason);
+    }
+
+    public function testASheetNamedManyTimesIsReadOnceAndOnlyUpToThePageCap(): void
+    {
+        $documentTextExtractionService = new DocumentTextExtractionServiceDouble();
+        $documentTextExtractionService->settingsByName = ['maxExtractedPages' => 50];
+
+        $documentText = $documentTextExtractionService->extractDocumentText(
+            DocumentTextFixtures::buildXlsxWithRepeatedSheetAndSharedString(5_000, 'Shared value', 3, 2),
+            'Repeated.xlsx'
+        );
+
+        self::assertSame(5_000, $documentText->totalPageCount);
+        self::assertSame(50, $documentText->countExtractedPages());
+        self::assertCount(50, $documentText->pageNames);
+        self::assertSame("1\tShared value\tShared value\n2\tShared value\tShared value\n3\tShared value\tShared value", $documentText->pageTexts[0]);
+        self::assertSame('', $documentText->pageTexts[1], 'a second reference to the same sheet part is not parsed again');
+    }
+
+    public function testASharedStringRepeatedOverColumnsAndRowsStaysWithinThePageCap(): void
+    {
+        $documentTextExtractionService = new SmallPageDocumentTextExtractionServiceDouble();
+
+        $documentText = $documentTextExtractionService->extractDocumentText(
+            DocumentTextFixtures::buildXlsxWithRepeatedSheetAndSharedString(1, bin2hex(random_bytes(2_500)), 200, 200),
+            'Wide.xlsx'
+        );
+
+        self::assertSame(1, $documentText->countExtractedPages());
+        self::assertSame(100, mb_strlen($documentText->pageTexts[0]));
+    }
+
+    public function testARepeatedLargeOpenDocumentCellStaysWithinThePageCap(): void
+    {
+        $documentTextExtractionService = new DocumentTextExtractionServiceDouble();
+
+        $documentText = $documentTextExtractionService->extractDocumentText(DocumentTextFixtures::buildOdsWithRepeatedLargeCell(bin2hex(random_bytes(50_000))), 'Wide.ods');
+
+        self::assertSame(DocumentText::KIND_SPREADSHEET, $documentText->documentKind);
+        self::assertLessThanOrEqual(DocumentTextExtractionService::MAX_PAGE_CHARACTERS, mb_strlen($documentText->pageTexts[0]));
+        self::assertLessThan(64 * 1024 * 1024, memory_get_peak_usage() - $this->memoryAtStart);
+    }
+
+    public function testTheOutputOfAProcessIsReadOnlyUpToTheCap(): void
+    {
+        if ((new ExecutableFinder())->find('yes') === null) {
+            self::markTestSkipped('yes is not installed');
+        }
+        $documentTextExtractionService = new DocumentTextExtractionServiceDouble();
+        $workingDirectory = IsolatedProcess::createWorkingDirectory('document-text-test');
+        try {
+            $endlessProcess = IsolatedProcess::create('yes', ['page text'], $workingDirectory, 10);
+
+            $output = $documentTextExtractionService->readProcessOutputUpToForTest($endlessProcess, 1_000_000);
+
+            self::assertSame(1_000_000, strlen((string)$output));
+            self::assertFalse($endlessProcess->isRunning());
+        } finally {
+            IsolatedProcess::removeWorkingDirectory($workingDirectory);
+        }
     }
 
     public function testADocumentOverTheByteCapIsNotRead(): void

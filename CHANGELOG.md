@@ -12,6 +12,28 @@ Notes on what applications must do after an upgrade. Every release is described 
   result `DocumentText` (`renderPagesForModel()` → `DocumentTextPagesRead`); settings `Common.DocumentTextExtraction`
   (`DocumentTextExtractionSettings`; `cacheTtlSeconds` 0 = not cached). Moved from ddd-agents, so a package without
   ddd-agents reads document text; nothing to do for an application.
+- fix(untrusted): `DocumentTextExtractionService` holds its caps against amplification inside a small file: each sheet
+  or slide part is read once (a workbook naming one sheet 9 000 times took 1.4 GB from 45 KB; a second reference is
+  now an empty page), only the first `maxExtractedPages` are read and together at most
+  `DocumentTextExtractionService::MAX_TOTAL_PAGE_PART_BYTES` (200 MB); a row stops at `MAX_PAGE_CHARACTERS` while it is
+  built (one shared string or OpenDocument cell repeated over columns and rows: a 150 KB `.ods` exhausted 1 GB);
+  `pdftotext` output is read up to `DocumentTextExtractionService::MAX_PDF_TEXT_BYTES` (100 MB) and the process
+  stopped there.
+
+**Host / operator:**
+
+- PDF text needs poppler-utils (`pdftotext`, `pdfinfo`; `pdftoppm` for OCR) and OCR `tesseract` (plus its language
+  packs for `ocrLanguages`, e.g. `tesseract-ocr-deu`); without them a PDF comes back with a failure reason and every
+  other kind is still read in PHP (`ext-dom`; Office and OpenDocument also need `ext-zip`, which Core does not require:
+  without it they come back with a failure reason). `prlimit` (util-linux) caps the processes' memory where installed.
+  Nothing runs Ghostscript or LibreOffice.
+- New settings `Common.DocumentTextExtraction` (`config/app/Common/DocumentTextExtraction.php`, per key, stage files
+  apply): `maxDocumentBytes` (25 MB), `maxExtractedPages` (500), `ocr` (true), `ocrLanguages` ([] = English),
+  `maxOcrPages` (50), `textFileExtensions`, `cacheGroup` (null = default group), `cacheTtlSeconds` (86 400; 0 = not
+  cached). No env variable. The extracted text is cached by the sha256 of the bytes in that cache group.
+- The XML of an Office file is parsed as a DOM: a large sheet takes native (libxml) memory outside PHP's
+  `memory_limit` — a worker that reads foreign workbooks needs headroom (about 1.5 GB for a 50 MB sheet part).
+- No breaking change: new classes only; nothing changes for an application that does not call the service.
 
 ## 4.4.0
 

@@ -1,6 +1,6 @@
 ---
 name: ddd-untrusted-input-specialist
-description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and the Untrusted helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, no proxy, batch), HtmlMarkdownConverter (web page as markdown), SafeXml, ContainedPath, IsolatedProcess (bubblewrap sandbox, gVisor), ArchiveInspector, UntrustedContentResponseDto (nosniff, CSP), ExcelDocument text cells, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer, DocumentTextExtractionService (document text); the sink scan and allowlist, the ImageMagick policy.xml and app:untrusted-input:check-runtime. Use when handling an upload or image, fetching a user URL or several at once, turning a fetched page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, reading a document's text, rendering SVG to PNG, running a converter, writing an Excel export, showing or creating a file name, the sink scan fails, or Ghostscript is found."
+description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, no env proxy, batch), HtmlMarkdownConverter (page as markdown), SafeXml, ContainedPath, IsolatedProcess (bubblewrap sandbox, read-only root, gVisor), ArchiveInspector, DocumentTextExtractionService (PDF/Office text), UntrustedContentResponseDto (nosniff, CSP), ExcelDocument text cells, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer; the sink scan UntrustedSinkScanTestCase and allowlist, ImageMagick policy.xml, app:untrusted-input:check-runtime. Use when handling an upload or image, fetching user URLs, turning a fetched page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, reading a document's text, rendering SVG to PNG, running a converter, an Excel export, showing or creating a file name, sink scan fails, or Ghostscript is found."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -58,21 +58,29 @@ dimensions).
 `extractDocumentText(string $bytes, string $fileName = '', ?string $contentType = null, ?DocumentTextExtractionSettings
 $settings = null): DocumentText` (container service) reads a foreign document page by page; it never throws for the
 document: an unreadable one comes back with `DocumentText::$failureReason` (too large, legacy Office, a plain ZIP, a
-damaged or hostile file, poppler missing). `extractDocumentTextOfFileContent(FileContent)` takes a file of a file source
+damaged or hostile file, poppler or PHP ext-zip missing). `extractDocumentTextOfFileContent(FileContent)` takes a file of a file source
 (`ddd-files-specialist`).
 
 - **Kind from the bytes:** `%PDF-` (`isPdf()`), `PK\x03\x04` (OOXML by `word/document.xml`, `xl/workbook.xml`,
   `ppt/presentation.xml`; OpenDocument by `mimetype` + `content.xml`), OLE (refused: legacy Office), else plain text
   only when the bytes are valid UTF-8 without NUL AND the extension (`textFileExtensions`) or a `text/*` type says
   text. Name and type never pick another kind.
-- **PDF:** poppler `pdfinfo` / `pdftotext` as `IsolatedProcess`; a text layer under `MIN_TEXT_LAYER_CHARACTERS` is read
-  by `tesseract` (`ocr`, `maxOcrPages`, `ocrLanguages` → `buildOcrArguments()`). Every other kind is pure PHP.
+- **PDF:** poppler `pdfinfo` / `pdftotext` as `IsolatedProcess` (time limit `PROCESS_TIMEOUT_SECONDS`, `prlimit`
+  address-space cap where installed; not the bubblewrap sandbox); the `pdftotext` output is read while it runs, at most
+  `DocumentTextExtractionService::MAX_PDF_TEXT_BYTES` (the process is stopped there: compressed text cannot fill the
+  memory). A text layer under `MIN_TEXT_LAYER_CHARACTERS` is read by `pdftoppm` + `tesseract` (`ocr`, `maxOcrPages`,
+  `ocrLanguages` → `buildOcrArguments()`). Every other kind is pure PHP.
 - **Office / ODF:** the ZIP is checked by `ArchiveInspector::inspectZip()` with `MAX_ARCHIVE_ENTRIES`,
   `MAX_ARCHIVE_UNCOMPRESSED_BYTES`, `MAX_ARCHIVE_COMPRESSION_RATIO` (a bomb is refused before an entry is read), each
   XML part read with `readEntry()` up to `MAX_XML_PART_BYTES` and parsed by `SafeXml` (a DOCTYPE, an entity: refused);
-  macros (`vbaProject.bin`) are never read; external relationships are skipped.
+  macros (`vbaProject.bin`) are never read; external relationships are skipped. Sheets and slides: each part read once
+  (a second reference to it is an empty page), the first `maxExtractedPages` only, together at most
+  `DocumentTextExtractionService::MAX_TOTAL_PAGE_PART_BYTES` (later pages stay empty) — a few kilobytes naming one
+  sheet thousands of times cannot make it be parsed thousands of times. The XML is a DOM: a part of
+  `MAX_XML_PART_BYTES` can take over a gigabyte of native (libxml) memory outside PHP's `memory_limit`.
 - **Caps:** `maxDocumentBytes` (larger: unread, failure reason), `maxExtractedPages` (`totalPageCount` still counts
-  all), `MAX_PAGE_CHARACTERS` per page, `MAX_SHEET_COLUMNS` per row, `MAX_ODF_REPEAT` per repeated row or cell; text
+  all), `MAX_PAGE_CHARACTERS` per page (held while a row is built: one cell or shared string repeated over columns and
+  rows cannot grow a row past it), `MAX_SHEET_COLUMNS` per row, `MAX_ODF_REPEAT` per repeated row or cell; text
   without pages of its own is cut into pages of `DocumentText::FLOW_PAGE_CHARACTERS`.
 - **Result:** `DocumentText` (`sha256`, `documentKind` `KIND_PDF` / `KIND_WORD` / `KIND_SPREADSHEET` /
   `KIND_PRESENTATION` / `KIND_TEXT` / `KIND_UNSUPPORTED`, `pageWord` page / sheet / slide, `pageTexts`, `pageNames`,

@@ -118,6 +118,41 @@ class DocumentTextFixtures
         ]);
     }
 
+    /**
+     * A workbook whose workbook part names the same sheet `$sheetReferenceCount` times; the sheet has `$rowCount` rows
+     * of `$columnCount` cells that all show shared string 0 (`$sharedString`).
+     */
+    public static function buildXlsxWithRepeatedSheetAndSharedString(int $sheetReferenceCount, string $sharedString, int $rowCount, int $columnCount): string
+    {
+        $namespaces = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+        $sheetsXml = '';
+        for ($sheetIndex = 0; $sheetIndex < $sheetReferenceCount; $sheetIndex++) {
+            $sheetsXml .= '<sheet name="Sheet' . ($sheetIndex + 1) . '" sheetId="' . ($sheetIndex + 1) . '" r:id="rId1"/>';
+        }
+        $rowsXml = '';
+        for ($rowNumber = 1; $rowNumber <= $rowCount; $rowNumber++) {
+            $rowsXml .= '<row r="' . $rowNumber . '">' . str_repeat('<c t="s"><v>0</v></c>', $columnCount) . '</row>';
+        }
+        return static::buildZip([
+            'xl/workbook.xml' => '<?xml version="1.0" encoding="UTF-8"?><workbook ' . $namespaces . '><sheets>' . $sheetsXml . '</sheets></workbook>',
+            'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+            'xl/sharedStrings.xml' => '<?xml version="1.0" encoding="UTF-8"?><sst ' . $namespaces . '><si><t>' . htmlspecialchars($sharedString, ENT_XML1) . '</t></si></sst>',
+            'xl/worksheets/sheet1.xml' => '<?xml version="1.0" encoding="UTF-8"?><worksheet ' . $namespaces . '><sheetData>' . $rowsXml . '</sheetData></worksheet>',
+        ]);
+    }
+
+    /** An OpenDocument spreadsheet with one cell of `$cellText` repeated over many columns and rows. */
+    public static function buildOdsWithRepeatedLargeCell(string $cellText): string
+    {
+        return static::buildZip([
+            'mimetype' => 'application/vnd.oasis.opendocument.spreadsheet',
+            'content.xml' => '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:spreadsheet>'
+                . '<table:table table:name="Wide"><table:table-row table:number-rows-repeated="1000"><table:table-cell table:number-columns-repeated="1000"><text:p>'
+                . htmlspecialchars($cellText, ENT_XML1) . '</text:p></table:table-cell></table:table-row></table:table>'
+                . '</office:spreadsheet></office:body></office:document-content>',
+        ]);
+    }
+
     /** A Word file whose document part declares an external entity (XXE): the parser must refuse it. */
     public static function buildDocxWithExternalEntity(): string
     {

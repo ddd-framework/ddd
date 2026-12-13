@@ -18,7 +18,9 @@ use DDD\Infrastructure\Untrusted\UntrustedContentException;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
+use Symfony\Component\Process\Process;
 use Throwable;
+use ZipArchive;
 
 /**
  * Reads the text of a document page by page — PDF (poppler `pdftotext`, OCR by `tesseract` for a PDF without a text
@@ -44,6 +46,12 @@ class DocumentTextExtractionService extends Service
 
     /** @var int The largest XML part of an Office or OpenDocument file that is read */
     public const int MAX_XML_PART_BYTES = 52_428_800;
+
+    /** @var int The bytes of all sheet or slide parts of one Office file that are read; the sheets or slides past it stay unread */
+    public const int MAX_TOTAL_PAGE_PART_BYTES = 209_715_200;
+
+    /** @var int The bytes of `pdftotext` output that are read; the process is stopped past it */
+    public const int MAX_PDF_TEXT_BYTES = 104_857_600;
 
     /** @var int The characters one page keeps at most (a huge sheet is cut) */
     public const int MAX_PAGE_CHARACTERS = 200_000;
@@ -163,7 +171,7 @@ class DocumentTextExtractionService extends Service
             if ($this->isPdf($bytes)) {
                 $this->extractPdfText($bytes, $documentText, $settings);
             } elseif (str_starts_with($bytes, "PK\x03\x04")) {
-                $this->extractZipDocumentText($bytes, $documentText);
+                $this->extractZipDocumentText($bytes, $documentText, $settings->maxExtractedPages);
             } elseif (str_starts_with($bytes, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")) {
                 $documentText->failureReason = 'This is a legacy Office file (.doc, .xls or .ppt); only the current formats (.docx, .xlsx, .pptx) and OpenDocument are read. Ask the owner for the file in a current format or as a PDF.';
             } elseif ($this->isPlainTextAccepted($bytes, $fileName, $contentType, $settings)) {
@@ -202,11 +210,11 @@ class DocumentTextExtractionService extends Service
                 $workingDirectory,
                 static::PROCESS_TIMEOUT_SECONDS
             );
-            $textProcess->run();
-            if (!$textProcess->isSuccessful()) {
+            $pdfTextOutput = $this->readProcessOutputUpTo($textProcess, static::MAX_PDF_TEXT_BYTES);
+            if ($pdfTextOutput === null) {
                 throw new UntrustedContentException('the PDF is damaged or encrypted');
             }
-            $pageTexts = explode("\f", $textProcess->getOutput());
+            $pageTexts = explode("\f", $pdfTextOutput);
             if (count($pageTexts) > 1 && trim((string)end($pageTexts)) === '') {
                 array_pop($pageTexts);
             }
@@ -225,6 +233,27 @@ class DocumentTextExtractionService extends Service
         } finally {
             IsolatedProcess::removeWorkingDirectory($workingDirectory);
         }
+    }
+
+    /**
+     * The standard output of a process, read while it runs, at most `$maxBytes` (the process is stopped past it and the
+     * output read so far is kept: a PDF whose compressed text expands without bound cannot fill the memory).
+     *
+     * @return string|null null when the process failed (a process stopped at the cap is no failure)
+     */
+    protected function readProcessOutputUpTo(Process $process, int $maxBytes): ?string
+    {
+        $output = '';
+        $process->start();
+        foreach ($process->getIterator(Process::ITER_SKIP_ERR) as $outputChunk) {
+            $output .= $outputChunk;
+            if (strlen($output) > $maxBytes) {
+                $process->stop(0);
+                return substr($output, 0, $maxBytes);
+            }
+        }
+        $process->wait();
+        return $process->isSuccessful() ? $output : null;
     }
 
     /** The page count of a PDF (poppler `pdfinfo`); 0 when it cannot be read. */
@@ -274,8 +303,11 @@ class DocumentTextExtractionService extends Service
     }
 
     /** An OOXML (Word, Excel, PowerPoint) or OpenDocument file: a ZIP whose XML parts are read as text. */
-    protected function extractZipDocumentText(string $zipBytes, DocumentText $documentText): void
+    protected function extractZipDocumentText(string $zipBytes, DocumentText $documentText, int $maxExtractedPages): void
     {
+        if (!class_exists(ZipArchive::class)) {
+            throw new InternalErrorException('PHP ext-zip is not installed');
+        }
         $workingDirectory = IsolatedProcess::createWorkingDirectory('document-zip');
         try {
             $zipPath = $workingDirectory . '/input.zip';
@@ -284,9 +316,9 @@ class DocumentTextExtractionService extends Service
             if ($archiveInspection->hasEntry('word/document.xml')) {
                 $this->extractWordText($zipPath, $documentText);
             } elseif ($archiveInspection->hasEntry('xl/workbook.xml')) {
-                $this->extractSpreadsheetText($zipPath, $archiveInspection, $documentText);
+                $this->extractSpreadsheetText($zipPath, $archiveInspection, $documentText, $maxExtractedPages);
             } elseif ($archiveInspection->hasEntry('ppt/presentation.xml')) {
-                $this->extractPresentationText($zipPath, $documentText);
+                $this->extractPresentationText($zipPath, $documentText, $maxExtractedPages);
             } elseif ($archiveInspection->hasEntry('mimetype') && $archiveInspection->hasEntry('content.xml')) {
                 $this->extractOpenDocumentText($zipPath, $documentText);
             } else {
@@ -299,8 +331,53 @@ class DocumentTextExtractionService extends Service
 
     protected function readXmlPart(string $zipPath, string $entryName): ?DOMDocument
     {
-        $xmlBytes = ArchiveInspector::readEntry($zipPath, $entryName, static::MAX_XML_PART_BYTES);
+        $xmlBytes = $this->readXmlPartBytes($zipPath, $entryName, static::MAX_XML_PART_BYTES);
         return $xmlBytes === null ? null : SafeXml::loadXml($xmlBytes, static::MAX_XML_PART_BYTES);
+    }
+
+    /** The bytes of one XML part, at most `$maxBytes` (larger: {@see UntrustedContentException}); null when missing. */
+    protected function readXmlPartBytes(string $zipPath, string $entryName, int $maxBytes): ?string
+    {
+        return ArchiveInspector::readEntry($zipPath, $entryName, min($maxBytes, static::MAX_XML_PART_BYTES));
+    }
+
+    /**
+     * The sheet or slide parts of an Office file, in the order the workbook or presentation names them: each part read
+     * once (a second reference to it is an empty page), the first `$maxExtractedPages` only, all of them together at
+     * most {@see MAX_TOTAL_PAGE_PART_BYTES} (the pages past it stay empty). A file of a few kilobytes cannot make the
+     * same part be parsed thousands of times.
+     *
+     * @param array<int, string|null> $partPaths method-local list: page index => entry name (null = no part)
+     * @param callable(DOMDocument): string $readPageText the text of one parsed part
+     * @return string[] the text of each page read
+     */
+    protected function readPagePartTexts(string $zipPath, array $partPaths, int $maxExtractedPages, callable $readPageText): array
+    {
+        $pageTexts = [];
+        $readPartPaths = [];
+        $remainingPartBytes = static::MAX_TOTAL_PAGE_PART_BYTES;
+        foreach (array_slice($partPaths, 0, max(0, $maxExtractedPages)) as $partPath) {
+            if ($partPath === null || isset($readPartPaths[$partPath]) || $remainingPartBytes <= 0) {
+                $pageTexts[] = '';
+                continue;
+            }
+            $readPartPaths[$partPath] = true;
+            try {
+                $partBytes = $this->readXmlPartBytes($zipPath, $partPath, $remainingPartBytes);
+            } catch (UntrustedContentException) {
+                $remainingPartBytes = 0;
+                $pageTexts[] = '';
+                continue;
+            }
+            if ($partBytes === null) {
+                $pageTexts[] = '';
+                continue;
+            }
+            $remainingPartBytes -= strlen($partBytes);
+            $pageTexts[] = $readPageText(SafeXml::loadXml($partBytes, static::MAX_XML_PART_BYTES));
+            unset($partBytes);
+        }
+        return $pageTexts;
     }
 
     protected function extractWordText(string $zipPath, DocumentText $documentText): void
@@ -333,7 +410,7 @@ class DocumentTextExtractionService extends Service
         return $paragraphText;
     }
 
-    protected function extractSpreadsheetText(string $zipPath, ArchiveInspection $archiveInspection, DocumentText $documentText): void
+    protected function extractSpreadsheetText(string $zipPath, ArchiveInspection $archiveInspection, DocumentText $documentText, int $maxExtractedPages): void
     {
         $documentText->documentKind = DocumentText::KIND_SPREADSHEET;
         $documentText->pageWord = 'sheet';
@@ -345,15 +422,22 @@ class DocumentTextExtractionService extends Service
         }
         $sheetTargetsByRelationshipId = $this->readRelationshipTargets($zipPath, 'xl/_rels/workbook.xml.rels', 'xl');
         $workbookXml = $this->readXmlPart($zipPath, 'xl/workbook.xml');
+        $sheetPaths = [];
         foreach ($workbookXml?->getElementsByTagNameNS('*', 'sheet') ?? [] as $sheetElement) {
             /** @var DOMElement $sheetElement */
             $relationshipId = $sheetElement->getAttributeNS(static::OOXML_RELATIONSHIPS_NAMESPACE, 'id');
-            $sheetPath = $sheetTargetsByRelationshipId[$relationshipId] ?? null;
-            $sheetXml = $sheetPath !== null ? $this->readXmlPart($zipPath, $sheetPath) : null;
-            $documentText->pageNames[] = $sheetElement->getAttribute('name');
-            $documentText->pageTexts[] = $sheetXml !== null ? $this->readSheetText($sheetXml, $sharedStrings) : '';
+            $sheetPaths[] = $sheetTargetsByRelationshipId[$relationshipId] ?? null;
+            if (count($documentText->pageNames) < $maxExtractedPages) {
+                $documentText->pageNames[] = $sheetElement->getAttribute('name');
+            }
         }
-        $documentText->totalPageCount = count($documentText->pageTexts);
+        $documentText->pageTexts = $this->readPagePartTexts(
+            $zipPath,
+            $sheetPaths,
+            $maxExtractedPages,
+            fn(DOMDocument $sheetXml): string => $this->readSheetText($sheetXml, $sharedStrings)
+        );
+        $documentText->totalPageCount = count($sheetPaths);
     }
 
     /**
@@ -368,6 +452,7 @@ class DocumentTextExtractionService extends Service
         foreach ($sheetXml->getElementsByTagNameNS('*', 'row') as $rowElement) {
             /** @var DOMElement $rowElement */
             $cellValuesByColumn = [];
+            $rowCharacters = 0;
             foreach ($rowElement->childNodes as $cellElement) {
                 if (!$cellElement instanceof DOMElement || $cellElement->localName !== 'c') {
                     continue;
@@ -378,7 +463,12 @@ class DocumentTextExtractionService extends Service
                 }
                 $cellValue = $this->readSheetCellValue($cellElement, $sharedStrings);
                 if ($cellValue !== '') {
-                    $cellValuesByColumn[$columnIndex] = str_replace(["\t", "\r", "\n"], ' ', $cellValue);
+                    $cellValue = str_replace(["\t", "\r", "\n"], ' ', mb_strcut($cellValue, 0, static::MAX_PAGE_CHARACTERS));
+                    $rowCharacters = $rowCharacters + strlen($cellValue) - strlen($cellValuesByColumn[$columnIndex] ?? '');
+                    $cellValuesByColumn[$columnIndex] = $cellValue;
+                    if ($sheetCharacters + $rowCharacters > static::MAX_PAGE_CHARACTERS) {
+                        break;
+                    }
                 }
             }
             if ($cellValuesByColumn === []) {
@@ -431,26 +521,32 @@ class DocumentTextExtractionService extends Service
         };
     }
 
-    protected function extractPresentationText(string $zipPath, DocumentText $documentText): void
+    protected function extractPresentationText(string $zipPath, DocumentText $documentText, int $maxExtractedPages): void
     {
         $documentText->documentKind = DocumentText::KIND_PRESENTATION;
         $documentText->pageWord = 'slide';
         $slideTargetsByRelationshipId = $this->readRelationshipTargets($zipPath, 'ppt/_rels/presentation.xml.rels', 'ppt');
         $presentationXml = $this->readXmlPart($zipPath, 'ppt/presentation.xml');
+        $slidePaths = [];
         foreach ($presentationXml?->getElementsByTagNameNS('*', 'sldId') ?? [] as $slideIdElement) {
             /** @var DOMElement $slideIdElement */
-            $slidePath = $slideTargetsByRelationshipId[$slideIdElement->getAttributeNS(static::OOXML_RELATIONSHIPS_NAMESPACE, 'id')] ?? null;
-            $slideXml = $slidePath !== null ? $this->readXmlPart($zipPath, $slidePath) : null;
-            $paragraphTexts = [];
-            foreach ($slideXml?->getElementsByTagNameNS('*', 'p') ?? [] as $paragraphElement) {
-                $paragraphText = $this->readTextOfDescendants($paragraphElement, 't');
-                if (trim($paragraphText) !== '') {
-                    $paragraphTexts[] = $paragraphText;
-                }
-            }
-            $documentText->pageTexts[] = implode("\n", $paragraphTexts);
+            $slidePaths[] = $slideTargetsByRelationshipId[$slideIdElement->getAttributeNS(static::OOXML_RELATIONSHIPS_NAMESPACE, 'id')] ?? null;
         }
-        $documentText->totalPageCount = count($documentText->pageTexts);
+        $documentText->pageTexts = $this->readPagePartTexts($zipPath, $slidePaths, $maxExtractedPages, fn(DOMDocument $slideXml): string => $this->readSlideText($slideXml));
+        $documentText->totalPageCount = count($slidePaths);
+    }
+
+    /** The text of one slide: its non-empty paragraphs, one per line. */
+    protected function readSlideText(DOMDocument $slideXml): string
+    {
+        $paragraphTexts = [];
+        foreach ($slideXml->getElementsByTagNameNS('*', 'p') as $paragraphElement) {
+            $paragraphText = $this->readTextOfDescendants($paragraphElement, 't');
+            if (trim($paragraphText) !== '') {
+                $paragraphTexts[] = $paragraphText;
+            }
+        }
+        return implode("\n", $paragraphTexts);
     }
 
     /**
@@ -535,14 +631,19 @@ class DocumentTextExtractionService extends Service
             /** @var DOMElement $rowElement */
             $rowRepeat = max(1, (int)$rowElement->getAttributeNS($rowElement->namespaceURI ?? '', 'number-rows-repeated'));
             $rowCells = [];
+            $rowCharacters = 0;
             foreach ($rowElement->childNodes as $cellElement) {
                 if (!$cellElement instanceof DOMElement || ($cellElement->localName !== 'table-cell' && $cellElement->localName !== 'covered-table-cell')) {
                     continue;
                 }
                 $cellRepeat = min(static::MAX_ODF_REPEAT, max(1, (int)$cellElement->getAttributeNS($cellElement->namespaceURI ?? '', 'number-columns-repeated')));
-                $cellText = str_replace(["\t", "\r", "\n"], ' ', implode(' ', $this->readOpenDocumentParagraphs($cellElement)));
+                $cellText = str_replace(["\t", "\r", "\n"], ' ', mb_strcut(implode(' ', $this->readOpenDocumentParagraphs($cellElement)), 0, static::MAX_PAGE_CHARACTERS));
                 for ($repeatIndex = 0; $repeatIndex < $cellRepeat && count($rowCells) < static::MAX_SHEET_COLUMNS; $repeatIndex++) {
                     $rowCells[] = $cellText;
+                    $rowCharacters += strlen($cellText) + 1;
+                    if ($tableCharacters + $rowCharacters > static::MAX_PAGE_CHARACTERS) {
+                        break 2;
+                    }
                 }
             }
             while ($rowCells !== [] && end($rowCells) === '') {
@@ -557,6 +658,9 @@ class DocumentTextExtractionService extends Service
                 $rowLine = $rowNumber . "\t" . implode("\t", $rowCells);
                 $rowLines[] = $rowLine;
                 $tableCharacters += strlen($rowLine);
+                if ($tableCharacters > static::MAX_PAGE_CHARACTERS) {
+                    break;
+                }
             }
             if ($tableCharacters > static::MAX_PAGE_CHARACTERS) {
                 break;
