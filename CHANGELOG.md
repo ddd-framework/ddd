@@ -2,6 +2,13 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Tests
+
+- test: `GuardedHttpFetchNetworkTest` stops the workers of its `php -S` server (PHP_CLI_SERVER_WORKERS) before the parent, also
+  from a shutdown function; they outlived every run before.
+
 ## 4.7.0
 
 - fix(untrusted): `RasterImageDecoder` no longer sets an ImageMagick time limit. On ImageMagick 6 (6.9.11, Debian /

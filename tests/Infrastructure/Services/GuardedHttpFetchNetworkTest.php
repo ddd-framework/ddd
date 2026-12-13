@@ -39,6 +39,8 @@ class GuardedHttpFetchNetworkTest extends TestCase
             ['PHP_CLI_SERVER_WORKERS' => '4']
         );
         static::$serverProcess->start();
+        // a fatal error or an abort skips tearDownAfterClass()
+        register_shutdown_function(static fn() => static::stopServer());
         $waitUntil = microtime(true) + 5;
         while (microtime(true) < $waitUntil) {
             $connection = @fsockopen('127.0.0.1', static::$serverPort, $errorCode, $errorMessage, 0.1);
@@ -52,8 +54,25 @@ class GuardedHttpFetchNetworkTest extends TestCase
 
     public static function tearDownAfterClass(): void
     {
-        static::$serverProcess?->stop(1);
+        static::stopServer();
+    }
+
+    /**
+     * Stops the server with its workers: `php -S` with PHP_CLI_SERVER_WORKERS forks worker processes that outlive a
+     * stopped parent, so the workers are ended first (while they are still its children), then the parent
+     */
+    protected static function stopServer(): void
+    {
+        $serverProcess = static::$serverProcess;
         static::$serverProcess = null;
+        if ($serverProcess === null) {
+            return;
+        }
+        $serverProcessId = $serverProcess->getPid();
+        if ($serverProcessId !== null) {
+            exec('pkill -TERM -P ' . $serverProcessId . ' 2>/dev/null');
+        }
+        $serverProcess->stop(1);
     }
 
     protected function setUp(): void
