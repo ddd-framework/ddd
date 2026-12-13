@@ -6,10 +6,11 @@ Since: v4.4.0
 ## Changelog entries
 
 - feat(untrusted): `DocumentTextExtractionService` (`DDD\Infrastructure\Services`) reads the text of a foreign document page by page — PDF (poppler, OCR by tesseract), Word, Excel, PowerPoint (OOXML), OpenDocument, plain text — with the kind taken from the bytes, the ZIP checked by `ArchiveInspector` (a bomb refused), the XML parsed by `SafeXml` (a DOCTYPE or entity refused), caps on bytes, pages, characters, columns and repeats; every kind but PDF in PHP alone. `extractDocumentText($bytes, $fileName, $contentType)`, `extractDocumentTextOfFileContent($fileContent)`; result `DocumentText` (`renderPagesForModel()` → `DocumentTextPagesRead`); settings `Common.DocumentTextExtraction` (`DocumentTextExtractionSettings`; `cacheTtlSeconds` 0 = not cached). Moved from ddd-agents, so a package without ddd-agents reads document text; nothing to do for an application. — `ddd-untrusted-input-specialist` › SKILL.md (helper table row, section "Document text": kind from the bytes, PDF, Office / ODF, caps, result, settings, seams; description names `DocumentTextExtractionService` and "reading a document's text"); `ddd-files-specialist` › SKILL.md ("Who builds on it": `extractDocumentTextOfFileContent()`); AGENTS.md (Untrusted Input, Key Files)
-- fix(untrusted): `DocumentTextExtractionService` holds its caps against amplification inside a small file: each sheet or slide part is read once (a workbook naming one sheet 9 000 times took 1.4 GB from 45 KB; a second reference is now an empty page), only the first `maxExtractedPages` are read and together at most `DocumentTextExtractionService::MAX_TOTAL_PAGE_PART_BYTES` (200 MB); a row stops at `MAX_PAGE_CHARACTERS` while it is built (one shared string or OpenDocument cell repeated over columns and rows: a 150 KB `.ods` exhausted 1 GB); `pdftotext` output is read up to `DocumentTextExtractionService::MAX_PDF_TEXT_BYTES` (100 MB) and the process stopped there. — `ddd-untrusted-input-specialist` › SKILL.md (Document text: PDF output cap, sheet and slide parts read once / page cap / byte budget, row cap while built; added in this pass)
+- fix(untrusted): `DocumentTextExtractionService` holds its caps against amplification inside a small file: each sheet or slide part is read once (a workbook naming one sheet 9 000 times took 1.4 GB from 45 KB; a second reference is now an empty page), only the first `maxExtractedPages` are read and together at most `DocumentTextExtractionService::MAX_TOTAL_PAGE_PART_BYTES` (200 MB); a row stops at `MAX_PAGE_CHARACTERS` while it is built (one shared string or OpenDocument cell repeated over columns and rows: a 150 KB `.ods` exhausted 1 GB); `pdftotext` output is read up to `DocumentTextExtractionService::MAX_PDF_TEXT_BYTES` (64 MB) and the process stopped there. — `ddd-untrusted-input-specialist` › SKILL.md (Document text: PDF output cap, sheet and slide parts read once / page cap / byte budget, row cap while built; added in this pass)
+- fix(untrusted): `DocumentTextExtractionService` streams every Office and OpenDocument XML part (`SafeXml::createReader()`, no document tree: a 49 MB sheet part fell from 1.6 GB to under 200 MB of process memory) and reads each text node once (nested `t` elements counted text twice); a `DocumentTextOutputBudget` of `DocumentTextExtractionService::MAX_DOCUMENT_CHARACTERS` (20 million) stops collection across the whole document, shared strings stop at `DocumentTextExtractionService::MAX_SHARED_STRINGS` / `DocumentTextExtractionService::MAX_SHARED_STRINGS_CHARACTERS`; OpenDocument sheets and slides past `maxExtractedPages` are counted, never built; `MAX_PAGE_CHARACTERS` counts characters again (a byte cut kept half a page of multibyte text); the error output of poppler and tesseract is discarded as it is read (it was buffered whole, spilling into a temporary file) and their standard output capped at `DocumentTextExtractionService::MAX_TOOL_OUTPUT_BYTES`; a Symfony process exception (timeout, start failure, signal) is a failure reason instead of escaping. — `ddd-untrusted-input-specialist` › SKILL.md (Document text: PDF streams and process exceptions, Office / ODF streaming and text nodes once, shared-string caps, Caps: `DocumentTextOutputBudget` and characters not bytes, Seams: `createToolProcess()`)
 - PDF text needs poppler-utils (`pdftotext`, `pdfinfo`; `pdftoppm` for OCR) and OCR `tesseract` (plus its language packs for `ocrLanguages`, e.g. `tesseract-ocr-deu`); without them a PDF comes back with a failure reason and every other kind is still read in PHP (`ext-dom`; Office and OpenDocument also need `ext-zip`, which Core does not require: without it they come back with a failure reason). `prlimit` (util-linux) caps the processes' memory where installed. Nothing runs Ghostscript or LibreOffice. — `ddd-untrusted-input-specialist` › SKILL.md (Document text: poppler, tesseract, `buildOcrArguments()`, failure reasons incl. poppler or ext-zip missing); `config/app/Common/DocumentTextExtraction.php` (header comment)
 - New settings `Common.DocumentTextExtraction` (`config/app/Common/DocumentTextExtraction.php`, per key, stage files apply): `maxDocumentBytes` (25 MB), `maxExtractedPages` (500), `ocr` (true), `ocrLanguages` ([] = English), `maxOcrPages` (50), `textFileExtensions`, `cacheGroup` (null = default group), `cacheTtlSeconds` (86 400; 0 = not cached). No env variable. The extracted text is cached by the sha256 of the bytes in that cache group. — `ddd-untrusted-input-specialist` › SKILL.md (Document text › Settings); `config/app/Common/DocumentTextExtraction.php`; `ddd-standards` (settings via `Config::getSetting()`, no env)
-- The XML of an Office file is parsed as a DOM: a large sheet takes native (libxml) memory outside PHP's `memory_limit` — a worker that reads foreign workbooks needs headroom (about 1.5 GB for a 50 MB sheet part). — `ddd-untrusted-input-specialist` › SKILL.md (Document text › Office / ODF: DOM memory outside `memory_limit`; added in this pass)
+- The XML of an Office file is streamed (no document tree): a worker reading a 50 MB sheet part stays under about 200 MB of process memory; the kept text is at most 20 million characters per document. — `ddd-untrusted-input-specialist` › SKILL.md (Document text › Office / ODF: streamed, memory of a 49 MB part; Caps: document budget)
 - No breaking change: new classes only; nothing changes for an application that does not call the service. — none needed (no breaking change)
 
 ## New symbols
@@ -19,6 +20,7 @@ Since: v4.4.0
 | `DocumentText` | src/Infrastructure/Untrusted/DocumentText.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 | `DocumentTextExtractionService` | src/Infrastructure/Services/DocumentTextExtractionService.php | .claude/skills/ddd-files-specialist/SKILL.md |
 | `DocumentTextExtractionSettings` | src/Infrastructure/Untrusted/DocumentTextExtractionSettings.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `DocumentTextOutputBudget` | src/Infrastructure/Untrusted/DocumentTextOutputBudget.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 | `DocumentTextPagesRead` | src/Infrastructure/Untrusted/DocumentTextPagesRead.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
@@ -41,18 +43,29 @@ Since: v4.4.0
   (a 150 KB `.ods` exhausted 1 GB) — now the row stops at the cap; (3) `pdftotext` output was buffered whole — now read
   up to `MAX_PDF_TEXT_BYTES` and the process stopped; (4) `ext-zip` is no Core requirement: without it an Office file
   threw an `Error` — now a failure reason.
+- Second round after an independent review of that fix (five findings, all fixed, each with a test that fails on the
+  first fix): (1) OpenDocument sheets and slides were all built before the page cap — now counted, never built, past
+  `maxExtractedPages`; (2) shared strings, slide paragraphs and Word paragraphs collected without an output budget, and
+  nested `t` elements counted text twice — every XML part is now streamed (`SafeXml::createReader()`, no DOM: a 49 MB
+  sheet part 1.6 GB → under 200 MB RSS), each text node read once, a `DocumentTextOutputBudget` of
+  `MAX_DOCUMENT_CHARACTERS` across the document, shared strings capped by count and characters; (3) poppler's error
+  output was buffered whole (temp-file spill) — now discarded as read, standard output of every tool capped; (4) Symfony
+  timeout / start / signal exceptions escaped — now a failure reason (OCR pages fail singly); (5) the page cap was
+  enforced in bytes (`mb_strcut`) — characters again.
 - Open, not blocking: poppler / tesseract run as `IsolatedProcess::create()` (time limit, `prlimit` where installed,
   descriptors closed, stripped env), not in the bubblewrap sandbox; OCR has no total time budget (up to `maxOcrPages`
-  × 60 s); `pdftoppm -r 200` has no pixel cap for huge page sizes (bounded by time limit and `prlimit`); the XML is a
-  DOM (a 49 MB part: about 1.6 GB native memory, outside `memory_limit`; a streaming reader would bound it).
+  × 60 s); `pdftoppm -r 200` has no pixel cap for huge page sizes (bounded by time limit and `prlimit`); a streamed
+  part is still walked to its end for counting (CPU bounded by `MAX_XML_PART_BYTES`: about 4.6 s for 3.8 million
+  cells).
 - Skills new or updated, their `description` triggers: no new skill. `ddd-untrusted-input-specialist`: the change had
   shortened the description and still left it at 1,033 characters (over the 1,024 limit) while dropping "no env
   proxy", "for a model", "read-only root" and `UntrustedSinkScanTestCase`; rewritten to 1,024 with all of them back and
   `DocumentTextExtractionService` (PDF/Office text) and "reading a document's text" kept. The skill body is 540 lines
   (497 at v4.4.0, over the 500-line budget): moving the GuardedHttpFetchService and HtmlMarkdownConverter sections
   into `references/` is a follow-up. `ddd-files-specialist` points at the service from "Who builds on it".
-- References and READMEs updated: `ddd-untrusted-input-specialist` › SKILL.md (Document text: PDF output cap, part
-  budget, row cap, DOM memory, ext-zip). README: no change (it lists no untrusted helpers individually).
+- References and READMEs updated: `ddd-untrusted-input-specialist` › SKILL.md (Document text: PDF output and error
+  streams, process exceptions, part budget, streaming, text nodes once, shared-string caps, document budget
+  `DocumentTextOutputBudget`, characters not bytes, `createToolProcess()` seam, ext-zip). README: no change (it lists no untrusted helpers individually).
 - Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): four statements named
   members that do not exist and failed the consistency check: `ddd-entity-specialist` (an application's `Account`
   `worldId` named as a Core member), `ddd-composer-update-version` › references/ddd-3.0-migration.md (the removed
