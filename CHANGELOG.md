@@ -16,11 +16,26 @@ Notes on what applications must do after an upgrade. Every release is described 
 - feat(untrusted): `app:untrusted-input:check-runtime` reports `imagemagick-time-limit`: UNSAFE (exit 1) when
   ImageMagick 6 keeps a time limit from `policy.xml`, SAFE without one or on ImageMagick 7 (which throws).
   `ImageMagickProbeAnswer` carries the child's `timeLimitSeconds` (optional).
-- Host / operator: remove `<policy domain="resource" name="time" …/>` from the image's `policy.xml` (the template in
-  the skill `ddd-untrusted-input-specialist` had `time` 60; Imagick cannot raise a policy ceiling, and on
-  ImageMagick 6 one read longer than it ends the process) and do not set `MAGICK_TIME_LIMIT`. Until then the runtime
-  check fails on ImageMagick 6 images. A hard time bound belongs to the process (`IsolatedProcess`, the worker's
-  limits), never to ImageMagick.
+
+**Host / operator:**
+
+- Action before or with the upgrade, for every image that runs ImageMagick 6 (Debian / Ubuntu `imagemagick-6`,
+  e.g. the `php:8.3-*-bookworm` images): delete the line `<policy domain="resource" name="time" value="…"/>` from the
+  image's `policy.xml` — usually `/etc/ImageMagick-6/policy.xml`, or the file the Dockerfile copies there (the
+  template in the skill `ddd-untrusted-input-specialist` › `references/imagemagick-policy.md` had
+  `<policy domain="resource" name="time" value="60"/>`; it no longer has it). Keep every other resource line. Also
+  remove `MAGICK_TIME_LIMIT` from the image's and the process manager's environment. Imagick cannot raise a
+  `policy.xml` ceiling, and on ImageMagick 6 one read longer than it ends the PHP process.
+- Until that line is gone, `app:untrusted-input:check-runtime` reports `imagemagick-time-limit` UNSAFE ("policy.xml
+  sets a time limit of 60 s: ImageMagick 6 ends the whole PHP process …") and exits 1: an image build that runs the
+  check turns red right after the upgrade. ImageMagick 7 images report SAFE with the line (a catchable exception there);
+  removing it is still recommended. A hard time bound belongs to the process (`IsolatedProcess`, the worker's limits),
+  never to ImageMagick.
+- No public or protected signature changed: the release only adds members (`RasterImageDecoder::liftTimeLimit()`,
+  `RasterImageDecoder::TIME_LIMIT_LIFTED_SECONDS`, `ImageMagickProbeAnswer::$timeLimitSeconds`,
+  `ImageMagickProbeAnswer::hasTimeLimitCeiling()`, `UntrustedInputRuntimeCheckService::IMAGEMAGICK_TIME_LIMIT_CHECK_NAME`).
+  `RasterImageDecoder::TIME_SECONDS` keeps its value but is deprecated and no longer applied. The probe child's record
+  carries `timeLimitSeconds` (optional: a record without it still parses).
 
 ## 4.6.0
 
