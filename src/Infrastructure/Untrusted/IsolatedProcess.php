@@ -61,6 +61,9 @@ class IsolatedProcess
     /** @var int The descriptor bubblewrap writes its info (child pid, namespace ids) to */
     public const int SANDBOX_INFO_DESCRIPTOR = 4;
 
+    /** Between the working directory's path and the random part of a sandbox run's info file name */
+    public const string SANDBOX_INFO_FILE_INFIX = '.sandbox-info-';
+
     /** @var string The name the closing step runs under (its $0) */
     public const string DESCRIPTOR_CLOSING_PROCESS_NAME = 'ddd-isolated-process';
 
@@ -463,15 +466,29 @@ class IsolatedProcess
     }
 
     /**
-     * The sandbox info file next to the working directory, created exclusively (`x`, mode 0600) before bubblewrap
-     * writes to it: a name planted beforehand (a symlink or a file of another user in a shared temp directory) refuses
-     * the sandbox instead of redirecting the write or feeding the survivor check a foreign namespace.
+     * The info file of ONE sandbox run, beside the working directory, created exclusively (`x`, mode 0600) before
+     * bubblewrap writes to it: a name planted beforehand (a symlink or a file of another user in a shared temp
+     * directory) refuses the sandbox instead of redirecting the write or feeding the survivor check a foreign namespace.
+     * Every run gets a name of its own (`<workingDirectory>.sandbox-info-<random>.json`): several sandbox runs in one
+     * working directory (text, then OCR page by page) never meet the file of an earlier run.
+     * {@see self::removeWorkingDirectory()} removes the info files of its working directory.
      *
      * @throws InternalErrorException The file exists already or cannot be created
      */
     public static function createSandboxInfoFile(string $workingDirectory): string
     {
-        $sandboxInfoPath = rtrim($workingDirectory, '/') . '.sandbox-info.json';
+        return static::createSandboxInfoFileAtPath(
+            rtrim($workingDirectory, '/') . static::SANDBOX_INFO_FILE_INFIX . bin2hex(random_bytes(8)) . '.json'
+        );
+    }
+
+    /**
+     * Creates the info file at exactly this path, exclusively (`x`, mode 0600).
+     *
+     * @throws InternalErrorException The file exists already or cannot be created
+     */
+    public static function createSandboxInfoFileAtPath(string $sandboxInfoPath): string
+    {
         $sandboxInfoHandle = @fopen($sandboxInfoPath, 'x');
         if ($sandboxInfoHandle === false) {
             throw new InternalErrorException('The sandbox info file cannot be created exclusively (it exists already or the directory is not writable)');
@@ -479,6 +496,19 @@ class IsolatedProcess
         fclose($sandboxInfoHandle);
         @chmod($sandboxInfoPath, 0600);
         return $sandboxInfoPath;
+    }
+
+    /**
+     * Removes the info files of every sandbox run in this working directory (links are removed, never followed).
+     */
+    public static function removeSandboxInfoFiles(string $workingDirectory): void
+    {
+        $sandboxInfoPaths = glob(rtrim($workingDirectory, '/') . static::SANDBOX_INFO_FILE_INFIX . '*.json', GLOB_NOSORT) ?: [];
+        foreach ($sandboxInfoPaths as $sandboxInfoPath) {
+            if (is_link($sandboxInfoPath) || is_file($sandboxInfoPath)) {
+                @unlink($sandboxInfoPath);
+            }
+        }
     }
 
     /**
@@ -737,10 +767,6 @@ class IsolatedProcess
             }
             return static::classifyProbeFailure($probeProcess);
         } finally {
-            $probeSandboxInfoPath = rtrim($workingDirectory, '/') . '.sandbox-info.json';
-            if (is_file($probeSandboxInfoPath) && !is_link($probeSandboxInfoPath)) {
-                @unlink($probeSandboxInfoPath);
-            }
             static::removeWorkingDirectory($workingDirectory);
         }
     }
@@ -966,13 +992,14 @@ class IsolatedProcess
     }
 
     /**
-     * Removes a working directory made by {@see createWorkingDirectory()} with everything in it (links are removed,
-     * never followed).
+     * Removes a working directory made by {@see createWorkingDirectory()} with everything in it and the info files of
+     * its sandbox runs beside it (links are removed, never followed).
      * @param string $workingDirectory
      * @return void
      */
     public static function removeWorkingDirectory(string $workingDirectory): void
     {
+        static::removeSandboxInfoFiles($workingDirectory);
         if (!is_dir($workingDirectory) || is_link($workingDirectory)) {
             return;
         }

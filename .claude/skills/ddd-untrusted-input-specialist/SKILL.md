@@ -448,8 +448,13 @@ $isolatedSandboxProcess->removeSandboxInfoFile();
   it creates the job's working directory inside it too. `IsolatedSandboxSettings::$requireEnforcedLimits = true` makes
   `createSandboxed()` refuse a sandbox with any gap.
 - The info file is created exclusively before bubblewrap writes it (`IsolatedProcess::createSandboxInfoFile()`, mode
-  0600): a name planted beside the working directory refuses the sandbox. The survivor check never treats the
-  caller's own PID namespace as the sandbox's.
+  0600; `IsolatedProcess::createSandboxInfoFileAtPath()` for an exact path): a name planted beside the working
+  directory refuses the sandbox. Every run gets its own name (`<workingDirectory>` +
+  `IsolatedProcess::SANDBOX_INFO_FILE_INFIX` + random + `.json`), so several sandbox runs in one working directory
+  (text, then OCR page by page) are fine, also when the caller keeps only `->process`.
+  `IsolatedProcess::removeWorkingDirectory()` removes the info files of its working directory
+  (`IsolatedProcess::removeSandboxInfoFiles()`). The survivor check never treats the caller's own PID namespace as the
+  sandbox's.
 
 Errors: refused content throws `UntrustedContentException` (a 400); a refused image format throws
 `UnsupportedImageFormatException` (an `ImagickException`, so existing "could not decode" handling keeps working).

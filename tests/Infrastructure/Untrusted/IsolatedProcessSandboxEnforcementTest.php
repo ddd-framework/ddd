@@ -394,17 +394,41 @@ class IsolatedProcessSandboxEnforcementTest extends TestCase
         file_put_contents($plantedTarget, 'must stay');
         $this->createdPaths[] = $plantedTarget;
         // a name planted before the sandbox starts (a symlink in a shared temp directory) refuses the sandbox
-        symlink($plantedTarget, $workingDirectory . '.sandbox-info.json');
-        $this->createdPaths[] = $workingDirectory . '.sandbox-info.json';
+        $plantedInfoPath = $workingDirectory . IsolatedProcess::SANDBOX_INFO_FILE_INFIX . 'planted.json';
+        symlink($plantedTarget, $plantedInfoPath);
+        $this->createdPaths[] = $plantedInfoPath;
         try {
-            IsolatedProcess::createSandboxInfoFile($workingDirectory);
+            IsolatedProcess::createSandboxInfoFileAtPath($plantedInfoPath);
             $this->fail('a planted info file is refused');
         } catch (InternalErrorException) {
             $this->assertSame('must stay', file_get_contents($plantedTarget));
         }
-        unlink($workingDirectory . '.sandbox-info.json');
+        unlink($plantedInfoPath);
         $sandboxInfoPath = IsolatedProcess::createSandboxInfoFile($workingDirectory);
         $this->assertSame(0600, fileperms($sandboxInfoPath) & 0777);
+    }
+
+    public function testEverySandboxRunInOneWorkingDirectoryGetsItsOwnInfoFile(): void
+    {
+        $workingDirectory = IsolatedProcess::createWorkingDirectory('info-runs-test');
+        $this->createdPaths[] = $workingDirectory;
+        // text first, then OCR page by page: several runs in one working directory, none refused by an earlier file
+        $firstSandboxInfoPath = IsolatedProcess::createSandboxInfoFile($workingDirectory);
+        $secondSandboxInfoPath = IsolatedProcess::createSandboxInfoFile($workingDirectory);
+        $this->assertNotSame($firstSandboxInfoPath, $secondSandboxInfoPath);
+        $this->assertFileExists($firstSandboxInfoPath);
+        $this->assertFileExists($secondSandboxInfoPath);
+        $plantedTarget = $workingDirectory . '-kept-target';
+        file_put_contents($plantedTarget, 'must stay');
+        $this->createdPaths[] = $plantedTarget;
+        $linkedInfoPath = $workingDirectory . IsolatedProcess::SANDBOX_INFO_FILE_INFIX . 'linked.json';
+        symlink($plantedTarget, $linkedInfoPath);
+        IsolatedProcess::removeWorkingDirectory($workingDirectory);
+        $this->assertFileDoesNotExist($firstSandboxInfoPath);
+        $this->assertFileDoesNotExist($secondSandboxInfoPath);
+        $this->assertFalse(is_link($linkedInfoPath));
+        $this->assertSame('must stay', file_get_contents($plantedTarget));
+        $this->assertDirectoryDoesNotExist($workingDirectory);
     }
 
     public function testTheRuntimeCheckReportsDescriptorClosingAndTheSandbox(): void

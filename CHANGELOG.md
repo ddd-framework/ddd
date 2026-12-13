@@ -4,6 +4,19 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+### Fixes
+
+- fix(untrusted): every sandbox run gets an info file of its own (`<workingDirectory>.sandbox-info-<random>.json`,
+  `IsolatedProcess::SANDBOX_INFO_FILE_INFIX`). The name was derived from the working directory alone, and a caller that
+  keeps only `->process` never removed it, so the SECOND `IsolatedProcess::createSandboxed()` in one working directory
+  (text, then OCR page by page) failed with "The sandbox info file cannot be created exclusively". The file is still
+  created exclusively, now through `IsolatedProcess::createSandboxInfoFileAtPath()`.
+  `IsolatedProcess::removeWorkingDirectory()` also removes the info files of its working directory
+  (`IsolatedProcess::removeSandboxInfoFiles()`); `IsolatedSandboxProcess::removeSandboxInfoFile()` is unchanged.
+
+**Host / operator:** nothing to do. Jobs that failed with that message (e.g. OCR of scanned PDFs) succeed after the
+upgrade; read them again with the job's own backfill.
+
 ### Tests
 
 - test: `GuardedHttpFetchNetworkTest` stops the workers of its `php -S` server (PHP_CLI_SERVER_WORKERS) before the parent, also
