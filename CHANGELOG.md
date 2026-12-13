@@ -22,6 +22,21 @@ Notes on what applications must do after an upgrade. Every release is described 
   readers that need them (models). Nothing to do for an application; one that overrides the route's
   `getFileContent()` adopts `findReadyImagePreview()` and `renderCompactImagePreview()` there.
 
+**Host / operator:**
+
+- `variant=TILE` is new: a host still on Core before 4.6.0 answers 400 for it (the variant is no allowed choice there);
+  a client that asks TILE moves with its host or falls back to THUMBNAIL / PREVIEW. The tile edge is the route hook
+  `getFileTileEdgePixels()`, default `FilePreviewVariant::TILE_EDGE_PIXELS` (960 px; clamped to 16–2048 like the
+  others) — a controller override, no config setting, no env variable.
+- Caching: a source's ready picture is served `Cache-Control: private, max-age=<the source's
+  FileImagePreview::$cacheMaxAgeSeconds, at most getFileReadyPreviewMaxCacheSeconds(): 86 400 = one day>` with an
+  `ETag` (sha256 of its bytes); the route still answers every request with 200 and the bytes (no 304). A ready picture
+  without a cache time, and every rendered picture, keep `private, max-age=300`; a PERSONAL file keeps
+  `private, no-store`. Never a shared cache.
+- A rendered browser picture may now be WebP (a large transparent picture) and aims at a byte cap per edge (64 KB,
+  225 KB, 1 MB); ImageMagick without a WebP coder gives JPEG on white instead. No breaking change: no setting, no schema, no new dependency; a
+  source without `ReadyImagePreviewFileSourceInterface` and every caller of `renderImagePreview()` are unchanged.
+
 ## 4.5.0
 
 - feat(untrusted): `DocumentTextExtractionService` (`DDD\Infrastructure\Services`) reads the text of a foreign

@@ -1,6 +1,6 @@
 ---
 name: ddd-files-specialist
-description: "Builds and wires file sources in mgamadeus/ddd: files of any store behind one port, named by a reference <source>/<id>. Covers FileReference (a FILE, never a record), the FileSource port (tag ddd.file_source, rights, audience per file, cap before the read, measured type/size/sha256), FileSourcesService (facts, content, compact previews, ready pictures of a source via ReadyImagePreviewFileSourceInterface, THUMBNAIL/TILE/PREVIEW, removeImageMetadata), FileAudience, FileFamily, the flow rule FileFlowPolicyService (permissive default, opt-in audience rule, host rule with consent and expiry), where each check sits (25 MB / 50 MP), FileSourcesControllerTrait, source skeleton, checklist. Use when adding a file source, exposing stored files to the agent or the drive, a reference does not resolve, a file is not found for a caller, deciding who may copy a file where, replacing the flow rule, serving a file by reference, rendering a picture of a stored file, or a preview is a huge PNG."
+description: "Builds and wires file sources in mgamadeus/ddd: any store's files behind one port, named by a reference <source>/<id>. Covers FileReference (a FILE, not a record), the FileSource port (tag ddd.file_source, rights, audience per file, cap before the read, measured type/size/sha256), FileSourcesService (facts, content, compact previews, ready pictures of a source via ReadyImagePreviewFileSourceInterface, THUMBNAIL/TILE/PREVIEW, removeImageMetadata), FileAudience, FileFamily, the flow rule FileFlowPolicyService (permissive default, opt-in audience rule, host rule), where each check sits (25 MB / 50 MP), FileSourcesControllerTrait (cache time, ETag), source skeleton, checklist. Use when adding a file source, exposing stored files to the agent or the drive, a reference does not resolve, a file is not found, deciding who may copy a file where, replacing the flow rule, serving a file by reference, rendering a picture of a stored file, a preview is a huge PNG, or how long a browser keeps a file's picture."
 metadata:
   author: mgamadeus
   version: 1.1.1
@@ -425,7 +425,8 @@ class AdminFilesController extends AdminController
 | a file is "not found" although it exists | the caller lacks the read right on the entity (intended), or the id fails the source's own pattern |
 | `… is too large to be read here` | the caller's cap (`readFileContent` / the route's `getFileContentMaxBytes()`); the source's cap check runs first |
 | a copy is refused | the application's own flow rule (Core's default refuses none since 3.55.0; before, the audience rule did) |
-| `… is no picture that can be rendered` | THUMBNAIL/TILE/PREVIEW of a non-raster file (SVG, PDF) whose source has no ready picture: only ORIGINAL exists for it |
+| `… is no picture and has no picture of it ready` / `… is no picture that can be rendered` | THUMBNAIL/TILE/PREVIEW of a file that is no picture (PDF, document) or no raster picture (SVG) and whose source has no ready picture: only ORIGINAL exists for it |
+| `variant=TILE` answers 400 | the host runs Core before 4.6.0 (THUMBNAIL and PREVIEW only): move it to 4.6.0 or ask for THUMBNAIL / PREVIEW |
 | a ready picture is not used, the server renders | the source does not implement `ReadyImagePreviewFileSourceInterface`, answered null (pending), or answered bytes Core drops (the log names why) |
 | a preview is a large PNG | the reader calls `renderImagePreview()` (PNG of any size, for models); a browser route uses `renderCompactImagePreview()` / `findOrRenderImagePreview()` |
 

@@ -835,7 +835,10 @@ under the caller's rights.
   `FileFacts` carry a picture's `width` / `height` and, when the record stores it, its AI mark (`aiImageKind`).
 - **`FileSourcesService`**: resolves references, reads facts (`findFilesFacts(FileReferences)`) and bytes with a cap
   (and optionally a pixel cap, refused from the facts before a byte is read: `readFileContent(…, $maxSourcePixels)`),
-  renders previews through `RasterImageDecoder` (upright, metadata removed) and removes image metadata
+  answers a picture of a file in a variant (`FilePreviewVariant`: THUMBNAIL 320, TILE 960, PREVIEW 2048 px): the
+  source's ready one when it implements `ReadyImagePreviewFileSourceInterface` (bytes measured again), else rendered
+  through `RasterImageDecoder` (upright, metadata removed; for a browser within a byte cap, `renderCompactImagePreview()`)
+  — and removes image metadata
   (`removeImageMetadata()`; the AI mark — the IPTC digital source type of an image generated or edited with an AI
   model, read by `AIImageDigitalSourceType` — stays as the fixed packet of `AIImageIptcTag`).
 - **`FileFlowPolicyService`**: the one flow rule every sink asks before it copies (STORE), hands bytes to a model
@@ -845,8 +848,8 @@ under the caller's rights.
   `App\Domain\Common\Services\Files\FileFlowPolicyService` (same path); `decideFileFlowWithinItsAudience()` is the
   audience rule (a copy never reaches more readers than the file has, a PERSONAL file is copied nowhere) ready to call
   from there.
-- **`FileSourcesControllerTrait`**: `GET /{source}/{id}/facts` and `/{source}/{id}/content?variant=ORIGINAL|PREVIEW|THUMBNAIL`,
-  served through the backend and the session as untrusted content.
+- **`FileSourcesControllerTrait`**: `GET /{source}/{id}/facts` and `/{source}/{id}/content?variant=ORIGINAL|THUMBNAIL|TILE|PREVIEW`,
+  served through the backend and the session as untrusted content (a source's ready picture first).
 
 A project adds sources (one class per prefix) and may replace the flow rule; `FileSourcesService` and every tool or
 route that takes references stay unchanged. Each sink checks in this order: the source is registered, the caller may
