@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.6.0
 
 - feat(files): a file source may answer pictures of its files itself. The optional extension
   `ReadyImagePreviewFileSourceInterface` (`findReadyImagePreview($id, $previewVariant, $maxEdgePixels)`) returns the
