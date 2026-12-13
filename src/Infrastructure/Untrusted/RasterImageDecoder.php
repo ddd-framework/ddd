@@ -19,6 +19,11 @@ use ImagickException;
  *   … prefix on file reads.
  * - Every read applies the resource limits first. An ImageMagick `policy.xml` that allows only these coders is the
  *   second fence (README › Untrusted input); these limits stay at or below its ceiling.
+ * - No time limit: ImageMagick 6 ends the whole PHP process (exit 1, no exception, no shutdown function) when its time
+ *   resource is exceeded, and its clock is process-wide, counting from the first pixel access after the limit was
+ *   last set — a long-lived worker died on a tiny picture. Every read lifts the time resource instead
+ *   ({@see self::liftTimeLimit()}). Decode time is bounded by the pixel, area, memory and disk limits; a hard bound on
+ *   time belongs to the caller's process ({@see IsolatedProcess}, the worker's own deadline), never to ImageMagick.
  *
  * Static: entities (MediaItem contents) and static helpers decode images without a container.
  */
@@ -60,7 +65,19 @@ class RasterImageDecoder
     public const int DISK_BYTES = 1073741824;
     public const int AREA_PIXELS = 50000000;
     public const int MAX_SIDE_PIXELS = 16384;
+
+    /**
+     * @deprecated no longer applied: an exceeded ImageMagick time limit ends the PHP process on ImageMagick 6
+     *     (see {@see self::liftTimeLimit()}); kept for code that reads it
+     */
     public const int TIME_SECONDS = 30;
+
+    /**
+     * @var int Seconds the decoder raises a finite ImageMagick time resource to (one year): far beyond any read, and
+     *     far below the values that overflow ImageMagick's own arithmetic (ImageMagick 7.1.2 reports "time limit
+     *     exceeded" at once for 2^63 - 1, ImageMagick's own "unlimited"). An unlimited resource is left untouched.
+     */
+    public const int TIME_LIMIT_LIFTED_SECONDS = 31536000;
 
     /**
      * Sets the Imagick resource limits of one decode.
@@ -74,7 +91,31 @@ class RasterImageDecoder
         Imagick::setResourceLimit(Imagick::RESOURCETYPE_AREA, static::AREA_PIXELS);
         Imagick::setResourceLimit(Imagick::RESOURCETYPE_WIDTH, static::MAX_SIDE_PIXELS);
         Imagick::setResourceLimit(Imagick::RESOURCETYPE_HEIGHT, static::MAX_SIDE_PIXELS);
-        Imagick::setResourceLimit(Imagick::RESOURCETYPE_TIME, static::TIME_SECONDS);
+        static::liftTimeLimit();
+    }
+
+    /**
+     * Lifts ImageMagick's time resource, called before every read. NEVER set a time limit on ImageMagick: when it is
+     * exceeded, ImageMagick 6 (6.9.11, Debian / Ubuntu) does not throw — it exits the whole PHP process with code 1
+     * (`time limit exceeded … GetImagePixelCache` on stderr, no exception, no shutdown function): a Messenger worker
+     * dies, a PHP-FPM child ends mid-request (502, no log entry). Its clock is process-wide and starts at the first
+     * pixel access after the limit was last set, not per image, so a long-lived process hits it on a tiny picture.
+     * ImageMagick 7 throws a catchable `ImagickException` instead.
+     *
+     * An unlimited resource (ImageMagick's default) is left as it is. A finite one — from the environment
+     * (`MAGICK_TIME_LIMIT`), `policy.xml` or other code of the process — is set to {@see self::TIME_LIMIT_LIFTED_SECONDS},
+     * which also restarts the clock: an environment limit is lifted; a `policy.xml` limit is a ceiling Imagick cannot
+     * raise, so the clock at least counts from this read, but one read longer than it still ends the process on
+     * ImageMagick 6: remove the `time` resource from `policy.xml` (`app:untrusted-input:check-runtime` reports it as
+     * `imagemagick-time-limit` UNSAFE on ImageMagick 6).
+     * @return void
+     */
+    public static function liftTimeLimit(): void
+    {
+        if ((float)Imagick::getResourceLimit(Imagick::RESOURCETYPE_TIME) >= (float)PHP_INT_MAX) {
+            return;
+        }
+        Imagick::setResourceLimit(Imagick::RESOURCETYPE_TIME, static::TIME_LIMIT_LIFTED_SECONDS);
     }
 
     /**

@@ -61,6 +61,14 @@ class ImageMagickProbeAnswer extends ValueObject
     public bool $isFormatListed = false;
 
     /**
+     * @var float|null The child's ImageMagick time resource in seconds after
+     *     {@see RasterImageDecoder::applyResourceLimits()}: unlimited (2^63 - 1), lifted
+     *     ({@see RasterImageDecoder::TIME_LIMIT_LIFTED_SECONDS}) or lower — a `policy.xml` ceiling Imagick cannot
+     *     raise; null when the record carries none (optional field)
+     */
+    public ?float $timeLimitSeconds = null;
+
+    /**
      * Reads the child's whole stdout: exactly one complete record, nothing before or after it.
      * @param string $childOutput
      * @return static|null null for anything else: no record, two records, a record without line feed, invalid
@@ -95,6 +103,10 @@ class ImageMagickProbeAnswer extends ValueObject
         if (!is_bool($recordFields['isFormatListed'] ?? null)) {
             return null;
         }
+        $timeLimitSeconds = $recordFields['timeLimitSeconds'] ?? null;
+        if ($timeLimitSeconds !== null && !is_int($timeLimitSeconds) && !is_float($timeLimitSeconds)) {
+            return null;
+        }
         $imageMagickProbeAnswer = new static();
         $imageMagickProbeAnswer->answer = $recordFields['answer'];
         $imageMagickProbeAnswer->message = $recordFields['message'];
@@ -102,7 +114,17 @@ class ImageMagickProbeAnswer extends ValueObject
         $imageMagickProbeAnswer->imagickExtensionVersion = $recordFields['imagickExtensionVersion'];
         $imageMagickProbeAnswer->formatsHash = $recordFields['formatsHash'];
         $imageMagickProbeAnswer->isFormatListed = $recordFields['isFormatListed'];
+        $imageMagickProbeAnswer->timeLimitSeconds = $timeLimitSeconds !== null ? (float)$timeLimitSeconds : null;
         return $imageMagickProbeAnswer;
+    }
+
+    /**
+     * @return bool true when the child named a time resource below {@see RasterImageDecoder::TIME_LIMIT_LIFTED_SECONDS}:
+     *     a ceiling the decoder could not lift (`policy.xml`)
+     */
+    public function hasTimeLimitCeiling(): bool
+    {
+        return $this->timeLimitSeconds !== null && $this->timeLimitSeconds < RasterImageDecoder::TIME_LIMIT_LIFTED_SECONDS;
     }
 
     public function uniqueKey(): string

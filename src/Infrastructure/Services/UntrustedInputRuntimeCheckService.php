@@ -41,6 +41,9 @@ use Throwable;
  * of all probes ({@see self::IMAGEMAGICK_PROBES_BUDGET_SECONDS}) are BROKEN. Results other than BROKEN are kept once
  * per process (memo) unless a fresh probe is asked for; the command always probes afresh.
  *
+ * `imagemagick-time-limit` reports a time resource ImageMagick keeps after the decoder lifted it (a `policy.xml`
+ * ceiling): UNSAFE on ImageMagick 6, which ends the whole PHP process when a read exceeds it.
+ *
  * The probe bodies are harmless (they draw nothing and read no file); on an unsafe runtime they are interpreted once.
  */
 class UntrustedInputRuntimeCheckService extends Service
@@ -86,6 +89,9 @@ class UntrustedInputRuntimeCheckService extends Service
     /** @var int Seconds all ImageMagick probes of one check may take together; the probes past it are BROKEN */
     public const int IMAGEMAGICK_PROBES_BUDGET_SECONDS = 60;
 
+    /** @var string The check of ImageMagick's time resource ({@see self::checkTimeLimitCannotEndProcess()}) */
+    public const string IMAGEMAGICK_TIME_LIMIT_CHECK_NAME = 'imagemagick-time-limit';
+
     /** @var int[] Signals of a native crash (SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGSYS) */
     public const array CRASH_SIGNALS = [4, 5, 6, 7, 8, 11, 31];
 
@@ -110,10 +116,10 @@ class UntrustedInputRuntimeCheckService extends Service
     /**
      * @var string The code of a probe child (`php -r`), constant: every value is an argument (the record prefix, the
      *     Composer autoloader, the mode, the coder, the base64 of the probe body). Writes exactly one
-     *     {@see ImageMagickProbeAnswer} record.
+     *     {@see ImageMagickProbeAnswer} record, with the time resource left after the decoder's limits.
      */
     public const string IMAGEMAGICK_PROBE_CHILD_CODE = <<<'PHP'
-        $answer = ['answer' => 'IMAGICK_MISSING', 'message' => '', 'imageMagickVersion' => '', 'imagickExtensionVersion' => '', 'formatsHash' => '', 'isFormatListed' => false];
+        $answer = ['answer' => 'IMAGICK_MISSING', 'message' => '', 'imageMagickVersion' => '', 'imagickExtensionVersion' => '', 'formatsHash' => '', 'isFormatListed' => false, 'timeLimitSeconds' => null];
         if (extension_loaded('imagick')) {
             require $argv[2];
             $formats = \Imagick::queryFormats();
@@ -121,6 +127,7 @@ class UntrustedInputRuntimeCheckService extends Service
             $answer['imagickExtensionVersion'] = (string)phpversion('imagick');
             $answer['formatsHash'] = hash('sha256', implode(',', $formats));
             \DDD\Infrastructure\Untrusted\RasterImageDecoder::applyResourceLimits();
+            $answer['timeLimitSeconds'] = (float)\Imagick::getResourceLimit(\Imagick::RESOURCETYPE_TIME);
             $probeBody = (string)base64_decode($argv[5], true);
             if ($argv[3] === 'raster') {
                 try {
@@ -186,6 +193,12 @@ class UntrustedInputRuntimeCheckService extends Service
                 fn(): UntrustedInputRuntimeCheck => $this->checkRasterCoderWorks($probeDeadline)
             );
             $untrustedInputRuntimeChecks->add($rasterCoderCheck);
+            $timeLimitCheck = $this->findMemoizedImageMagickCheck(
+                static::IMAGEMAGICK_TIME_LIMIT_CHECK_NAME,
+                $probeImageMagickCodersAgain,
+                fn(): UntrustedInputRuntimeCheck => $this->checkTimeLimitCannotEndProcess($probeDeadline)
+            );
+            $untrustedInputRuntimeChecks->add($timeLimitCheck);
         }
         foreach (static::FORBIDDEN_EXECUTABLES as $forbiddenExecutable) {
             $executablePath = (new ExecutableFinder())->find($forbiddenExecutable);
@@ -391,6 +404,63 @@ class UntrustedInputRuntimeCheckService extends Service
             return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_SAFE, 'PNG decoded, JPEG written');
         }
         return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_BROKEN, 'PNG/JPEG do not work: ' . substr($imageMagickProbeAnswer->message, 0, 300));
+    }
+
+    /**
+     * `imagemagick-time-limit`: whether ImageMagick's time resource can end the process. A probe child (raster mode)
+     * names the time resource left after {@see RasterImageDecoder::applyResourceLimits()}, which lifts a finite one: a
+     * value below {@see RasterImageDecoder::TIME_LIMIT_LIFTED_SECONDS} is a `policy.xml` ceiling. SAFE without a limit, and on ImageMagick 7 (an exceeded limit throws there);
+     * UNSAFE on ImageMagick 6 with a limit — one read longer than it exits the whole PHP process (exit 1, no
+     * exception): remove the `time` resource from `policy.xml`. BROKEN when the child gave no valid answer.
+     * @param float|null $probeDeadline `hrtime()` seconds after which no probe starts; null = no budget
+     * @return UntrustedInputRuntimeCheck
+     */
+    protected function checkTimeLimitCannotEndProcess(?float $probeDeadline = null): UntrustedInputRuntimeCheck
+    {
+        $checkName = static::IMAGEMAGICK_TIME_LIMIT_CHECK_NAME;
+        try {
+            $pngBytes = (string)base64_decode(static::RASTER_PROBE_PNG_BASE64, true);
+            $probeProcess = $this->runImageMagickProbeInChildProcess(static::IMAGEMAGICK_PROBE_MODE_RASTER, RasterImageDecoder::FORMAT_PNG, $pngBytes, $probeDeadline);
+        } catch (Throwable $throwable) {
+            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_BROKEN, 'time limit not probed: ' . substr($throwable->getMessage(), 0, 300));
+        }
+        $imageMagickProbeAnswer = $this->findValidProbeAnswer($probeProcess);
+        if ($imageMagickProbeAnswer === null) {
+            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_BROKEN, 'time limit not probed: the probe child gave no valid answer (' . $this->describeEndOfProcess($probeProcess) . ')');
+        }
+        $runtimeProblem = $this->findProbeRuntimeProblem($imageMagickProbeAnswer);
+        if ($runtimeProblem !== null) {
+            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_BROKEN, "time limit not probed: {$runtimeProblem}");
+        }
+        if ($imageMagickProbeAnswer->timeLimitSeconds === null) {
+            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_BROKEN, 'time limit not probed: the probe child named no time resource');
+        }
+        if (!$imageMagickProbeAnswer->hasTimeLimitCeiling()) {
+            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_SAFE, 'no ImageMagick time limit left by the decoder (decode time is bounded by the pixel, area, memory and disk limits)');
+        }
+        $timeLimitText = rtrim(rtrim(number_format($imageMagickProbeAnswer->timeLimitSeconds, 3, '.', ''), '0'), '.');
+        if ($this->findImageMagickMajorVersion($imageMagickProbeAnswer->imageMagickVersion) >= 7) {
+            return $this->createCheck(
+                $checkName,
+                UntrustedInputRuntimeCheck::STATUS_SAFE,
+                "policy.xml sets a time limit of {$timeLimitText} s; ImageMagick 7 throws when a read exceeds it (catchable)"
+            );
+        }
+        return $this->createCheck(
+            $checkName,
+            UntrustedInputRuntimeCheck::STATUS_UNSAFE,
+            "policy.xml sets a time limit of {$timeLimitText} s: ImageMagick 6 ends the whole PHP process (exit 1, no exception) "
+            . 'when a read exceeds it; remove the time resource from policy.xml'
+        );
+    }
+
+    /**
+     * @param string $imageMagickVersion `Imagick::getVersion()['versionString']`
+     * @return int the major version (`ImageMagick 6.9.11-60 …` → 6); 0 when unreadable (treated as ImageMagick 6)
+     */
+    protected function findImageMagickMajorVersion(string $imageMagickVersion): int
+    {
+        return preg_match('/ImageMagick (\d+)\./', $imageMagickVersion, $versionMatch) === 1 ? (int)$versionMatch[1] : 0;
     }
 
     /**

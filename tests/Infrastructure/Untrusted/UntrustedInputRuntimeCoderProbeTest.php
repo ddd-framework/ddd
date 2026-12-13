@@ -8,6 +8,7 @@ use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService;
 use DDD\Infrastructure\Untrusted\ImageMagickProbeAnswer;
 use DDD\Infrastructure\Untrusted\IsolatedProcess;
+use DDD\Infrastructure\Untrusted\RasterImageDecoder;
 use DDD\Infrastructure\Untrusted\UntrustedInputRuntimeCheck;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\ExecutableFinder;
@@ -71,6 +72,8 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
 
             public static ?string $otherFormatsHash = null;
 
+            public static ?string $otherImageMagickVersion = null;
+
             public function __construct(protected ?string $childShellScript)
             {
             }
@@ -81,6 +84,7 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
                 static::$memoizedSvgRasterizerCheck = null;
                 static::$childCount = 0;
                 static::$otherFormatsHash = null;
+                static::$otherImageMagickVersion = null;
             }
 
             public function checkOneCoder(string $coder, ?float $probeDeadline = null): UntrustedInputRuntimeCheck
@@ -91,6 +95,16 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
             public function checkRaster(): UntrustedInputRuntimeCheck
             {
                 return $this->checkRasterCoderWorks();
+            }
+
+            public function checkTimeLimit(): UntrustedInputRuntimeCheck
+            {
+                return $this->checkTimeLimitCannotEndProcess();
+            }
+
+            protected function findThisProcessImageMagickVersion(): string
+            {
+                return static::$otherImageMagickVersion ?? parent::findThisProcessImageMagickVersion();
             }
 
             protected function findPhpCliBinary(): ?string
@@ -240,6 +254,43 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
         $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $crashedCheck->status);
     }
 
+    public function testATimeLimitThatEndsTheProcessIsUnsafeOnlyOnImageMagick6(): void
+    {
+        $unlimitedRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_RASTER_WORKS, '', ['timeLimitSeconds' => 9.2233720368547758E18]);
+        $unlimitedCheck = $this->createServiceWithChildScript($this->buildChildScript($unlimitedRecord))->checkTimeLimit();
+        $this->assertSame(UntrustedInputRuntimeCheckService::IMAGEMAGICK_TIME_LIMIT_CHECK_NAME, $unlimitedCheck->name);
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $unlimitedCheck->status, $unlimitedCheck->detail);
+        $this->assertStringContainsString('no ImageMagick time limit', $unlimitedCheck->detail);
+
+        $imageMagick6Version = 'ImageMagick 6.9.11-60 Q16 aarch64 2021-01-25 https://imagemagick.org';
+        $policyRecord6 = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_RASTER_WORKS, '', ['timeLimitSeconds' => 60, 'imageMagickVersion' => $imageMagick6Version]);
+        $imageMagick6Service = $this->createServiceWithChildScript($this->buildChildScript($policyRecord6));
+        $imageMagick6Service::$otherImageMagickVersion = $imageMagick6Version;
+        $imageMagick6Check = $imageMagick6Service->checkTimeLimit();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNSAFE, $imageMagick6Check->status, $imageMagick6Check->detail);
+        $this->assertStringContainsString('time limit of 60 s: ImageMagick 6 ends the whole PHP process', $imageMagick6Check->detail);
+
+        $imageMagick7Version = 'ImageMagick 7.1.1-41 Q16-HDRI aarch64 22504 https://imagemagick.org';
+        $policyRecord7 = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_RASTER_WORKS, '', ['timeLimitSeconds' => 60, 'imageMagickVersion' => $imageMagick7Version]);
+        $imageMagick7Service = $this->createServiceWithChildScript($this->buildChildScript($policyRecord7));
+        $imageMagick7Service::$otherImageMagickVersion = $imageMagick7Version;
+        $imageMagick7Check = $imageMagick7Service->checkTimeLimit();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $imageMagick7Check->status, $imageMagick7Check->detail);
+        $this->assertStringContainsString('ImageMagick 7 throws', $imageMagick7Check->detail);
+
+        $imageMagick7Service::$otherImageMagickVersion = null;
+        $liftedRecord = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_RASTER_WORKS, '', ['timeLimitSeconds' => RasterImageDecoder::TIME_LIMIT_LIFTED_SECONDS]);
+        $liftedCheck = $this->createServiceWithChildScript($this->buildChildScript($liftedRecord))->checkTimeLimit();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $liftedCheck->status, $liftedCheck->detail);
+
+        $missingCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_RASTER_WORKS)))->checkTimeLimit();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $missingCheck->status);
+        $this->assertStringContainsString('named no time resource', $missingCheck->detail);
+
+        $badTypeOutput = $this->buildRecord(ImageMagickProbeAnswer::ANSWER_RASTER_WORKS, '', ['timeLimitSeconds' => '60']);
+        $this->assertNull(ImageMagickProbeAnswer::fromChildOutput($badTypeOutput));
+    }
+
     public function testThePerProbeTimeLimitAndTheBudgetOfAllProbesBoundTheTime(): void
     {
         $sleepingService = $this->createServiceWithChildScript('sleep 5');
@@ -257,13 +308,14 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
     public function testTheProbeResultsAreKeptOncePerProcessExceptBroken(): void
     {
         $refusedService = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized')));
-        $probeCount = count(UntrustedInputRuntimeCheckService::INTERPRETER_PROBE_BODIES) + 1;
+        // the interpreter coders, the raster check and the time-limit check
+        $probeCount = count(UntrustedInputRuntimeCheckService::INTERPRETER_PROBE_BODIES) + 2;
         $refusedService->checkRuntime();
         $refusedService->checkRuntime();
-        // the raster probe answers THREW here: BROKEN, probed again every time
-        $this->assertSame($probeCount + 1, $refusedService::$childCount);
+        // the raster probe answers THREW without a time resource here: both BROKEN, probed again every time
+        $this->assertSame($probeCount + 2, $refusedService::$childCount);
         $refusedService->checkRuntime(probeImageMagickCodersAgain: true);
-        $this->assertSame(2 * $probeCount + 1, $refusedService::$childCount);
+        $this->assertSame(2 * $probeCount + 2, $refusedService::$childCount);
     }
 
     public function testTheImageMagickAndPhpConfigurationReachesTheChildAndNothingElse(): void
@@ -304,6 +356,9 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
         foreach ($untrustedInputRuntimeChecks->getElements() as $untrustedInputRuntimeCheck) {
             if ($untrustedInputRuntimeCheck->name === 'raster-decode-and-encode') {
                 $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $untrustedInputRuntimeCheck->status, $untrustedInputRuntimeCheck->detail);
+            }
+            if ($untrustedInputRuntimeCheck->name === UntrustedInputRuntimeCheckService::IMAGEMAGICK_TIME_LIMIT_CHECK_NAME) {
+                $this->assertNotSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $untrustedInputRuntimeCheck->status, $untrustedInputRuntimeCheck->detail);
             }
             if (str_starts_with($untrustedInputRuntimeCheck->name, 'imagemagick-reads-')) {
                 $this->assertStringNotContainsString('not probed', $untrustedInputRuntimeCheck->detail);

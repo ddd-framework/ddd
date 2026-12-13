@@ -12,7 +12,6 @@ applies the policies in file order and the last match wins: deny everything, the
   <policy domain="resource" name="width" value="16KP"/>
   <policy domain="resource" name="height" value="16KP"/>
   <policy domain="resource" name="area" value="128MP"/>
-  <policy domain="resource" name="time" value="60"/>
   <policy domain="resource" name="list-length" value="32"/>
   <policy domain="system" name="max-memory-request" value="256MiB"/>
 
@@ -47,3 +46,8 @@ applies the policies in file order and the last match wins: deny everything, the
   binary with the same imagick and ImageMagick as the serving process (a PHP-FPM health check included); no CLI, no
   imagick in the CLI or another ImageMagick there is BROKEN (exit 1), and a coder that crashes the child is UNSAFE.
 - `RasterImageDecoder::applyResourceLimits()` stays at or below these ceilings (Imagick can only lower them).
+- **No `time` resource** (the template had `time` 60 before): ImageMagick 6 ends the whole PHP process (exit 1, no
+  exception) when a read exceeds it, and Imagick cannot raise a `policy.xml` ceiling. Remove the line from an existing
+  file; `app:untrusted-input:check-runtime` reports `imagemagick-time-limit` UNSAFE on ImageMagick 6 while it is
+  there. Do not set `MAGICK_TIME_LIMIT` either (the decoder lifts it, other Imagick code does not). Bound time by a
+  process deadline instead (`IsolatedProcess`, the worker's limits).

@@ -16,7 +16,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 
 #[AsCommand(
     name: 'app:untrusted-input:check-runtime',
-    description: 'Checks this runtime against the untrusted-input rule: ImageMagick refuses PS/EPS/PDF/SVG/MVG/MSL/TEXT, no Ghostscript on the PATH, PNG/JPEG work, and whether the SVG renderer (rsvg-convert under a memory cap) is installed and works, probed afresh. Exits 1 when anything is unsafe or broken (SVG rendering off is reported, not failed) — for the image build, deploys and CI'
+    description: 'Checks this runtime against the untrusted-input rule: ImageMagick refuses PS/EPS/PDF/SVG/MVG/MSL/TEXT, no Ghostscript on the PATH, PNG/JPEG work, no ImageMagick 6 time limit that would end the process, and whether the SVG renderer (rsvg-convert under a memory cap) is installed and works, probed afresh. Exits 1 when anything is unsafe or broken (SVG rendering off is reported, not failed) — for the image build, deploys and CI'
 )]
 class UntrustedInputCheckRuntime extends Command
 {
@@ -47,7 +47,7 @@ class UntrustedInputCheckRuntime extends Command
         if ($untrustedInputRuntimeChecks->hasUnavailableCapabilities()) {
             $symfonyStyle->note('An optional capability is off (UNAVAILABLE above, with its reason). SVG pictures from outside are rendered only by rsvg-convert under a memory cap: ' . SvgRasterizer::INSTALL_HINT . '.');
         }
-        $symfonyStyle->success('ImageMagick refuses every interpreter format, no Ghostscript on the PATH, raster coders work.');
+        $symfonyStyle->success('ImageMagick refuses every interpreter format, no Ghostscript on the PATH, raster coders work, no time limit can end the process.');
         return Command::SUCCESS;
     }
 }

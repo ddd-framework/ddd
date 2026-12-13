@@ -2,6 +2,26 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+- fix(untrusted): `RasterImageDecoder` no longer sets an ImageMagick time limit. On ImageMagick 6 (6.9.11, Debian /
+  Ubuntu) an exceeded `time` resource does not throw: it exits the whole PHP process with code 1 (`time limit
+  exceeded … GetImagePixelCache` on stderr) — a Messenger worker died, a PHP-FPM child would end mid-request with a
+  502 and no log entry. The limit was process-wide and counted from the first pixel access after it was set, not per
+  decode, so a long-lived worker died on a tiny picture 30 s after its first decode. `applyResourceLimits()` now calls
+  the new `RasterImageDecoder::liftTimeLimit()`: an unlimited time resource stays untouched, a finite one
+  (`MAGICK_TIME_LIMIT`, `policy.xml`, other code) is raised to `TIME_LIMIT_LIFTED_SECONDS` (one year), which also
+  restarts its clock. Decode time stays bounded by the pixel, area, memory and disk limits. `TIME_SECONDS` is
+  deprecated and no longer applied.
+- feat(untrusted): `app:untrusted-input:check-runtime` reports `imagemagick-time-limit`: UNSAFE (exit 1) when
+  ImageMagick 6 keeps a time limit from `policy.xml`, SAFE without one or on ImageMagick 7 (which throws).
+  `ImageMagickProbeAnswer` carries the child's `timeLimitSeconds` (optional).
+- Host / operator: remove `<policy domain="resource" name="time" …/>` from the image's `policy.xml` (the template in
+  the skill `ddd-untrusted-input-specialist` had `time` 60; Imagick cannot raise a policy ceiling, and on
+  ImageMagick 6 one read longer than it ends the process) and do not set `MAGICK_TIME_LIMIT`. Until then the runtime
+  check fails on ImageMagick 6 images. A hard time bound belongs to the process (`IsolatedProcess`, the worker's
+  limits), never to ImageMagick.
+
 ## 4.6.0
 
 - feat(files): a file source may answer pictures of its files itself. The optional extension

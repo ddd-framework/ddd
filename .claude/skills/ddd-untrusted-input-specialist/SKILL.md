@@ -37,7 +37,7 @@ dimensions).
 
 | Need | Use | Never |
 |---|---|---|
-| decode an image | `RasterImageDecoder::readBlob($bytes)` / `readFirstFrameOfFile($path)`; `probe($bytes)` → `RasterImageInfo` (width, height, mimeType from the bytes); `detectFormat()` / `isAllowed()`; encode with `setOutputFormat($imagick, 'jpg')` (upper-case coder name) | `new Imagick()` + `readImageBlob()` (the magic bytes pick the coder: PostScript runs Ghostscript) |
+| decode an image | `RasterImageDecoder::readBlob($bytes)` / `readFirstFrameOfFile($path)`; `probe($bytes)` → `RasterImageInfo` (width, height, mimeType from the bytes); `detectFormat()` / `isAllowed()`; encode with `setOutputFormat($imagick, 'jpg')` (upper-case coder name); every read sets the pixel, area, memory and disk limits (`applyResourceLimits()`) and NO time limit (`liftTimeLimit()`, below) | `new Imagick()` + `readImageBlob()` (the magic bytes pick the coder: PostScript runs Ghostscript); `Imagick::setResourceLimit(Imagick::RESOURCETYPE_TIME, …)` |
 | fetch a URL from outside | `GuardedHttpFetchService::fetch($url, $maxBytes, $timeout, $maxRedirects, $allowedContentTypes, $requestHeaders, $totalTimeoutSeconds, $followMetaRefresh, $crossOriginRequestHeaderNames)` (container service) → `GuardedHttpFetchResult` (`isSuccessful()`, `body`, `charset`, `refusalReason`); several at once: `fetchMultiple($urls, …, $maxConcurrency)` → `GuardedHttpFetchResults`; the next checked address after a failed connect (below) | Guzzle / `file_get_contents($url)` / `get_headers()` on a user URL |
 | a fetched HTML page as text for a model | `HtmlMarkdownConverter::convertHtmlToMarkdown($html, $baseUrl, $charset)` → `HtmlMarkdown` (`title`, `markdown`, `isTruncated`); `convertPlainTextToMarkdown()`; below | an own DOM walk, a third-party HTML parser, `strip_tags()` |
 | parse XML / HTML | `SafeXml::loadXml()` / `loadSimpleXml()` / `loadHtml()` (reads UTF-8 whatever the page declares, `SafeXml::HTML_PARSE_IGNORE_ENCODING`: convert first with `HtmlMarkdownConverter::convertToUtf8()`; invalid UTF-8 is replaced by U+FFFD, never read as Latin-1) / `createReader()` read node by node with `SafeXml::readNextNode()` (refuses a DOCTYPE in any encoding: the byte check before the parse sees only ASCII-compatible text; an empty document is refused before the parser); no libxml error is collected or reported (`SafeXml::LIBXML_SILENT_FLAGS`, internal error list off during the parse) | `DOMDocument::loadXML()` with `LIBXML_NOENT` / `DTDLOAD` / `PARSEHUGE`, `simplexml_load_string()`, `libxml_use_internal_errors(true)` around a parse of foreign bytes (every error kept in memory) |
@@ -520,6 +520,8 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   record, a non-zero exit or past the budget is BROKEN, never SAFE. "Unable to set format" is refused only for a coder
   missing from the child's `Imagick::queryFormats()` (`ImageMagickProbeAnswer::$isFormatListed`;
   `UntrustedInputRuntimeCheckService::UNKNOWN_FORMAT_MESSAGE_PATTERN`), a listed one is BROKEN.
+  `imagemagick-time-limit` is UNSAFE when ImageMagick 6 keeps a time limit from `policy.xml` (it would end the
+  process; below).
   Two more entries, never a failure: `inherited-descriptor-closing` (SAFE when bash or busybox closes the inherited
   descriptors, UNAVAILABLE when isolated processes inherit them as before) and `process-sandbox` (UNAVAILABLE when
   bubblewrap does not run here — the detail names util-linux `unshare` 2.36.1 and gVisor —, and also when it runs with
@@ -532,6 +534,28 @@ The decoder is the first fence; the image's `policy.xml` must deny every coder e
 delegate and `@file` lists, and set resource ceilings — so vendor code or a forgotten call cannot reach Ghostscript
 either. Template and install notes: [references/imagemagick-policy.md](references/imagemagick-policy.md). Remove
 Ghostscript from images that do not need it (LibreOffice and ClamAV do not).
+
+**No time limit in ImageMagick — ever.** When its `time` resource is exceeded, ImageMagick 6 (6.9.11, Debian /
+Ubuntu) does not throw: it exits the whole PHP process with code 1 (`time limit exceeded … GetImagePixelCache` on
+stderr; no exception, no `finally`, no shutdown function). A Messenger worker dies mid-message; a PHP-FPM child ends
+mid-request (502, nothing logged). The clock is process-wide, not per image: it starts at the first pixel access after
+the limit was last set, so a worker that set 30 s at boot dies on a 1×1 PNG an hour later. ImageMagick 7 throws a
+catchable `ImagickException` instead (7.1.1 measures per image); ImageMagick 7.1.2 reports "time limit exceeded" at
+once when 2^63 − 1 (its own "unlimited") is set explicitly.
+
+- `RasterImageDecoder::applyResourceLimits()` sets no time limit; it calls `RasterImageDecoder::liftTimeLimit()`: an
+  unlimited resource stays untouched, a finite one (`MAGICK_TIME_LIMIT`, `policy.xml`, other code) is set to
+  `RasterImageDecoder::TIME_LIMIT_LIFTED_SECONDS` (one year), which also restarts the clock. An environment limit is
+  lifted; a `policy.xml` limit is a ceiling Imagick cannot raise — remove it (the template has none).
+  `RasterImageDecoder::TIME_SECONDS` is deprecated and no longer applied.
+- Decode time is bounded by the pixel, area, width / height, memory and disk limits and by `probe()` before a decode.
+  A hard bound on time belongs to a process: run the work as an `IsolatedProcess` (its timeout) or rely on the
+  worker's own deadline — never ImageMagick's time resource.
+- `app:untrusted-input:check-runtime` reports `imagemagick-time-limit`
+  (`UntrustedInputRuntimeCheckService::IMAGEMAGICK_TIME_LIMIT_CHECK_NAME`): a probe child names the time resource
+  left after the decoder's limits (`ImageMagickProbeAnswer::$timeLimitSeconds`,
+  `ImageMagickProbeAnswer::hasTimeLimitCeiling()`); UNSAFE (exit 1) on ImageMagick 6 with a `policy.xml` ceiling,
+  SAFE without one or on ImageMagick 7.
 
 ## Traps
 
