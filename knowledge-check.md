@@ -68,8 +68,16 @@ Since: v4.4.0
   budget and had no total time — charged page by page, `maxOcrSeconds` (300) for all of it; (6) a long flow paragraph
   with one page allowed came back as 5 999 characters on one page without a word — cut into pages of
   `FLOW_PAGE_CHARACTERS`, and every cut by a cap sets `DocumentText::$isTruncated`.
+- Fourth round after a third independent review (three P2 findings, each with a test in `DocumentTextExtractionLimitsTest`
+  failing on the third-round code): (1) OCR rendered every page at 200 dpi in one `pdftoppm` run without a pixel cap —
+  now one page at a time (`-f N -l N -singlefile`), at most `MAX_OCR_PAGE_PIXELS` (resolution from the page size,
+  `buildOcrRenderSizeArguments()`), the image checked against `MAX_OCR_PAGE_IMAGE_BYTES` and deleted after OCR;
+  checked with real poppler and tesseract; (2) the flow page count ignored the room left at paragraph boundaries and
+  dropped text was not marked — `DocumentTextFlowPages` paginates the whole document, and `isTruncated` is set for
+  pages past `maxExtractedPages` too; (3) a repeated OpenDocument cell was clamped at `MAX_ODF_REPEAT`, losing a
+  repetition and shifting later cells — every column kept up to `MAX_SHEET_COLUMNS`, a row cut, never shifted.
 - Open, not blocking: poppler / tesseract run as `IsolatedProcess::create()` (time limit, `prlimit` where installed,
-  descriptors closed, stripped env), not in the bubblewrap sandbox; `pdftoppm -r 200` has no pixel cap for huge page sizes (bounded by time limit and `prlimit`); a streamed
+  descriptors closed, stripped env), not in the bubblewrap sandbox; a streamed
   part is still walked to its end for counting (CPU bounded by `MAX_XML_PART_BYTES`: about 4.6 s for 3.8 million
   cells).
 - Skills new or updated, their `description` triggers: no new skill. `ddd-untrusted-input-specialist`: the change had
