@@ -11,7 +11,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   the translations) or holding markup such as `<path>` (`ServerMessagesManifest::MARKUP_IN_KEY_PATTERN`; the import
   strips it, the stored key no longer matches the text). A package whose CI runs the check with this Core version goes
   red on such a message: shorten it (detail into a `%s` value or the hint), write `PATH` / `ID` instead of `<path>` /
-  `<id>`, rebuild the manifest. Applications: nothing to change.
+  `<id>`, rebuild the manifest. Applications: nothing to change. Partner releases: `mgamadeus/ddd-agent-sandbox` 3.6.2
+  shortens its one message over the limit (the drive commit message, 266 characters with `<path>`);
+  `@mgamadeus/ddd-admin-ui` 0.25.3 applies the same two limits to its npm text keys.
 
 ## 4.7.1
 

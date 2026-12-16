@@ -509,7 +509,7 @@ no kernel):
 
 ```bash
 vendor/bin/ddd-server-messages build            # in a package: keys from src/, hints kept (written by hand)
-vendor/bin/ddd-server-messages build --check    # CI: exit 1 when outdated, a hint has < 40 characters, or a message is no storable key
+vendor/bin/ddd-server-messages build --check    # CI: exit 1 when outdated, a hint has < 40 characters, or a message is too long / has markup
 vendor/bin/ddd-server-messages collect --vendor-dir vendor --out var/server-messages.json   # in an application
 ```
 
@@ -526,11 +526,12 @@ vendor/bin/ddd-server-messages collect --vendor-dir vendor --out var/server-mess
   `{ packages, keys: [{ key, text, hint, origins, packages }] }` (a key listed twice keeps the longest hint).
 - **Application export:** add the collected keys like the UI texts of the npm manifests, and never prune a key a
   package lists.
-- **A message is a storable translation key:** an application stores each message as an app translation key, whose
-  column holds 255 characters, and its import strips markup. `build --check` therefore fails on a message longer than
-  255 characters (`ServerMessagesManifest::MAXIMUM_KEY_LENGTH`) and on a message holding markup such as `<path>` or
-  `<b>` (`ServerMessagesManifest::MARKUP_IN_KEY_PATTERN`; a lone `<` or `>` is no markup). Shorten the message and put
-  the detail into a placeholder value (`%s`) or the hint; write `PATH` or `ID` instead of `<path>` or `<id>`.
+- **A message is a storable translation key:** an application stores each message as an app translation key. The key
+  column of its translations holds 255 characters, and its import strips markup. `build --check` therefore fails on a
+  message longer than 255 characters (`ServerMessagesManifest::MAXIMUM_KEY_LENGTH`) and on a message holding markup
+  such as `<path>` or `<b>` (`ServerMessagesManifest::MARKUP_IN_KEY_PATTERN`; a lone `<` or `>` is no markup). Shorten
+  the message and put the detail into a placeholder value (`%s`) or the hint; write `PATH` or `ID` instead of `<path>`
+  or `<id>`.
 
 ### Renames of packages (machine-readable)
 

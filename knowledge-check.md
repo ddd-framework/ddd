@@ -1,53 +1,49 @@
-# Knowledge check 4.7.1
+# Knowledge check 4.7.2
 
-Version: 4.7.1
-Since: v4.7.0
+Version: 4.7.2
+Since: v4.7.1
 
 ## Changelog entries
 
-- fix(untrusted): every sandbox run gets an info file of its own (`<workingDirectory>.sandbox-info-<random>.json`, `IsolatedProcess::SANDBOX_INFO_FILE_INFIX`). The name was derived from the working directory alone, and a caller that keeps only `->process` never removed it, so the SECOND `IsolatedProcess::createSandboxed()` in one working directory (text, then OCR page by page) failed with "The sandbox info file cannot be created exclusively". The file is still created exclusively, now through `IsolatedProcess::createSandboxInfoFileAtPath()`. `IsolatedProcess::removeWorkingDirectory()` also removes the info files of its working directory (`IsolatedProcess::removeSandboxInfoFiles()`); `IsolatedSandboxProcess::removeSandboxInfoFile()` is unchanged. — `ddd-untrusted-input-specialist` › SKILL.md (bubblewrap sandbox section, info-file bullet: `createSandboxInfoFile()` / `createSandboxInfoFileAtPath()`, the per-run name with `SANDBOX_INFO_FILE_INFIX`, several runs in one working directory, `removeWorkingDirectory()` / `removeSandboxInfoFiles()`); docblocks of `IsolatedProcess`
-- test: `GuardedHttpFetchNetworkTest` stops the workers of its `php -S` server (PHP_CLI_SERVER_WORKERS) before the parent, also from a shutdown function; they outlived every run before. — none needed: test-suite hygiene, no behaviour of the package changes (the test's own docblock and the CHANGELOG describe it)
+- feat(server-messages): `ddd-server-messages build --check` fails on a server message an application cannot store as an app translation key: longer than 255 characters (`ServerMessagesManifest::MAXIMUM_KEY_LENGTH`, the key column of the translations) or holding markup such as `<path>` (`ServerMessagesManifest::MARKUP_IN_KEY_PATTERN`; the import strips it, the stored key no longer matches the text). A package whose CI runs the check with this Core version goes red on such a message: shorten it (detail into a `%s` value or the hint), write `PATH` / `ID` instead of `<path>` / `<id>`, rebuild the manifest. Applications: nothing to change. Partner releases: `mgamadeus/ddd-agent-sandbox` 3.6.2 shortens its one message over the limit (the drive commit message, 266 characters with `<path>`); `@mgamadeus/ddd-admin-ui` 0.25.3 applies the same two limits to its npm text keys. — README › "Server messages of packages (text export)" (bullet "A message is a storable translation key", the `build --check` line); `ddd-composer-update-version` › Step 5a item 5 (server-messages check beside the knowledge gate, how to fix each finding; description trigger "the knowledge or server-messages check fails"); `ddd-endpoint-specialist` › Error Handling › "Message texts of 4xx exceptions" (write the text as a storable key); docblocks and usage text of `ServerMessagesManifest`
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `IsolatedProcess::SANDBOX_INFO_FILE_INFIX` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::createSandboxInfoFileAtPath()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `IsolatedProcess::removeSandboxInfoFiles()` | src/Infrastructure/Untrusted/IsolatedProcess.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `ServerMessagesManifest::MARKUP_IN_KEY_PATTERN` | tools/ServerMessages/ServerMessagesManifest.php | README.md, .claude/skills/ddd-composer-update-version/SKILL.md |
+| `ServerMessagesManifest::MAXIMUM_KEY_LENGTH` | tools/ServerMessages/ServerMessagesManifest.php | README.md, .claude/skills/ddd-composer-update-version/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change. `git log v4.7.0..HEAD`: `44747513` test (php -S
-  workers), `3359164d` fix(untrusted). Loaded `ddd-composer-update-version` (Step 5a); read the `## Unreleased`
-  entries, the net diff `v4.7.0..HEAD` (code, tests, skill, CHANGELOG), `ddd-standards` and its references.
-- Verified against code: `createSandboxInfoFile()` builds `<workingDirectory>` + `SANDBOX_INFO_FILE_INFIX` + 16 hex
-  characters (`random_bytes(8)`) + `.json` and creates it through `createSandboxInfoFileAtPath()` (`fopen` mode `x`,
-  0600; the exception text is unchanged); `removeSandboxInfoFiles()` globs that pattern beside the working directory and
-  unlinks files and links (never follows them); `removeWorkingDirectory()` calls it first, also when the directory is
-  gone already; the probe's own fixed-name cleanup was dropped in favour of it. The callers in Core that remove their
-  working directory (`DocumentTextExtractionService`) need no change.
-- Signatures (`git diff v4.7.0 -- src`): only additions (1 public constant, 2 public static methods); no public or
-  protected signature removed or changed. `IsolatedSandboxProcess::removeSandboxInfoFile()` and `$sandboxInfoPath`
-  are unchanged, so callers that remove the file per run (e.g. a module's converter service) keep working.
-- Skills new or updated, their `description` triggers: no new skill. `ddd-untrusted-input-specialist` body updated by
-  the change. Its description already names `IsolatedProcess (bubblewrap sandbox, gVisor)`, "reading a document's
-  text", "PDF" and "running a converter", which route the failure (OCR of a scanned PDF, a second sandbox run) to it;
-  the description stays as is (1,021 characters, limit 1,024).
-- References and READMEs updated: none needed. README › Untrusted input names `IsolatedProcess` only as a helper;
-  `references/sandbox-under-gvisor.md` mentions "the info file" without a name or a count, which still holds.
-- Stale knowledge removed: searched skills, references, README, docblocks, config and tests for `.sandbox-info.json`,
-  `sandbox-info` and "info file" wording: the fixed name is gone everywhere (the only hits are the new per-run pattern in
-  the CHANGELOG entry and the `IsolatedProcess` docblock); "a file beside the working directory" (SKILL.md) and "written
-  next to it" (`createSandboxed()` docblock) still hold. Older CHANGELOG entries describe their release and stay.
-  Packages that link here: the cloud drive server module calls `removeSandboxInfoFile()` per run and never builds the
-  name itself; nothing stale there.
-- Standards (`ddd-standards`): no token, signed link, HMAC, secret, setting or env variable added; the random part of
-  the file name is `random_bytes()`, a name, not a credential.
-- Server messages: `bin/ddd-server-messages build --check`: 42 server messages, 0 problems (the exception text is
-  unchanged).
-- Gate: `bin/ddd-knowledge-check release` with `composer.json` at 4.7.1: 3 new symbols, 3 named, 0 not named; 1577
-  symbols and 45 links checked, 0 findings; OK.
+- Checked by: a fresh session that did not build the change. `git log v4.7.1..HEAD`: `30ee4be5`
+  feat(server-messages). Loaded `ddd-composer-update-version` (Step 5a); read the `## Unreleased` entry, the net diff
+  `v4.7.1..HEAD` (tool, test, README, CHANGELOG) and `ddd-standards`.
+- Verified against code: `findManifestProblems()` adds a problem when `mb_strlen(key) > MAXIMUM_KEY_LENGTH` (255) and
+  when the key matches `MARKUP_IN_KEY_PATTERN` (`<` followed by a letter, `!` or `/`, up to the next `>`): `<path>`,
+  `</p>`, `<!-- -->` match, `x < y > z` and `a<-b>` do not, as the README says. Both problems make `build --check`
+  exit 1; `build` itself still writes the manifest. Tests: `testTheCheckFailsOnAMessageLongerThanATranslationKeyAndOnMarkupInAMessage`,
+  `testBuildCheckFailsOnAMessageWithMarkupOfAPackage`.
+- Signatures (`git diff v4.7.1 -- src tools`): only additions (2 public constants); no public or protected signature
+  removed or changed; `src/` untouched.
+- Effect on the packages: the new check run over the server-message manifests of the agent packages, the drive and
+  translations: only the agent sandbox (3.6.1) had a finding (the drive commit message, 266 characters with `<path>`),
+  fixed for 3.6.2; the changelog entry names that release and the admin UI's matching npm check (0.25.3).
+- Skills new or updated, their `description` triggers: no new skill. Gap fixed: no skill named the server-messages
+  check, so a session whose package CI went red on it had no route. `ddd-composer-update-version` gets Step 5a item 5
+  and the trigger "the knowledge or server-messages check fails" (description shortened elsewhere to stay at 1,021
+  characters, limit 1,024, no hash character). `ddd-endpoint-specialist` gets "Message texts of 4xx exceptions", so a
+  session writing an exception message learns the limits before CI does.
+- References and READMEs updated: README › "Server messages of packages (text export)" (in the change; this pass
+  reflowed the bullet into two sentences and named the check's failure in the code comment as "too long / has markup").
+  AGENTS.md › Key Files already points to that README section.
+- Stale knowledge removed: searched README, AGENTS.md, skills and the tool's usage text for the old "outdated or a hint
+  is shorter than 40 characters" wording of `--check`: both places now name the new problems; nothing else describes
+  what `--check` checks. Older CHANGELOG entries describe their release and stay.
+- Standards (`ddd-standards`): no token, signed link, HMAC, secret, setting or env variable added; the limits are
+  constants of a build tool, not settings.
+- Server messages: `bin/ddd-server-messages build --check`: see Gate below.
+- Gate: see Gate below.
 
 ## Trigger questions
 
@@ -55,5 +51,5 @@ A session given only the skill descriptions; the skill it picked:
 
 | Question | Picked | Expected |
 |---|---|---|
-| OCR of scanned PDFs fails on the second page with "The sandbox info file cannot be created exclusively"; the text pass of the same file worked. | ddd-untrusted-input-specialist (+ ddd-service-specialist) | ddd-untrusted-input-specialist |
-| Can I run two `IsolatedProcess::createSandboxed()` calls in the same working directory, and who removes the info files afterwards? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| The CI of my package went red: `ddd-server-messages build --check` says "message longer than 255 characters, too long for an app translation key". What do I change? | ddd-composer-update-version | ddd-composer-update-version |
+| I am adding a `BadRequestException` to an endpoint of a module; may its message name the path as `<path>` and explain the cause in three sentences? | ddd-endpoint-specialist | ddd-endpoint-specialist |

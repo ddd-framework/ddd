@@ -1,6 +1,6 @@
 ---
 name: ddd-composer-update-version
-description: "Release DDD packages and move apps onto them: knowledge gate before every tag (ddd-knowledge-check, knowledge-check.md), version only at release (PRs set none, entries under Unreleased), Conventional Commits, bump, tag (tags never moved), Packagist. Apps pin every mgamadeus/* exactly; freeze = a maintenance branch from the pinned tag; hotfix = patch release, a Composer patch only as exception. Covers the platform-flag policy (apps pin config.platform.php, plain composer update -W; broad --ignore-platform-reqs poisons the lock), the vendor-copy hazard (never release from vendor/mgamadeus), the module release order, the dependency-floor cascade, troubleshooting a version not landing. Use when releasing any DDD package, the knowledge check fails, merging a PR that set a version, pinning or moving an app's mgamadeus/* versions, an app lags behind a release, a freeze or hotfix, running composer update in an app, choosing platform flags, propagating a fix through the module chain, or moving an app to Symfony 7.4."
+description: "Release DDD packages and move apps onto them: knowledge gate before every tag (ddd-knowledge-check, knowledge-check.md), version only at release (PRs: only an Unreleased entry), Conventional Commits, bump, tag (tags never moved), Packagist. Apps pin every mgamadeus/* exactly; freeze = a maintenance branch from the pinned tag; hotfix = patch release, a Composer patch the exception. Covers the platform-flag policy (apps pin config.platform.php, plain composer update -W; broad --ignore-platform-reqs poisons the lock), the vendor-copy hazard (never release from vendor/), the module release order, the dependency-floor cascade, troubleshooting a version not landing. Use when releasing any DDD package, the knowledge or server-messages check fails, merging a PR that set a version, pinning or moving an app's mgamadeus/* versions, an app lags behind a release, a freeze or hotfix, running composer update in an app, choosing platform flags, propagating a fix through the module chain, or moving an app to Symfony 7.4."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -162,6 +162,14 @@ No version is tagged before its knowledge is complete. In order:
    exists, `knowledge-check.md` names this version and has no `MISSING` / `TODO` as a word (a name such as
    `CONTENT_OBJECT_MISSING` does not count). Commit `knowledge-check.md` with the release commit. Red means no tag. The CI of every package runs `vendor/bin/ddd-knowledge-check` on `main`, so the
    tag waits for that job as for the tests.
+
+5. **Server messages:** a PHP package with `i18n/server-messages.json` runs `vendor/bin/ddd-server-messages build
+   --check` beside the knowledge check (CI runs it too). It is red when the manifest is outdated, a hint has fewer
+   than 40 characters, or a message cannot be an app translation key: longer than 255 characters
+   (`ServerMessagesManifest::MAXIMUM_KEY_LENGTH`) or holding markup like `<path>`
+   (`ServerMessagesManifest::MARKUP_IN_KEY_PATTERN`). Fix the message in `src/` (shorter, detail into a `%s` value or
+   the hint, `PATH` / `ID` instead of `<path>` / `<id>`), then `build` again. README › "Server messages of packages
+   (text export)".
 
 Core has no CI: run `bin/ddd-knowledge-check release` in Core before its tag. Tool, settings and what counts:
 README › "Knowledge check of packages (release gate)".

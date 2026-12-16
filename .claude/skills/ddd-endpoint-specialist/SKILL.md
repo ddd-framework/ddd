@@ -597,6 +597,13 @@ use DDD\Infrastructure\Exceptions\BadGatewayException;         // 502
 use DDD\Infrastructure\Exceptions\ServiceUnavailableException; // 503, optional Retry-After
 ```
 
+**Message texts of 4xx exceptions:** a client translates the message of a `BadRequestException`, `NotFoundException`
+and the other 4xx exceptions by its English text, which an application stores as a translation key. Write it as one
+sentence of at most 255 characters with no markup (`PATH`, `ID` or a `%s` value instead of `<path>`, `<id>`); detail
+that makes it longer goes into a `%s` value. A package lists these texts in `i18n/server-messages.json`, and
+`ddd-server-messages build --check` refuses a longer text or one with markup (README › "Server messages of packages
+(text export)").
+
 **Response headers of an exception:** an exception that implements `ExceptionWithResponseHeadersInterface`
 (`getResponseHeaders()`: header values by name) gets those headers on its JSON error response from `ExceptionListener`;
 the body and the status stay as for any DDD exception. `ServiceUnavailableException` uses it for `Retry-After`:
