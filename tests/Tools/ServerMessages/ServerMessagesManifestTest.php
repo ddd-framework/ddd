@@ -87,6 +87,56 @@ PHP;
         self::assertSame(ServerMessagesManifest::EXIT_SUCCESS, $this->runQuietly(['build', '--package-dir', $packageDirectory, '--check']));
     }
 
+    public function testTheCheckFailsOnAMessageLongerThanATranslationKeyAndOnMarkupInAMessage(): void
+    {
+        $longMessage = 'The basket ' . str_repeat('holds an item that is no longer sold, ', 7) . 'remove it first.';
+        self::assertGreaterThan(ServerMessagesManifest::MAXIMUM_KEY_LENGTH, mb_strlen($longMessage));
+        $manifest = ['keys' => [
+            ['key' => 'The basket is empty.', 'hint' => 'Error message when an order is placed with an empty basket.'],
+            ['key' => $longMessage, 'hint' => 'Error message when the basket holds items that are no longer sold.'],
+            ['key' => 'Check `order diff <path>` before you order again.', 'hint' => 'Error message after an order the shop did not confirm.'],
+            ['key' => 'Check `order diff PATH` before you order again.', 'hint' => 'Error message after an order the shop did not confirm.'],
+        ]];
+
+        $problems = ServerMessagesManifest::findManifestProblems($manifest);
+
+        self::assertCount(2, $problems);
+        self::assertStringStartsWith('message longer than 255 characters (' . mb_strlen($longMessage) . ')', $problems[0]);
+        self::assertStringStartsWith('markup in a message', $problems[1]);
+        self::assertStringContainsString('order diff <path>', $problems[1]);
+
+        $exactlyAtTheLimit = str_repeat('a b ', 63) . 'abc';
+        self::assertSame(ServerMessagesManifest::MAXIMUM_KEY_LENGTH, mb_strlen($exactlyAtTheLimit));
+        self::assertSame([], ServerMessagesManifest::findManifestProblems(['keys' => [
+            ['key' => $exactlyAtTheLimit, 'hint' => 'A message of exactly the length a translation key column holds.'],
+            ['key' => 'Use a < b or a > b, never both.', 'hint' => 'A comparison sign is no markup and stays in the message.'],
+        ]]));
+    }
+
+    public function testBuildCheckFailsOnAMessageWithMarkupOfAPackage(): void
+    {
+        $markupPackageDirectory = $this->buildPackageWithOneHintedMessage('Links of the form order/<id> are not supported here.');
+        self::assertSame(ServerMessagesManifest::EXIT_FAILURE, $this->runQuietly(['build', '--package-dir', $markupPackageDirectory, '--check']), 'markup in a message fails the check');
+
+        $this->tearDown();
+        $plainPackageDirectory = $this->buildPackageWithOneHintedMessage('Links of the form order/ID are not supported here.');
+        self::assertSame(ServerMessagesManifest::EXIT_SUCCESS, $this->runQuietly(['build', '--package-dir', $plainPackageDirectory, '--check']), 'the same message without markup passes');
+    }
+
+    /** A package whose one message has a hint, built: its manifest is current. */
+    protected function buildPackageWithOneHintedMessage(string $message): string
+    {
+        $packageDirectory = $this->createPackage([
+            'src/Domain/Orders/Services/OrdersService.php' => "<?php\nclass OrdersService { public function placeOrder(): void { throw new BadRequestException('{$message}'); } }\n",
+        ]);
+        $this->runQuietly(['build', '--package-dir', $packageDirectory]);
+        $manifestFile = $packageDirectory . '/' . ServerMessagesManifest::MANIFEST_PATH;
+        $manifest = json_decode((string)file_get_contents($manifestFile), true);
+        $manifest['keys'][0]['hint'] = 'Error message when the user pasted an order reference this page cannot look up.';
+        file_put_contents($manifestFile, json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
+        return $packageDirectory;
+    }
+
     public function testToolsWorkersAndExcludedFilesAreNotScanned(): void
     {
         $packageDirectory = $this->createPackage([

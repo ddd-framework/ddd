@@ -26,6 +26,10 @@ use Throwable;
  * `@server-messages-ignore-file`, or matching `DEFAULT_EXCLUDED_FILES` or a pattern of the manifest's `excludedFiles`, is
  * not scanned; the scanned folders are `DEFAULT_SCAN_DIRECTORIES` unless the manifest names its own `scanDirectories`.
  *
+ * A message is an application's translation key as it stands: at most 255 characters (`MAXIMUM_KEY_LENGTH`, the key
+ * column of the translations) and no markup like `<path>` (`MARKUP_IN_KEY_PATTERN`; the import strips it). `build
+ * --check` reports both.
+ *
  * Plain PHP on purpose: it runs in a package's CI and in an application's export without booting a kernel.
  */
 class ServerMessagesManifest
@@ -38,6 +42,15 @@ class ServerMessagesManifest
 
     /** A hint shorter than this cannot tell a translator what failed and where it shows */
     public const int MINIMUM_HINT_LENGTH = 40;
+
+    /** The longest key an application stores as an app translation: the key column of its translations holds 255 */
+    public const int MAXIMUM_KEY_LENGTH = 255;
+
+    /**
+     * Markup in a key (`<path>`, `<b>`, `</p>`): an application's import into its translations strips it, so the stored
+     * key no longer matches the text the endpoint sends. A message writes `PATH`, `ID` or a `%s` placeholder instead.
+     */
+    public const string MARKUP_IN_KEY_PATTERN = '/<[A-Za-z!\/][^<>]*>/';
 
     /** Sources an endpoint's caller can reach; a manifest's `scanDirectories` replaces the list */
     public const array DEFAULT_SCAN_DIRECTORIES = [
@@ -79,7 +92,8 @@ class ServerMessagesManifest
 Usage:
   ddd-server-messages build [--package-dir <dir>] [--check]
       Scans the endpoint-reachable folders of <dir>/src and writes <dir>/i18n/server-messages.json (keys generated, hints kept).
-      --check: writes nothing; exit 1 when the file is outdated or a hint is shorter than 40 characters.
+      --check: writes nothing; exit 1 when the file is outdated, a hint is shorter than 40 characters, or a message
+      cannot be an app translation key: longer than 255 characters or holding markup like <path>.
   ddd-server-messages collect [--vendor-dir <dir>] [--out <file>]
       Merges the i18n/server-messages.json of every installed package below <dir>/mgamadeus/* (default ./vendor)
       into one JSON document for an application's text export (stdout or --out).
@@ -197,6 +211,9 @@ TEXT;
     }
 
     /**
+     * The problems of a manifest: a hint too short for a translator, and a message an application cannot store as an
+     * app translation key (longer than {@see MAXIMUM_KEY_LENGTH} characters, or holding markup the import strips).
+     *
      * @param array<string, mixed> $manifest
      * @return string[]
      */
@@ -204,8 +221,16 @@ TEXT;
     {
         $problems = [];
         foreach ($manifest['keys'] as $entry) {
+            $encodedKey = json_encode($entry['key'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             if (mb_strlen(trim($entry['hint'])) < self::MINIMUM_HINT_LENGTH) {
-                $problems[] = 'hint shorter than ' . self::MINIMUM_HINT_LENGTH . ' characters: ' . json_encode($entry['key'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $problems[] = 'hint shorter than ' . self::MINIMUM_HINT_LENGTH . ' characters: ' . $encodedKey;
+            }
+            $keyLength = mb_strlen($entry['key']);
+            if ($keyLength > self::MAXIMUM_KEY_LENGTH) {
+                $problems[] = 'message longer than ' . self::MAXIMUM_KEY_LENGTH . " characters ({$keyLength}), too long for an app translation key: shorten it, move detail into a placeholder value or the hint: " . $encodedKey;
+            }
+            if (preg_match(self::MARKUP_IN_KEY_PATTERN, $entry['key']) === 1) {
+                $problems[] = 'markup in a message, stripped on the way into the app translations: write PATH, ID or a placeholder instead: ' . $encodedKey;
             }
         }
         return $problems;

@@ -2,6 +2,17 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Features
+
+- feat(server-messages): `ddd-server-messages build --check` fails on a server message an application cannot store as
+  an app translation key: longer than 255 characters (`ServerMessagesManifest::MAXIMUM_KEY_LENGTH`, the key column of
+  the translations) or holding markup such as `<path>` (`ServerMessagesManifest::MARKUP_IN_KEY_PATTERN`; the import
+  strips it, the stored key no longer matches the text). A package whose CI runs the check with this Core version goes
+  red on such a message: shorten it (detail into a `%s` value or the hint), write `PATH` / `ID` instead of `<path>` /
+  `<id>`, rebuild the manifest. Applications: nothing to change.
+
 ## 4.7.1
 
 ### Fixes
