@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.7.4 (2026-12-16)
 
 ### Fixed
 
