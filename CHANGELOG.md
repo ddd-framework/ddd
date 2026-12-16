@@ -2,6 +2,25 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Fixed
+
+- fix(untrusted): `app:untrusted-input:check-runtime` reported SAFE on runtimes where two things break applications.
+  New entry `imagemagick-lower-case-output-format`: an allow-list `policy.xml` whose pattern lists upper-case names
+  only (`{JPEG,PNG,…}`) refuses `setImageFormat('jpeg')` / `setImageFormat('png')` in a process that has not loaded
+  that coder yet ("not authorized by the security policy `png'"); the old probes loaded every coder first and never
+  saw it. Each format is now probed in a fresh child that decodes another format and sets the lower-case name:
+  UNAVAILABLE (no failure: Core writes through `RasterImageDecoder::setOutputFormat()`, upper-case) when refused
+  while the upper-case name works, BROKEN when both fail. New entry `text-rendering`: `annotateImage()` on a blank
+  image in a child; UNAVAILABLE (never a failure) when no text is drawn or `Imagick::queryFonts()` is empty — build
+  ImageMagick with Freetype and fontconfig and install a font package. Both probes run in child processes, never in
+  the calling process. `ImageMagickProbeAnswer` carries the answers `LOWER_CASE_WORKS`, `LOWER_CASE_REFUSED`,
+  `TEXT_RENDERED`, `TEXT_FAILED` and the optional field `fontCount`.
+- What to do: replace lower-case `setImageFormat()` literals with `RasterImageDecoder::setOutputFormat()`, or list
+  both cases in the policy (the template in the skill reference `imagemagick-policy.md` now does); code that draws
+  text catches the failure where `text-rendering` is UNAVAILABLE.
+
 ## 4.7.3 (2026-12-16)
 
 ### Security

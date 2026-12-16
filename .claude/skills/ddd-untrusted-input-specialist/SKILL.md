@@ -527,6 +527,20 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   `UntrustedInputRuntimeCheckService::UNKNOWN_FORMAT_MESSAGE_PATTERN`), a listed one is BROKEN.
   `imagemagick-time-limit` is UNSAFE when ImageMagick 6 keeps a time limit from `policy.xml` (it would end the
   process; below).
+  Two ImageMagick entries that never fail it: `imagemagick-lower-case-output-format`
+  (`UntrustedInputRuntimeCheckService::IMAGEMAGICK_LOWER_CASE_OUTPUT_FORMAT_CHECK_NAME`; mode
+  `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_LOWER_CASE_OUTPUT`, one fresh child per format of
+  `UntrustedInputRuntimeCheckService::LOWER_CASE_OUTPUT_PROBES`: it decodes a probe of another format, then sets
+  `jpeg` / `png` in lower case; the JPEG probe is `UntrustedInputRuntimeCheckService::RASTER_PROBE_JPEG_BASE64`;
+  answers `ImageMagickProbeAnswer::ANSWER_LOWER_CASE_WORKS` / `ImageMagickProbeAnswer::ANSWER_LOWER_CASE_REFUSED`) is
+  SAFE when lower case works, UNAVAILABLE when a case-sensitive policy refuses it while
+  the upper-case name works ("the policy pattern is case-sensitive: use RasterImageDecoder::setOutputFormat()
+  (upper-case) or add lower-case names to the policy"), BROKEN when the upper-case name fails too; `text-rendering`
+  (`UntrustedInputRuntimeCheckService::TEXT_RENDERING_CHECK_NAME`, mode
+  `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_TEXT`: `annotateImage()` on a blank image,
+  `ImageMagickProbeAnswer::$fontCount`, answers `ImageMagickProbeAnswer::ANSWER_TEXT_RENDERED` /
+  `ImageMagickProbeAnswer::ANSWER_TEXT_FAILED`) is SAFE when text is drawn with a listed font, UNAVAILABLE otherwise with
+  `UntrustedInputRuntimeCheckService::TEXT_RENDERING_INSTALL_HINT`.
   Two more entries, never a failure: `inherited-descriptor-closing` (SAFE when bash or busybox closes the inherited
   descriptors, UNAVAILABLE when isolated processes inherit them as before) and `process-sandbox` (UNAVAILABLE when
   bubblewrap does not run here — the detail names util-linux `unshare` 2.36.1 and gVisor —, and also when it runs with
@@ -564,8 +578,12 @@ once when 2^63 − 1 (its own "unlimited") is set explicitly.
 
 ## Traps
 
-- **Lower-case output formats** (`setImageFormat('jpeg')`) are refused by a case-sensitive allow-list policy: use
+- **Lower-case output formats** (`setImageFormat('jpeg')`) are refused by a case-sensitive allow-list policy unless
+  the coder is already loaded in the process (works in one request, fails in a fresh worker): use
   `RasterImageDecoder::setOutputFormat()` (upper-case coder name).
+- **Text in images** needs ImageMagick with Freetype and a font; without them `annotateImage()` throws (PostScript
+  fallback refused by the policy). Catch it, leave the text out, log once per process (`text-rendering` in the
+  runtime check).
 - **Setting the format AFTER the read** does nothing: `setFormat()` must precede `readImageBlob()` — use the decoder.
 - **A client's `fileFormat`, `width`, `fileSize`** are never trusted: measure (`RasterImageDecoder::probe()`).
 - **Exact-match deny-lists of types** (`text/html` vs `text/html; charset=utf-8`): normalise

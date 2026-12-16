@@ -102,6 +102,16 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
                 return $this->checkTimeLimitCannotEndProcess();
             }
 
+            public function checkLowerCase(): UntrustedInputRuntimeCheck
+            {
+                return $this->checkLowerCaseOutputFormats();
+            }
+
+            public function checkText(): UntrustedInputRuntimeCheck
+            {
+                return $this->checkTextRendering();
+            }
+
             protected function findThisProcessImageMagickVersion(): string
             {
                 return static::$otherImageMagickVersion ?? parent::findThisProcessImageMagickVersion();
@@ -291,6 +301,51 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
         $this->assertNull(ImageMagickProbeAnswer::fromChildOutput($badTypeOutput));
     }
 
+    public function testLowerCaseOutputFormatsRefusedByACaseSensitivePolicyAreUnavailableNotAFailure(): void
+    {
+        $worksCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_LOWER_CASE_WORKS)))->checkLowerCase();
+        $this->assertSame(UntrustedInputRuntimeCheckService::IMAGEMAGICK_LOWER_CASE_OUTPUT_FORMAT_CHECK_NAME, $worksCheck->name);
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $worksCheck->status, $worksCheck->detail);
+
+        $refusedService = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(
+            ImageMagickProbeAnswer::ANSWER_LOWER_CASE_REFUSED,
+            "attempt to perform an operation not allowed by the security policy `png'"
+        )));
+        $childCountBefore = $refusedService::$childCount;
+        $refusedCheck = $refusedService->checkLowerCase();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, $refusedCheck->status, $refusedCheck->detail);
+        $this->assertStringContainsString("'jpeg' (attempt to perform", $refusedCheck->detail);
+        $this->assertStringContainsString('the policy pattern is case-sensitive: use RasterImageDecoder::setOutputFormat() (upper-case) or add lower-case names to the policy', $refusedCheck->detail);
+        $this->assertSame(count(UntrustedInputRuntimeCheckService::LOWER_CASE_OUTPUT_PROBES), $refusedService::$childCount - $childCountBefore, 'one fresh child per format');
+
+        $bothFailedCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_RASTER_FAILED, 'no JPEG coder')))->checkLowerCase();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $bothFailedCheck->status);
+        $this->assertStringContainsString('cannot be written in upper or lower case: no JPEG coder', $bothFailedCheck->detail);
+
+        $crashedCheck = $this->createServiceWithChildScript('kill -SEGV $$')->checkLowerCase();
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $crashedCheck->status);
+    }
+
+    public function testTextRenderingIsSafeWhenDrawnWithAFontAndOtherwiseUnavailableNeverAFailure(): void
+    {
+        $drawnCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_TEXT_RENDERED, '', ['fontCount' => 12])))->checkText();
+        $this->assertSame(UntrustedInputRuntimeCheckService::TEXT_RENDERING_CHECK_NAME, $drawnCheck->name);
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $drawnCheck->status, $drawnCheck->detail);
+
+        $unavailableCases = [
+            'no freetype' => $this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_TEXT_FAILED, "not authorized `PS'", ['fontCount' => 0])),
+            'no font listed' => $this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_TEXT_RENDERED, '', ['fontCount' => 0])),
+            'crash' => 'kill -SEGV $$',
+            'no answer' => 'exit 0',
+        ];
+        foreach ($unavailableCases as $case => $childScript) {
+            $unavailableCheck = $this->createServiceWithChildScript($childScript)->checkText();
+            $this->assertSame(UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, $unavailableCheck->status, $case);
+            $this->assertStringContainsString(UntrustedInputRuntimeCheckService::TEXT_RENDERING_INSTALL_HINT, $unavailableCheck->detail, $case);
+        }
+        $this->assertNull(ImageMagickProbeAnswer::fromChildOutput($this->buildRecord(ImageMagickProbeAnswer::ANSWER_TEXT_RENDERED, '', ['fontCount' => '3'])));
+    }
+
     public function testThePerProbeTimeLimitAndTheBudgetOfAllProbesBoundTheTime(): void
     {
         $sleepingService = $this->createServiceWithChildScript('sleep 5');
@@ -308,14 +363,15 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
     public function testTheProbeResultsAreKeptOncePerProcessExceptBroken(): void
     {
         $refusedService = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized')));
-        // the interpreter coders, the raster check and the time-limit check
-        $probeCount = count(UntrustedInputRuntimeCheckService::INTERPRETER_PROBE_BODIES) + 2;
+        // the interpreter coders, the raster check, the time-limit check, the first lower-case child, the text check
+        $probeCount = count(UntrustedInputRuntimeCheckService::INTERPRETER_PROBE_BODIES) + 4;
         $refusedService->checkRuntime();
         $refusedService->checkRuntime();
-        // the raster probe answers THREW without a time resource here: both BROKEN, probed again every time
-        $this->assertSame($probeCount + 2, $refusedService::$childCount);
+        // the raster, time-limit and lower-case probes answer THREW here: BROKEN, probed again every time (the text check
+        // is UNAVAILABLE and kept)
+        $this->assertSame($probeCount + 3, $refusedService::$childCount);
         $refusedService->checkRuntime(probeImageMagickCodersAgain: true);
-        $this->assertSame(2 * $probeCount + 2, $refusedService::$childCount);
+        $this->assertSame(2 * $probeCount + 3, $refusedService::$childCount);
     }
 
     public function testTheImageMagickAndPhpConfigurationReachesTheChildAndNothingElse(): void
@@ -356,6 +412,10 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
         foreach ($untrustedInputRuntimeChecks->getElements() as $untrustedInputRuntimeCheck) {
             if ($untrustedInputRuntimeCheck->name === 'raster-decode-and-encode') {
                 $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $untrustedInputRuntimeCheck->status, $untrustedInputRuntimeCheck->detail);
+            }
+            if (in_array($untrustedInputRuntimeCheck->name, [UntrustedInputRuntimeCheckService::IMAGEMAGICK_LOWER_CASE_OUTPUT_FORMAT_CHECK_NAME, UntrustedInputRuntimeCheckService::TEXT_RENDERING_CHECK_NAME], true)) {
+                $this->assertContains($untrustedInputRuntimeCheck->status, [UntrustedInputRuntimeCheck::STATUS_SAFE, UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE], $untrustedInputRuntimeCheck->detail);
+                $this->assertStringNotContainsString('not probed', $untrustedInputRuntimeCheck->detail);
             }
             if ($untrustedInputRuntimeCheck->name === UntrustedInputRuntimeCheckService::IMAGEMAGICK_TIME_LIMIT_CHECK_NAME) {
                 $this->assertNotSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $untrustedInputRuntimeCheck->status, $untrustedInputRuntimeCheck->detail);

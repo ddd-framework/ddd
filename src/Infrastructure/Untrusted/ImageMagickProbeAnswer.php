@@ -30,6 +30,18 @@ class ImageMagickProbeAnswer extends ValueObject
     /** The raster probe failed; {@see self::$message} holds why */
     public const string ANSWER_RASTER_FAILED = 'RASTER_FAILED';
 
+    /** The lower-case output format worked */
+    public const string ANSWER_LOWER_CASE_WORKS = 'LOWER_CASE_WORKS';
+
+    /** The lower-case output format was refused, the upper-case one worked; {@see self::$message} holds the refusal */
+    public const string ANSWER_LOWER_CASE_REFUSED = 'LOWER_CASE_REFUSED';
+
+    /** Text was drawn on the blank probe image */
+    public const string ANSWER_TEXT_RENDERED = 'TEXT_RENDERED';
+
+    /** No text was drawn; {@see self::$message} holds why */
+    public const string ANSWER_TEXT_FAILED = 'TEXT_FAILED';
+
     /** The child's PHP has no imagick extension */
     public const string ANSWER_IMAGICK_MISSING = 'IMAGICK_MISSING';
 
@@ -40,12 +52,16 @@ class ImageMagickProbeAnswer extends ValueObject
         self::ANSWER_RASTER_WORKS,
         self::ANSWER_RASTER_FAILED,
         self::ANSWER_IMAGICK_MISSING,
+        self::ANSWER_LOWER_CASE_WORKS,
+        self::ANSWER_LOWER_CASE_REFUSED,
+        self::ANSWER_TEXT_RENDERED,
+        self::ANSWER_TEXT_FAILED,
     ];
 
     /** @var string One of ANSWERS */
     public string $answer;
 
-    /** @var string The exception message (THREW, RASTER_FAILED) */
+    /** @var string The exception message (THREW, RASTER_FAILED, LOWER_CASE_REFUSED, TEXT_FAILED) */
     public string $message = '';
 
     /** @var string `Imagick::getVersion()['versionString']` of the child */
@@ -67,6 +83,9 @@ class ImageMagickProbeAnswer extends ValueObject
      *     raise; null when the record carries none (optional field)
      */
     public ?float $timeLimitSeconds = null;
+
+    /** @var int|null The number of fonts the child's `Imagick::queryFonts()` lists (text probe); null when the record carries none (optional field) */
+    public ?int $fontCount = null;
 
     /**
      * Reads the child's whole stdout: exactly one complete record, nothing before or after it.
@@ -107,6 +126,10 @@ class ImageMagickProbeAnswer extends ValueObject
         if ($timeLimitSeconds !== null && !is_int($timeLimitSeconds) && !is_float($timeLimitSeconds)) {
             return null;
         }
+        $fontCount = $recordFields['fontCount'] ?? null;
+        if ($fontCount !== null && !is_int($fontCount)) {
+            return null;
+        }
         $imageMagickProbeAnswer = new static();
         $imageMagickProbeAnswer->answer = $recordFields['answer'];
         $imageMagickProbeAnswer->message = $recordFields['message'];
@@ -115,6 +138,7 @@ class ImageMagickProbeAnswer extends ValueObject
         $imageMagickProbeAnswer->formatsHash = $recordFields['formatsHash'];
         $imageMagickProbeAnswer->isFormatListed = $recordFields['isFormatListed'];
         $imageMagickProbeAnswer->timeLimitSeconds = $timeLimitSeconds !== null ? (float)$timeLimitSeconds : null;
+        $imageMagickProbeAnswer->fontCount = $fontCount;
         return $imageMagickProbeAnswer;
     }
 

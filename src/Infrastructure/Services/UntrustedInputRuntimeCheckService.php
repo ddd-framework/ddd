@@ -44,6 +44,10 @@ use Throwable;
  * `imagemagick-time-limit` reports a time resource ImageMagick keeps after the decoder lifted it (a `policy.xml`
  * ceiling): UNSAFE on ImageMagick 6, which ends the whole PHP process when a read exceeds it.
  *
+ * `imagemagick-lower-case-output-format` reports a policy that refuses lower-case output format names (UNAVAILABLE:
+ * Core writes upper-case names), `text-rendering` whether ImageMagick draws text (UNAVAILABLE without Freetype or a
+ * font); neither fails the check.
+ *
  * The probe bodies are harmless (they draw nothing and read no file); on an unsafe runtime they are interpreted once.
  */
 class UntrustedInputRuntimeCheckService extends Service
@@ -83,6 +87,33 @@ class UntrustedInputRuntimeCheckService extends Service
     /** @var string Probe mode: decode the PNG probe, write a JPEG */
     public const string IMAGEMAGICK_PROBE_MODE_RASTER = 'raster';
 
+    /** @var string Probe mode: decode a raster probe, then set its output format in lower case (then in upper case) */
+    public const string IMAGEMAGICK_PROBE_MODE_LOWER_CASE_OUTPUT = 'lower-case-output';
+
+    /** @var string Probe mode: draw text on a blank image (`annotateImage()`) */
+    public const string IMAGEMAGICK_PROBE_MODE_TEXT = 'text';
+
+    /** @var string The check of lower-case output format names ({@see self::checkLowerCaseOutputFormats()}) */
+    public const string IMAGEMAGICK_LOWER_CASE_OUTPUT_FORMAT_CHECK_NAME = 'imagemagick-lower-case-output-format';
+
+    /** @var string The check of text rendering ({@see self::checkTextRendering()}) */
+    public const string TEXT_RENDERING_CHECK_NAME = 'text-rendering';
+
+    /** @var string A 3×2 JPEG (base64): the lower-case probe writes a PNG from it in a process that has read no PNG */
+    public const string RASTER_PROBE_JPEG_BASE64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/wAALCAACAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AQH//2Q==';
+
+    /**
+     * @var string[] Output format => the base64 of the probe the lower-case check decodes first (of another format: a
+     *     coder already loaded in the process would accept the lower-case name and hide the trap)
+     */
+    public const array LOWER_CASE_OUTPUT_PROBES = [
+        RasterImageDecoder::FORMAT_JPEG => self::RASTER_PROBE_PNG_BASE64,
+        RasterImageDecoder::FORMAT_PNG => self::RASTER_PROBE_JPEG_BASE64,
+    ];
+
+    /** @var string What a host does when text rendering is unavailable */
+    public const string TEXT_RENDERING_INSTALL_HINT = 'build ImageMagick with Freetype and fontconfig and install a font package (Debian / Ubuntu: fonts-dejavu-core)';
+
     /** @var int Seconds one probe child may run at most */
     public const int IMAGEMAGICK_PROBE_TIMEOUT_SECONDS = 30;
 
@@ -119,13 +150,14 @@ class UntrustedInputRuntimeCheckService extends Service
      *     {@see ImageMagickProbeAnswer} record, with the time resource left after the decoder's limits.
      */
     public const string IMAGEMAGICK_PROBE_CHILD_CODE = <<<'PHP'
-        $answer = ['answer' => 'IMAGICK_MISSING', 'message' => '', 'imageMagickVersion' => '', 'imagickExtensionVersion' => '', 'formatsHash' => '', 'isFormatListed' => false, 'timeLimitSeconds' => null];
+        $answer = ['answer' => 'IMAGICK_MISSING', 'message' => '', 'imageMagickVersion' => '', 'imagickExtensionVersion' => '', 'formatsHash' => '', 'isFormatListed' => false, 'timeLimitSeconds' => null, 'fontCount' => null];
         if (extension_loaded('imagick')) {
             require $argv[2];
-            $formats = \Imagick::queryFormats();
+            // queryFormats() loads every coder module the policy allows (by its upper-case name): the lower-case probe
+            // lists the formats only after its probe, else every coder would already be loaded
+            $formats = $argv[3] === 'lower-case-output' ? [] : \Imagick::queryFormats();
             $answer['imageMagickVersion'] = (string)(\Imagick::getVersion()['versionString'] ?? '');
             $answer['imagickExtensionVersion'] = (string)phpversion('imagick');
-            $answer['formatsHash'] = hash('sha256', implode(',', $formats));
             \DDD\Infrastructure\Untrusted\RasterImageDecoder::applyResourceLimits();
             $answer['timeLimitSeconds'] = (float)\Imagick::getResourceLimit(\Imagick::RESOURCETYPE_TIME);
             $probeBody = (string)base64_decode($argv[5], true);
@@ -142,6 +174,45 @@ class UntrustedInputRuntimeCheckService extends Service
                     $answer['answer'] = 'RASTER_FAILED';
                     $answer['message'] = $throwable->getMessage();
                 }
+            } elseif ($argv[3] === 'lower-case-output') {
+                try {
+                    $imagick = \DDD\Infrastructure\Untrusted\RasterImageDecoder::readBlob($probeBody);
+                    try {
+                        $imagick->setImageFormat(strtolower($argv[4]));
+                        if (\DDD\Infrastructure\Untrusted\RasterImageDecoder::detectFormat($imagick->getImageBlob()) !== $argv[4]) {
+                            throw new \RuntimeException('the image written is no ' . $argv[4]);
+                        }
+                        $answer['answer'] = 'LOWER_CASE_WORKS';
+                    } catch (\Throwable $lowerCaseThrowable) {
+                        $answer['message'] = $lowerCaseThrowable->getMessage();
+                        \DDD\Infrastructure\Untrusted\RasterImageDecoder::setOutputFormat($imagick, $argv[4]);
+                        if (\DDD\Infrastructure\Untrusted\RasterImageDecoder::detectFormat($imagick->getImageBlob()) !== $argv[4]) {
+                            throw new \RuntimeException('the image written is no ' . $argv[4]);
+                        }
+                        $answer['answer'] = 'LOWER_CASE_REFUSED';
+                    }
+                    $imagick->clear();
+                } catch (\Throwable $throwable) {
+                    $answer['answer'] = 'RASTER_FAILED';
+                    $answer['message'] = ($answer['message'] !== '' ? 'lower-case: ' . $answer['message'] . '; upper-case: ' : '') . $throwable->getMessage();
+                }
+            } elseif ($argv[3] === 'text') {
+                $answer['fontCount'] = count(\Imagick::queryFonts());
+                try {
+                    $imagick = new \Imagick();
+                    $imagick->newImage(48, 24, new \ImagickPixel('white'));
+                    $imagickDraw = new \ImagickDraw();
+                    $imagickDraw->setFillColor(new \ImagickPixel('black'));
+                    $imagickDraw->setFontSize(18);
+                    $imagick->annotateImage($imagickDraw, 4, 20, 0, '42');
+                    $isDrawn = $imagick->getImageColors() > 1;
+                    $imagick->clear();
+                    $answer['answer'] = $isDrawn ? 'TEXT_RENDERED' : 'TEXT_FAILED';
+                    $answer['message'] = $isDrawn ? '' : 'annotateImage() drew nothing';
+                } catch (\Throwable $throwable) {
+                    $answer['answer'] = 'TEXT_FAILED';
+                    $answer['message'] = $throwable->getMessage();
+                }
             } else {
                 $answer['isFormatListed'] = in_array(strtoupper($argv[4]), $formats, true);
                 $imagick = new \Imagick();
@@ -154,6 +225,8 @@ class UntrustedInputRuntimeCheckService extends Service
                     $answer['message'] = $throwable->getMessage();
                 }
             }
+            $formats = $formats === [] ? \Imagick::queryFormats() : $formats;
+            $answer['formatsHash'] = hash('sha256', implode(',', $formats));
         }
         fwrite(STDOUT, $argv[1] . base64_encode((string)json_encode($answer, JSON_INVALID_UTF8_SUBSTITUTE)) . "\n");
         PHP;
@@ -199,6 +272,18 @@ class UntrustedInputRuntimeCheckService extends Service
                 fn(): UntrustedInputRuntimeCheck => $this->checkTimeLimitCannotEndProcess($probeDeadline)
             );
             $untrustedInputRuntimeChecks->add($timeLimitCheck);
+            $lowerCaseOutputFormatCheck = $this->findMemoizedImageMagickCheck(
+                static::IMAGEMAGICK_LOWER_CASE_OUTPUT_FORMAT_CHECK_NAME,
+                $probeImageMagickCodersAgain,
+                fn(): UntrustedInputRuntimeCheck => $this->checkLowerCaseOutputFormats($probeDeadline)
+            );
+            $untrustedInputRuntimeChecks->add($lowerCaseOutputFormatCheck);
+            $textRenderingCheck = $this->findMemoizedImageMagickCheck(
+                static::TEXT_RENDERING_CHECK_NAME,
+                $probeImageMagickCodersAgain,
+                fn(): UntrustedInputRuntimeCheck => $this->checkTextRendering($probeDeadline)
+            );
+            $untrustedInputRuntimeChecks->add($textRenderingCheck);
         }
         foreach (static::FORBIDDEN_EXECUTABLES as $forbiddenExecutable) {
             $executablePath = (new ExecutableFinder())->find($forbiddenExecutable);
@@ -452,6 +537,105 @@ class UntrustedInputRuntimeCheckService extends Service
             "policy.xml sets a time limit of {$timeLimitText} s: ImageMagick 6 ends the whole PHP process (exit 1, no exception) "
             . 'when a read exceeds it; remove the time resource from policy.xml'
         );
+    }
+
+    /**
+     * `imagemagick-lower-case-output-format`: whether a lower-case output format (`setImageFormat('jpeg')`) is
+     * accepted in a process whose ImageMagick has not loaded that coder yet. Each format of
+     * {@see self::LOWER_CASE_OUTPUT_PROBES} runs in a fresh probe child that decodes a probe of another format, sets the
+     * lower-case name, and, when that is refused, the upper-case one. An allow-list `policy.xml` whose pattern lists
+     * upper-case names only (`{JPEG,PNG,…}`) refuses the lower-case name: the pattern is case-sensitive. SAFE when the
+     * lower-case names work; UNAVAILABLE — no failure, Core's own paths use {@see RasterImageDecoder::setOutputFormat()}
+     * (upper-case) — when they are refused while the upper-case names work; BROKEN when the upper-case name fails too or
+     * a child gave no valid answer.
+     * @param float|null $probeDeadline `hrtime()` seconds after which no probe starts; null = no budget
+     * @return UntrustedInputRuntimeCheck
+     */
+    protected function checkLowerCaseOutputFormats(?float $probeDeadline = null): UntrustedInputRuntimeCheck
+    {
+        $checkName = static::IMAGEMAGICK_LOWER_CASE_OUTPUT_FORMAT_CHECK_NAME;
+        $refusedFormatMessages = [];
+        foreach (static::LOWER_CASE_OUTPUT_PROBES as $outputFormat => $probeBase64) {
+            $lowerCaseFormat = strtolower($outputFormat);
+            try {
+                $probeBytes = (string)base64_decode($probeBase64, true);
+                $probeProcess = $this->runImageMagickProbeInChildProcess(static::IMAGEMAGICK_PROBE_MODE_LOWER_CASE_OUTPUT, $outputFormat, $probeBytes, $probeDeadline);
+            } catch (Throwable $throwable) {
+                return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_BROKEN, "'{$lowerCaseFormat}' not probed: " . substr($throwable->getMessage(), 0, 300));
+            }
+            $imageMagickProbeAnswer = $this->findValidProbeAnswer($probeProcess);
+            if ($imageMagickProbeAnswer === null) {
+                return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_BROKEN, "'{$lowerCaseFormat}' not probed: the probe child gave no valid answer (" . $this->describeEndOfProcess($probeProcess) . ')');
+            }
+            $runtimeProblem = $this->findProbeRuntimeProblem($imageMagickProbeAnswer);
+            if ($runtimeProblem !== null) {
+                return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_BROKEN, "'{$lowerCaseFormat}' not probed: {$runtimeProblem}");
+            }
+            if ($imageMagickProbeAnswer->answer === ImageMagickProbeAnswer::ANSWER_LOWER_CASE_REFUSED) {
+                $refusedFormatMessages[] = "'{$lowerCaseFormat}' (" . substr($imageMagickProbeAnswer->message, 0, 150) . ')';
+                continue;
+            }
+            if ($imageMagickProbeAnswer->answer !== ImageMagickProbeAnswer::ANSWER_LOWER_CASE_WORKS) {
+                return $this->createCheck(
+                    $checkName,
+                    UntrustedInputRuntimeCheck::STATUS_BROKEN,
+                    "{$outputFormat} cannot be written in upper or lower case: " . substr($imageMagickProbeAnswer->message, 0, 300)
+                );
+            }
+        }
+        if ($refusedFormatMessages !== []) {
+            return $this->createCheck(
+                $checkName,
+                UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE,
+                'lower-case output formats are refused while the upper-case names work: ' . implode(', ', $refusedFormatMessages)
+                . '; the policy pattern is case-sensitive: use RasterImageDecoder::setOutputFormat() (upper-case) or add lower-case names to the policy'
+            );
+        }
+        $probedFormats = implode(', ', array_map('strtolower', array_keys(static::LOWER_CASE_OUTPUT_PROBES)));
+        return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_SAFE, "lower-case output formats work ({$probedFormats})");
+    }
+
+    /**
+     * `text-rendering`: whether ImageMagick draws text (`annotateImage()` on a blank image) in a probe child. Never a
+     * failure: UNAVAILABLE when the text is not drawn (an ImageMagick without Freetype falls back to the PostScript
+     * renderer, which an allow-list `policy.xml` refuses), when ImageMagick lists no font (`Imagick::queryFonts()`
+     * empty) or when the child gave no valid answer; SAFE when text is drawn with a listed font. Features that draw
+     * text (labels, tile numbers) leave it out where it is unavailable.
+     * @param float|null $probeDeadline `hrtime()` seconds after which no probe starts; null = no budget
+     * @return UntrustedInputRuntimeCheck
+     */
+    protected function checkTextRendering(?float $probeDeadline = null): UntrustedInputRuntimeCheck
+    {
+        $checkName = static::TEXT_RENDERING_CHECK_NAME;
+        $unavailableSuffix = ': ' . static::TEXT_RENDERING_INSTALL_HINT . ' (text in images is left out; nothing else is affected)';
+        try {
+            $probeProcess = $this->runImageMagickProbeInChildProcess(static::IMAGEMAGICK_PROBE_MODE_TEXT, 'TEXT', '', $probeDeadline);
+        } catch (Throwable $throwable) {
+            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, 'text rendering not probed (' . substr($throwable->getMessage(), 0, 300) . ')' . $unavailableSuffix);
+        }
+        $imageMagickProbeAnswer = $this->findValidProbeAnswer($probeProcess);
+        if ($imageMagickProbeAnswer === null) {
+            return $this->createCheck(
+                $checkName,
+                UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE,
+                'text rendering not probed: the probe child gave no valid answer (' . $this->describeEndOfProcess($probeProcess) . ')' . $unavailableSuffix
+            );
+        }
+        $runtimeProblem = $this->findProbeRuntimeProblem($imageMagickProbeAnswer);
+        if ($runtimeProblem !== null) {
+            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, "text rendering not probed: {$runtimeProblem}" . $unavailableSuffix);
+        }
+        if ($imageMagickProbeAnswer->answer !== ImageMagickProbeAnswer::ANSWER_TEXT_RENDERED) {
+            return $this->createCheck(
+                $checkName,
+                UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE,
+                'ImageMagick draws no text (' . substr($imageMagickProbeAnswer->message, 0, 200) . ')' . $unavailableSuffix
+            );
+        }
+        if (($imageMagickProbeAnswer->fontCount ?? 0) === 0) {
+            return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_UNAVAILABLE, 'ImageMagick lists no font (Imagick::queryFonts() is empty)' . $unavailableSuffix);
+        }
+        return $this->createCheck($checkName, UntrustedInputRuntimeCheck::STATUS_SAFE, "text drawn ({$imageMagickProbeAnswer->fontCount} fonts listed)");
     }
 
     /**
