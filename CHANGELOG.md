@@ -4,6 +4,25 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 ## Unreleased
 
+### Security
+
+- fix(security): CORS allowlist. `CorsListener` reflected every request `Origin` into `Access-Control-Allow-Origin`
+  together with `Access-Control-Allow-Credentials: true`, so any site could read an application's API with the
+  visitor's cookies. New setting `Common.Cors.allowedOrigins` (`config/app/Common/Cors.php`; exact
+  `scheme://host[:port]` entries and subdomain wildcards `https://*.example.com`): with a list, only a listed origin
+  is reflected (with credentials), any other origin, its preflight included, gets no CORS header, and every response
+  carries `Vary: Origin`. New setting `Common.Cors.allowCredentials` (default true): false drops
+  `Access-Control-Allow-Credentials`. The origins `null` and `file://` are never reflected, with or without a list.
+  Without a list (the default of this release) every other origin is still reflected with credentials, so no
+  application breaks on the upgrade, and each process logs one warning "CORS reflects every origin with credentials;
+  set Common.Cors.allowedOrigins". A future minor flips this default to deny
+  (`CorsListener::REFLECT_EVERY_ORIGIN_WHEN_ALLOWLIST_UNSET`): an application without a list then answers no origin.
+
+**Applications (action required):** set `Common.Cors.allowedOrigins` in `config/app/Common/Cors.php` to the origins
+of your web clients now (per stage in `config/app/@stages/<APP_STAGE>/Common/Cors.php`, e.g. `http://localhost:<port>`
+for development); set `allowCredentials` to false when no client needs cookies cross-origin. A client that sends
+`Origin: null` (sandboxed frame, local file) no longer gets CORS access.
+
 ### Fixes
 
 - fix(repo): a DB repository instance never writes an entity into a row it loaded for another entity. Symptom (data

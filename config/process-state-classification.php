@@ -77,6 +77,7 @@ return [
         'DDD\Symfony\CompilerPasses\ModuleCompilerPass::$discoveredModules' => 'installed modules',
         'DDD\Symfony\DependencyInjection\EnvVarProcessors\WorkspaceVhostEnvVarProcessor::$*' => 'broker vhosts of the workspace',
         'DDD\Symfony\EventListeners\IssuesCaptureSubscriber::$shutdownHandlerRegistered' => 'a process flag',
+        'DDD\Symfony\EventListeners\CorsListener::$legacyReflectionWarningLogged' => 'a process flag: the legacy CORS warning was logged',
         'DDD\Symfony\Kernels\DDDKernel::$ontainer' => 'the container of the process',
         'DDD\Symfony\Kernels\Kernel::$freshCache' => 'kernel cache state of the process',
         'DDD\Symfony\Kernels\Kernel::*()::$*' => 'containers of earlier kernel boots in the process',

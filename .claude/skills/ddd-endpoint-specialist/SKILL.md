@@ -1,6 +1,6 @@
 ---
 name: ddd-endpoint-specialist
-description: "Create REST API controllers, DTOs, route attributes, error handling, OpenAPI documentation in mgamadeus/ddd — CRUD templates per audience (Admin/Client/Public/Batch), request DTOs (path/query/body params, QueryOptions via DtoQueryOptions, file uploads via FileSetsDtoTrait, raw bodies via RawRequestBody), specialized response DTOs (Excel, PDF, ZIP, image, file, HTML), GET caching via RequestCache (noCache bypass), request logging via LogRequest, rate limits via Quota (429 as JSON), 503 with Retry-After, Summary/Tag naming rules. How DTOs/entities become the OpenAPI schema, MCP tool schema and TypeScript SDK, the @var T[] docblock rule (never array<T>), inert schema attributes (Enum, Length, ClassName), SharedRequestParameter, INVALID_ARGUMENT / HTTP 500 schema errors. Use when creating or changing endpoints, DTOs or controllers, taking raw upload bytes, a JSON body answers 400, answering 503 with Retry-After, returning file downloads, caching or logging a route, or debugging generated API/MCP/TS schemas."
+description: "REST controllers, DTOs, routes, errors, OpenAPI in mgamadeus/ddd — CRUD per audience (Admin/Client/Public/Batch), request DTOs (path/query/body params, QueryOptions via DtoQueryOptions, file uploads via FileSetsDtoTrait, raw bodies via RawRequestBody), response DTOs (Excel, PDF, ZIP, image, file, HTML), GET caching via RequestCache (noCache), request logging via LogRequest, rate limits via Quota (429 as JSON), 503 with Retry-After, CORS allowlist (Common.Cors.allowedOrigins), Summary/Tag naming rules. How DTOs/entities become the OpenAPI, MCP tool and TypeScript SDK schemas, the @var T[] docblock rule (never array<T>), inert schema attributes (Enum, Length, ClassName), SharedRequestParameter, INVALID_ARGUMENT / 500 schema errors. Use when creating or changing endpoints, DTOs or controllers, taking raw upload bytes, a JSON body answers 400, answering 503 with Retry-After, a browser origin is blocked by CORS, returning file downloads, caching or logging a route, or debugging generated API/MCP/TS schemas."
 metadata:
   author: mgamadeus
   version: "1.1.2"
@@ -619,6 +619,37 @@ value throws `InvalidArgumentException`. A package's own 503 exception (a subcla
 The issues capture logs a 503 like every status of 500 and above (CRITICAL). `CorsListener` exposes `Retry-After`
 to cross-origin browser clients (`Access-Control-Expose-Headers`, `CorsListener::EXPOSED_RESPONSE_HEADERS`), so a
 web client reads the delay of a 503 and of a 429.
+
+### CORS: which browser origins may read the API
+
+`CorsListener` sets the CORS headers of every response and answers every preflight (`OPTIONS`). The origins come from
+the setting `Common.Cors.allowedOrigins` (`CorsListener::SETTING_ALLOWED_ORIGINS`, `config/app/Common/Cors.php`, per
+stage in `config/app/@stages/<APP_STAGE>/Common/Cors.php`; never env):
+
+```php
+// config/app/Common/Cors.php of the application
+return [
+    'allowedOrigins' => ['https://app.example.com', 'https://*.example.com', 'http://localhost:5173'],
+    'allowCredentials' => true,   // false: no Access-Control-Allow-Credentials (no cookies cross-origin)
+];
+```
+
+| Situation | Answer |
+|---|---|
+| origin on the list (exact, case-insensitive, trailing slash ignored) | `Access-Control-Allow-Origin: <origin>`, `Access-Control-Allow-Credentials: true` (unless `Common.Cors.allowCredentials` is false, `CorsListener::SETTING_ALLOW_CREDENTIALS`, `CorsListener::isCredentialsAllowed()`), methods (`CorsListener::ALLOWED_METHODS`), the requested headers, `CorsListener::EXPOSED_RESPONSE_HEADERS` |
+| `https://*.example.com` | every subdomain (`a.example.com`, `a.b.example.com`) over that scheme and port; not `example.com`, not another scheme or port |
+| any other origin, its preflight included | no CORS header at all (`CorsListener::CORS_RESPONSE_HEADER_NAMES` set earlier are removed); a preflight gets an empty 200 the browser refuses |
+| origin `null` or `file://…` | never reflected, in either mode (`CorsListener::isNeverReflectedOrigin()`, `CorsListener::NULL_ORIGIN`) |
+| every response | `Vary: Origin` |
+| list empty or unset (legacy, today's default) | every origin reflected with credentials as before; the process logs once: "CORS reflects every origin with credentials; set Common.Cors.allowedOrigins" (`CorsListener::LEGACY_REFLECTION_WARNING`) |
+
+The legacy mode is switched by `CorsListener::REFLECT_EVERY_ORIGIN_WHEN_ALLOWLIST_UNSET` (true now). **A future minor
+sets it to false: an application without an allowlist then answers no origin.** Every application sets its allowlist
+now, also per stage (a dev stage adds `http://localhost:<port>`). Matching for own code:
+`CorsListener::isOriginAllowed($origin, $corsListener->getAllowedOrigins())`, `CorsListener::getAllowedOrigins()`,
+`CorsListener::findAllowedOriginForRequest()`, `CorsListener::applyCorsHeadersToResponse()`,
+`CorsListener::normaliseOrigin()`; tests reset the once-per-process
+warning with `CorsListener::resetLegacyReflectionWarningForTest()`.
 
 `throwErrors = true` auto-throws `NotFoundException` from `find()`, `BadRequestException` for validation.
 DTO validation is handled automatically by the framework before the controller method executes.

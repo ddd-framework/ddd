@@ -760,7 +760,7 @@ repository. The environment holds secrets and platform values (hosts, ports, URL
 
 - **Settings** are read with `Config::getSetting('<Area>.<File>.<key>')`: the application's config, else the
   package's default (`config/app/…` of the module or the framework); never from the environment. Core's settings:
-  `Common.Auth`, `Common.Cache`, `Common.Cli`, `Common.HttpClient`, `Common.Issues`, `Common.ObjectStorage`,
+  `Common.Auth`, `Common.Cache`, `Common.Cli`, `Common.Cors`, `Common.HttpClient`, `Common.Issues`, `Common.ObjectStorage`,
   `Common.Workers`, `Base.Database` (with the driver and charset per scope: `scopes.<SCOPE>.driver` / `.charset`;
   a former `DB_<SCOPE>_CONNECTION_DRIVER` that differs from the driver setting stops the connection),
   `Base.Repo.database`, `Base.LazyLoad`, `Base.QueryOptions`, `Base.Translatable`.
@@ -787,6 +787,17 @@ return ['groups' => ['apc' => ['namespace' => 'shop']]];
 // config/app/@stages/prod/Common/Cache.php    prod only, merged over the file above
 return ['groups' => ['apc' => ['cacheType' => 'chain', 'tiers' => ['apc', 'redis']]]];
 ```
+
+### CORS
+
+`CorsListener` answers cross-origin browser requests from the allowlist `Common.Cors.allowedOrigins`
+(`config/app/Common/Cors.php`): exact origins (`https://app.example.com`, `http://localhost:5173`) and subdomain
+wildcards (`https://*.example.com`). An allowed origin is reflected with `Access-Control-Allow-Credentials: true`
+(`Common.Cors.allowCredentials: false` drops credentials); any other origin, its preflight included, gets no CORS
+header; every response carries `Vary: Origin`; the origins `null` and `file://` are never reflected. Without an
+allowlist every origin is still reflected with credentials and the process logs one warning — a future minor turns
+that into "no origin" (`CorsListener::REFLECT_EVERY_ORIGIN_WHEN_ALLOWLIST_UNSET`). **Set the allowlist now.** Details:
+skill `ddd-endpoint-specialist` › "CORS".
 
 ### Object Storage
 

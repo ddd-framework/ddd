@@ -763,6 +763,13 @@ Entities `Cron` and `CronExecution` in `Domain/Common/Entities/Crons/` provide s
 CRUD, activate, deactivate, run now through the tick's execution path) are `CronsControllerTrait`
 (`Presentation/Api/Admin/Common/Crons/`). Details: `ddd-cli-command-specialist`.
 
+### CORS
+
+`CorsListener` reflects only the origins of `Common.Cors.allowedOrigins` (exact or `https://*.example.com`), with
+credentials unless `Common.Cors.allowCredentials` is false; other origins get no CORS header, `null` / `file://`
+never. An empty list still reflects every origin and warns once; a future minor flips that to deny
+(`CorsListener::REFLECT_EVERY_ORIGIN_WHEN_ALLOWLIST_UNSET`). Details: `ddd-endpoint-specialist` › "CORS".
+
 ### Workers
 
 The Messenger workers of an application: the worker list (`config/system/workers.yaml`, checked against the Messenger
