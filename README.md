@@ -708,10 +708,11 @@ What an application does:
    `policy.xml` — it ends the PHP process when exceeded; the ImageMagick probes run in a PHP CLI child,
    so the image needs the PHP CLI with the same imagick). PDF pages and text need poppler (`pdftoppm`, `pdftotext`), OCR needs `tesseract`, SVG pictures need
    `librsvg2-bin` (`rsvg-convert`) and `prlimit` (util-linux); the check reports `svg-rasterizer` UNAVAILABLE without
-   them and does not fail. Two more entries never fail it: `imagemagick-lower-case-output-format` (UNAVAILABLE when
-   the policy refuses `setImageFormat('jpeg')` in lower case: write formats through
-   `RasterImageDecoder::setOutputFormat()` or list both cases in the policy) and `text-rendering` (UNAVAILABLE when
-   ImageMagick draws no text: build it with Freetype and install a font package).
+   them and does not fail. Two more entries report UNAVAILABLE without failing: `imagemagick-lower-case-output-format`
+   (when the policy refuses `setImageFormat('jpeg')` in lower case: write formats through
+   `RasterImageDecoder::setOutputFormat()` or list both cases in the policy; BROKEN, a failure, only when the
+   upper-case name fails too) and `text-rendering` (when ImageMagick draws no text: build it with Freetype and install
+   a font package; never a failure).
 
 Details: skill `ddd-untrusted-input-specialist`; changes per version: `CHANGELOG.md`.
 

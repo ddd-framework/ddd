@@ -1,6 +1,6 @@
 ---
 name: ddd-untrusted-input-specialist
-description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, client-declared types) from being run as code. Covers the 8-point rule and helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, no proxy, batch), HtmlMarkdownConverter, SafeXml, ContainedPath, IsolatedProcess (bubblewrap sandbox, gVisor), ArchiveInspector, DocumentTextExtractionService, UntrustedContentResponseDto, ExcelDocument, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer; the sink scan UntrustedSinkScanTestCase and allowlist, ImageMagick policy.xml (no time limit), app:untrusted-input:check-runtime. Use when handling an upload or image, fetching user URLs, turning a fetched page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, reading a document's text, rendering SVG to PNG, running a converter, an Excel export, a worker or PHP-FPM exits on an image with time limit exceeded, showing or creating a file name, sink scan fails, or Ghostscript is found."
+description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, declared types) from being run as code. Covers the 8-point rule and helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, batch), HtmlMarkdownConverter, SafeXml, ContainedPath, IsolatedProcess (bubblewrap, gVisor), ArchiveInspector, DocumentTextExtractionService, UntrustedContentResponseDto, ExcelDocument, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer; sink scan UntrustedSinkScanTestCase + allowlist, ImageMagick policy.xml (no time limit), app:untrusted-input:check-runtime. Use when handling an upload or image, fetching user URLs, turning a page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, reading a document's text, rendering SVG to PNG, running a converter, an Excel export, a worker or PHP-FPM exits on an image (time limit exceeded), showing or creating a file name, sink scan fails, Ghostscript is found, or ImageMagick refuses jpeg or draws no text."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -527,7 +527,7 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   `UntrustedInputRuntimeCheckService::UNKNOWN_FORMAT_MESSAGE_PATTERN`), a listed one is BROKEN.
   `imagemagick-time-limit` is UNSAFE when ImageMagick 6 keeps a time limit from `policy.xml` (it would end the
   process; below).
-  Two ImageMagick entries that never fail it: `imagemagick-lower-case-output-format`
+  Two ImageMagick entries whose findings on the runtime do not fail it: `imagemagick-lower-case-output-format`
   (`UntrustedInputRuntimeCheckService::IMAGEMAGICK_LOWER_CASE_OUTPUT_FORMAT_CHECK_NAME`; mode
   `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_LOWER_CASE_OUTPUT`, one fresh child per format of
   `UntrustedInputRuntimeCheckService::LOWER_CASE_OUTPUT_PROBES`: it decodes a probe of another format, then sets
@@ -535,7 +535,9 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   answers `ImageMagickProbeAnswer::ANSWER_LOWER_CASE_WORKS` / `ImageMagickProbeAnswer::ANSWER_LOWER_CASE_REFUSED`) is
   SAFE when lower case works, UNAVAILABLE when a case-sensitive policy refuses it while
   the upper-case name works ("the policy pattern is case-sensitive: use RasterImageDecoder::setOutputFormat()
-  (upper-case) or add lower-case names to the policy"), BROKEN when the upper-case name fails too; `text-rendering`
+  (upper-case) or add lower-case names to the policy"), BROKEN (exit 1) when the upper-case name fails too or a probe
+  child gives no valid answer, like the other ImageMagick probes; `text-rendering` (never a failure, also UNAVAILABLE
+  when its child gives no valid answer)
   (`UntrustedInputRuntimeCheckService::TEXT_RENDERING_CHECK_NAME`, mode
   `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_TEXT`: `annotateImage()` on a blank image,
   `ImageMagickProbeAnswer::$fontCount`, answers `ImageMagickProbeAnswer::ANSWER_TEXT_RENDERED` /
@@ -582,7 +584,7 @@ once when 2^63 − 1 (its own "unlimited") is set explicitly.
   the coder is already loaded in the process (works in one request, fails in a fresh worker): use
   `RasterImageDecoder::setOutputFormat()` (upper-case coder name).
 - **Text in images** needs ImageMagick with Freetype and a font; without them `annotateImage()` throws (PostScript
-  fallback refused by the policy). Catch it, leave the text out, log once per process (`text-rendering` in the
+  fallback refused by the policy) or draws nothing. Catch it, leave the text out, log once per process (`text-rendering` in the
   runtime check).
 - **Setting the format AFTER the read** does nothing: `setFormat()` must precede `readImageBlob()` — use the decoder.
 - **A client's `fileFormat`, `width`, `fileSize`** are never trusted: measure (`RasterImageDecoder::probe()`).
