@@ -641,11 +641,13 @@ return [
 | any other origin, its preflight included | no CORS header at all (`CorsListener::CORS_RESPONSE_HEADER_NAMES` set earlier are removed); a preflight gets an empty 200 the browser refuses |
 | origin `null` or `file://…` | never reflected, in either mode (`CorsListener::isNeverReflectedOrigin()`, `CorsListener::NULL_ORIGIN`) |
 | every response | `Vary: Origin` |
+| the route set `Access-Control-Allow-Origin: *` itself (a public, token-addressed file such as a font a sandboxed frame loads) | kept for every origin, `null` included; `Access-Control-Allow-Credentials` removed (`CorsListener::WILDCARD_ORIGIN`). Never set `*` on a route whose answer depends on a cookie or session |
 | list empty or unset (legacy, today's default) | every origin reflected with credentials as before; the process logs once: "CORS reflects every origin with credentials; set Common.Cors.allowedOrigins" (`CorsListener::LEGACY_REFLECTION_WARNING`) |
 
 The legacy mode is switched by `CorsListener::REFLECT_EVERY_ORIGIN_WHEN_ALLOWLIST_UNSET` (true now). **A future minor
 sets it to false: an application without an allowlist then answers no origin.** Every application sets its allowlist
-now, also per stage (a dev stage adds `http://localhost:<port>`). Matching for own code:
+now, also per stage: a stage file's `allowedOrigins` REPLACES the base list (lists are not merged,
+`ddd-standards` › settings), so a dev stage lists `http://localhost:<port>` and every other origin it needs. Matching for own code:
 `CorsListener::isOriginAllowed($origin, $corsListener->getAllowedOrigins())`, `CorsListener::getAllowedOrigins()`,
 `CorsListener::findAllowedOriginForRequest()`, `CorsListener::applyCorsHeadersToResponse()`,
 `CorsListener::normaliseOrigin()`; tests reset the once-per-process

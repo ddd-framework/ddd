@@ -18,10 +18,37 @@ Notes on what applications must do after an upgrade. Every release is described 
   set Common.Cors.allowedOrigins". A future minor flips this default to deny
   (`CorsListener::REFLECT_EVERY_ORIGIN_WHEN_ALLOWLIST_UNSET`): an application without a list then answers no origin.
 
-**Applications (action required):** set `Common.Cors.allowedOrigins` in `config/app/Common/Cors.php` to the origins
-of your web clients now (per stage in `config/app/@stages/<APP_STAGE>/Common/Cors.php`, e.g. `http://localhost:<port>`
-for development); set `allowCredentials` to false when no client needs cookies cross-origin. A client that sends
-`Origin: null` (sandboxed frame, local file) no longer gets CORS access.
+- fix(security): a response whose route set `Access-Control-Allow-Origin: *` itself (a public file addressed by a
+  token, such as the design-system fonts a sandboxed board frame with the origin `null` loads) keeps it for every
+  origin, without `Access-Control-Allow-Credentials` (`CorsListener::WILDCARD_ORIGIN`); the allowlist and the refusal
+  of `null` would otherwise remove it and the fonts would no longer load.
+
+**Applications (action required):**
+
+1. Create `config/app/Common/Cors.php` with the origins your browser clients run on (scheme, host and port exactly as
+   the browser sends them in `Origin`; no path, a trailing slash is ignored):
+   ```php
+   <?php
+   declare(strict_types=1);
+   return [
+       'allowedOrigins' => ['https://app.example.com', 'https://admin.example.com', 'https://*.example.com'],
+       // 'allowCredentials' => false,   // when no client needs cookies or HTTP auth cross-origin (bearer tokens work)
+   ];
+   ```
+2. Stages whose clients run elsewhere (a dev server on `http://localhost:<port>`, a staging domain) get a stage file
+   `config/app/@stages/<APP_STAGE>/Common/Cors.php` with `allowedOrigins`. A stage file's list REPLACES the base list
+   (lists are not merged), so repeat every origin that stage needs, e.g. `['http://localhost:5173',
+   'http://localhost:3000', 'https://dev.example.com']`.
+3. Find the origins to list: the `Origin` header in the access logs of the API, the web clients' dev-server ports.
+   Settings only (`Config::getSetting()`): no env variable is read.
+4. After the deploy, the warning "CORS reflects every origin with credentials; set Common.Cors.allowedOrigins" must
+   no longer appear in the log; a browser client on a missing origin fails its preflight (no
+   `Access-Control-Allow-Origin` in the answer).
+
+A client that sends `Origin: null` (sandboxed frame, local file) or a `file://` origin no longer gets CORS access,
+with or without a list, except on routes that set `Access-Control-Allow-Origin: *` themselves. A list entry is
+reflected only for the request that carries it, and responses now carry `Vary: Origin`: a cache in front of the API
+must honour `Vary`.
 
 ### Fixes
 
@@ -38,9 +65,25 @@ for development); set `allowCredentials` to false when no client needs cookies c
   and `getRepoClassInstance()` create a new instance per call). `updatePartialIgnoringRights()`, `delete()`,
   `batchUpdate()` and the set repository's `update()` were not affected.
 
-**Applications:** nothing to change. Check rows written by repository methods that find one row and then write
-another entity on `$this` (an account created by a repository method that first loaded the acting account): such a
-write may have replaced the loaded row.
+- fix(repo), behaviour of the same id: a write of another object that carries the id of the row the repository
+  instance loaded (a repository override that runs `$this->find($entity->id)` to compare the stored values and then
+  writes `$entity`) now maps it onto a fresh model, as every write through the service always did; properties the
+  written object leaves unset are no longer filled from the loaded row. Only the object `find()` returned reuses its
+  loaded model.
+
+**Applications:** nothing to change in code that writes through the service or `Entity::update()`. Audit, in every
+DB repository class of the application and its modules (`src/**/Repo/DB/**/DB*.php`) and in code that keeps one
+repository instance in a variable (`$repo = new DBThing(); … $repo->find(…); … $repo->update(…)`):
+
+1. A method that calls `$this->find(…)` / `$repo->find(…)` and later `$this->update(…)`, `$this->insert(…)`,
+   `parent::update(…)` or `$repo->update(…)` / `insert(…)` with an entity that is NOT the object `find()` returned
+   (a new entity, typically "load the acting account, then create an account / a membership / a copy"). On 4.7.2 and
+   earlier such a write replaced the loaded row (new entity), or failed with a duplicate primary key (`insert()`), or
+   filled the other row's unset properties with the loaded row's values. Check the rows those methods wrote: the loaded
+   row may hold the written entity's values, and the new entity may be missing.
+2. A repository override that loads the stored row of `$entity->id` before writing `$entity`: it now writes like a
+   write through the service; when it relied on unset properties keeping their stored values, set them, or mark them
+   `#[PreserveOnOmission]`.
 
 ## 4.7.2 (2026-12-16)
 

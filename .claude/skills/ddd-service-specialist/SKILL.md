@@ -1,6 +1,6 @@
 ---
 name: ddd-service-specialist
-description: "Services, logic, QueryBuilder, rights in mgamadeus/ddd — vector search, Translatable fulltext, atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() placement, update/delete overrides, junctions, async, throwErrors, database scopes (several databases per process, statement timeout, state reset on a switch), utilities (Config, Cache locks, Encrypt, JWT signed links, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, OAuth refresh refused vs failed). Use when creating services, raw SQL for both databases, a worker serves several tenant databases or needs a statement timeout per tenant, an OAuth client throws after a scope switch, implementing rights, vector or fulltext search, storing files or a storage driver, S3 reads fail behind a proxy, safe or partial writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
+description: "Services, logic, QueryBuilder, rights in mgamadeus/ddd — vector search, Translatable fulltext, atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() placement, update/delete overrides, junctions, async, throwErrors, database scopes (several databases per process, statement timeout, state reset on a switch), utilities (Config, Cache locks, Encrypt, JWT signed links, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, OAuth refresh refused vs failed). Use when creating services, raw SQL for both DBs, a worker serves several tenant databases or needs a statement timeout per tenant, an OAuth client throws after a scope switch, implementing rights, vector or fulltext search, storing files, a storage driver, S3 reads fail behind a proxy, safe, partial or wrong-row writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
 metadata:
   author: mgamadeus
   version: "1.4.2"
@@ -451,6 +451,9 @@ onto that model only for the entity that `find()` returned — same object, same
 (`DatabaseRepoEntity::isOrmInstanceReusableForEntity()`); every other entity is mapped onto a fresh model
 (`prepareOrmInstanceForWritingEntity()`). So `$this->find($actorId, false)` followed by `$this->update($newAccount)`
 in one repository method is safe, and find-then-update of the loaded entity keeps writing onto its loaded row.
+Another object with the loaded id (an override that runs `$this->find($entity->id)` to compare, then writes
+`$entity`) gets a fresh model like any write through the service: its unset properties are not filled from the
+loaded row (set them, or `#[PreserveOnOmission]`).
 
 Up to 4.7.2 this was unsafe: the write reused the model of ANY earlier find. An entity without an id was upserted
 with the loaded row's id and replaced that row (data loss); an entity with another id got the loaded row's values for

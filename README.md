@@ -794,9 +794,13 @@ return ['groups' => ['apc' => ['cacheType' => 'chain', 'tiers' => ['apc', 'redis
 (`config/app/Common/Cors.php`): exact origins (`https://app.example.com`, `http://localhost:5173`) and subdomain
 wildcards (`https://*.example.com`). An allowed origin is reflected with `Access-Control-Allow-Credentials: true`
 (`Common.Cors.allowCredentials: false` drops credentials); any other origin, its preflight included, gets no CORS
-header; every response carries `Vary: Origin`; the origins `null` and `file://` are never reflected. Without an
-allowlist every origin is still reflected with credentials and the process logs one warning — a future minor turns
-that into "no origin" (`CorsListener::REFLECT_EVERY_ORIGIN_WHEN_ALLOWLIST_UNSET`). **Set the allowlist now.** Details:
+header; every response carries `Vary: Origin`; the origins `null` and `file://` are never reflected. A route that
+sets `Access-Control-Allow-Origin: *` itself (a public file) keeps it for every origin, without credentials
+(`CorsListener::WILDCARD_ORIGIN`). Without an allowlist every origin is still reflected with credentials and the
+process logs one warning — a future minor turns that into "no origin"
+(`CorsListener::REFLECT_EVERY_ORIGIN_WHEN_ALLOWLIST_UNSET`). **Set the allowlist now**, per stage where the origins
+differ (`config/app/@stages/<APP_STAGE>/Common/Cors.php`, e.g. `http://localhost:<port>` of a dev server; the stage
+file's list replaces the base list, it is not merged). Details:
 skill `ddd-endpoint-specialist` › "CORS".
 
 ### Object Storage
