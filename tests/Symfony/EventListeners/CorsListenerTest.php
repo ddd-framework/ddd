@@ -218,4 +218,33 @@ class CorsListenerTest extends TestCase
 
         $this->assertStringContainsString('Retry-After', (string)$requestEvent->getResponse()?->headers->get('Access-Control-Expose-Headers'));
     }
+
+    public function testAWildcardSetByTheRouteIsKeptForEveryOriginWithoutCredentials(): void
+    {
+        foreach (['null', 'https://attacker.example.org', 'https://app.example.test'] as $origin) {
+            $responseEvent = $this->buildResponseEventForOrigin(
+                $origin,
+                new Response('font', 200, ['Access-Control-Allow-Origin' => CorsListener::WILDCARD_ORIGIN, 'Access-Control-Allow-Credentials' => 'true'])
+            );
+            (new CorsListener())->onKernelResponse($responseEvent);
+            $response = $responseEvent->getResponse();
+
+            $this->assertSame('*', $response->headers->get('Access-Control-Allow-Origin'), $origin);
+            $this->assertFalse($response->headers->has('Access-Control-Allow-Credentials'), $origin);
+            $this->assertContains('Origin', $response->getVary(), $origin);
+        }
+    }
+
+    public function testAWildcardSetByTheRouteIsKeptWithoutAnAllowlist(): void
+    {
+        Config::overrideSettingForTest(CorsListener::SETTING_ALLOWED_ORIGINS, []);
+        $responseEvent = $this->buildResponseEventForOrigin(
+            'null',
+            new Response('font', 200, ['Access-Control-Allow-Origin' => CorsListener::WILDCARD_ORIGIN])
+        );
+        (new CorsListener())->onKernelResponse($responseEvent);
+
+        $this->assertSame('*', $responseEvent->getResponse()->headers->get('Access-Control-Allow-Origin'));
+        $this->assertFalse($responseEvent->getResponse()->headers->has('Access-Control-Allow-Credentials'));
+    }
 }

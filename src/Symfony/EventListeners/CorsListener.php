@@ -35,6 +35,9 @@ use Throwable;
  *   {@see self::REFLECT_EVERY_ORIGIN_WHEN_ALLOWLIST_UNSET} to false: an application without an allowlist then answers
  *   no origin.
  * - The origins `null` (sandboxed frames, local files, redirects) and `file://…` are never reflected, in either mode.
+ * - A response whose route set `Access-Control-Allow-Origin: *` itself (a public file, readable without credentials,
+ *   e.g. fonts a sandboxed frame with the origin `null` loads) keeps it for every origin; only
+ *   `Access-Control-Allow-Credentials` is removed from it ({@see self::WILDCARD_ORIGIN}).
  */
 class CorsListener implements EventSubscriberInterface
 {
@@ -64,6 +67,12 @@ class CorsListener implements EventSubscriberInterface
 
     /** @var string The `Origin` value of sandboxed frames, local files and some redirects: never reflected */
     public const string NULL_ORIGIN = 'null';
+
+    /**
+     * @var string `Access-Control-Allow-Origin` value a route may set itself for a public resource: kept for every
+     *      origin (`null` included), never with credentials
+     */
+    public const string WILDCARD_ORIGIN = '*';
 
     /** @var string[] Response headers this listener sets (removed again for an origin it refuses) */
     public const array CORS_RESPONSE_HEADER_NAMES = [
@@ -137,6 +146,8 @@ class CorsListener implements EventSubscriberInterface
 
     /**
      * Sets the CORS headers the request's origin gets, or removes them when the origin is refused; adds `Vary: Origin`.
+     * A response that already carries `Access-Control-Allow-Origin: *` (set by its route) is left as it is, without
+     * `Access-Control-Allow-Credentials`.
      *
      * @param Request $request
      * @param Response $response
@@ -146,6 +157,11 @@ class CorsListener implements EventSubscriberInterface
     {
         if (!in_array('Origin', $response->getVary(), true)) {
             $response->setVary('Origin', false);
+        }
+        if ($response->headers->get('Access-Control-Allow-Origin') === static::WILDCARD_ORIGIN) {
+            // the route answers every origin itself (a public resource): kept, but never with credentials
+            $response->headers->remove('Access-Control-Allow-Credentials');
+            return;
         }
         $allowedOrigin = $this->findAllowedOriginForRequest($request);
         if ($allowedOrigin === null) {
