@@ -444,6 +444,19 @@ the same after it: `DoctrineEntityRegistry::getInstance()->forgetEntity(DBThing:
 row's `find()` runs on (`forgetSetsOfRepoClass()` when only sets may change). Not reached: extended-cache entries
 another process stored (they expire with their TTL).
 
+### One repository instance for a find and a write
+
+A DB repository holds the model of its last `find()`. A write on the same instance (`update()`, `insert()`) maps
+onto that model only for the entity that `find()` returned — same object, same id, same model class
+(`DatabaseRepoEntity::isOrmInstanceReusableForEntity()`); every other entity is mapped onto a fresh model
+(`prepareOrmInstanceForWritingEntity()`). So `$this->find($actorId, false)` followed by `$this->update($newAccount)`
+in one repository method is safe, and find-then-update of the loaded entity keeps writing onto its loaded row.
+
+Up to 4.7.2 this was unsafe: the write reused the model of ANY earlier find. An entity without an id was upserted
+with the loaded row's id and replaced that row (data loss); an entity with another id got the loaded row's values for
+every property it left unset. On those versions, use a fresh repository instance per entity you write (`new
+DBThing()`, `Thing::getRepoClassInstance()`, or the service) after a `find()` of another row.
+
 **NEVER** hand-roll a "bare entity" partial write (`newInstanceWithoutConstructor()` + set one column + `update(0)`): `newInstanceWithoutConstructor` applies inline defaults so the "bare" model isn't bare → `update()` maps every initialized column and clobbers; and the read-after-write reload detaches your live entity. That anti-pattern is exactly what `updatePartialIgnoringRights()` replaces.
 
 ---

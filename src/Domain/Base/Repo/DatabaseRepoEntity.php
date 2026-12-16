@@ -44,6 +44,7 @@ use Doctrine\Persistence\Mapping\MappingException;
 use JsonException;
 use Psr\Cache\InvalidArgumentException;
 use ReflectionException;
+use WeakReference;
 use Doctrine\ORM\EntityManagerInterface;
 use Throwable;
 
@@ -168,6 +169,13 @@ abstract class DatabaseRepoEntity extends RepoEntity
     /** @var DoctrineModel|DoctrineModel[]|null model storing all the loaded data */
     protected DoctrineModel|array|null $ormInstance;
 
+    /**
+     * @var WeakReference|null the entity {@see self::$ormInstance} was mapped from (find()) or to (a write). A write
+     * reuses the model only for that same entity object ({@see self::isOrmInstanceReusableForEntity()}); weak, so a
+     * repository never keeps an entity alive and a freed entity's object id can never match a later one.
+     */
+    protected ?WeakReference $entityOfOrmInstance = null;
+
     public static function getApplyRightsRestrictions(): bool
     {
         return self::$applyRightsRestrictions;
@@ -285,7 +293,11 @@ abstract class DatabaseRepoEntity extends RepoEntity
                     $this->ormInstance = $loadedOrmInstance;
                     $entityInstance = $this->mapToEntity($useEntityRegistrCache, $initiatorClasses);
                 }
-                return $this->postProcessAfterMapping($entityInstance);
+                $entityInstance = $this->postProcessAfterMapping($entityInstance);
+                if ($loadedOrmInstance) {
+                    $this->rememberEntityOfOrmInstance($entityInstance);
+                }
+                return $entityInstance;
             }
         }
 
@@ -364,7 +376,58 @@ abstract class DatabaseRepoEntity extends RepoEntity
             EntityManagerFactory::clearAllInstanceCaches();
         }
         // post processing needs to happen after storage!!!
-        return $this->postProcessAfterMapping($entityInstance);
+        $entityInstance = $this->postProcessAfterMapping($entityInstance);
+        $this->rememberEntityOfOrmInstance($entityInstance);
+        return $entityInstance;
+    }
+
+    /**
+     * Remembers the entity the current {@see self::$ormInstance} belongs to (the one find() mapped from it, the one a
+     * write mapped onto it). Null forgets it: no later write reuses the model.
+     */
+    protected function rememberEntityOfOrmInstance(?DefaultObject $entity): void
+    {
+        $this->entityOfOrmInstance = $entity !== null ? WeakReference::create($entity) : null;
+    }
+
+    /**
+     * Whether a write of $entity may map it onto the model this repository already holds (from its last find() or
+     * write) instead of a fresh one: only when the model belongs to this same entity object, carries the entity's id
+     * and is of the entity's model class. A repository instance that loaded one row must never write another entity
+     * into it — an entity without an id would be upserted with the loaded row's id and replace that row, an entity
+     * with another id would get the loaded row's values for every property it leaves unset.
+     */
+    protected function isOrmInstanceReusableForEntity(DefaultObject &$entity): bool
+    {
+        if (!isset($this->ormInstance) || !($this->ormInstance instanceof DoctrineModel)) {
+            return false;
+        }
+        if ($this->entityOfOrmInstance?->get() !== $entity) {
+            return false;
+        }
+        $entityId = $entity->id ?? null;
+        $ormInstanceId = $this->ormInstance->id ?? null;
+        if ($entityId === null || $entityId === '' || $ormInstanceId === null || $ormInstanceId === '') {
+            return false;
+        }
+        if ((string)$entityId !== (string)$ormInstanceId) {
+            return false;
+        }
+        return $this->ormInstance::class === static::getBaseModelNameForEntityInstance($entity);
+    }
+
+    /**
+     * The model a write of $entity maps onto: the model this repository holds when it belongs to $entity
+     * ({@see self::isOrmInstanceReusableForEntity()}), else a fresh model of $entity's class. Sets it as
+     * {@see self::$ormInstance} and remembers $entity as its owner.
+     */
+    protected function prepareOrmInstanceForWritingEntity(DefaultObject &$entity): DoctrineModel
+    {
+        if (!$this->isOrmInstanceReusableForEntity($entity)) {
+            $this->ormInstance = new (static::getBaseModelNameForEntityInstance($entity))();
+        }
+        $this->rememberEntityOfOrmInstance($entity);
+        return $this->ormInstance;
     }
 
     /**
@@ -789,7 +852,8 @@ abstract class DatabaseRepoEntity extends RepoEntity
                     // in this case we need to upate the created and updated time and persist the main entity anyway, indifferent from translation
 
                     // we load current data and update created and updated columns
-                    $this->ormInstance = isset($this->ormInstance) && $this->ormInstance ? $this->ormInstance : new (static::BASE_ORM_MODEL)();
+                    // only the model of this same entity is reused, never one a find() of another row left here
+                    $this->prepareOrmInstanceForWritingEntity($entity);
                     $this->ormInstance->id = $entityId;
                     $this->mapCreatedAndUpdatedTime($entity);
                     // Same 2-arg form as the main call site above: upsert() derives the created/modified columns

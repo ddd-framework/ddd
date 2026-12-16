@@ -2,6 +2,27 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Fixes
+
+- fix(repo): a DB repository instance never writes an entity into a row it loaded for another entity. Symptom (data
+  loss): a repository that first ran `find($idOfA)` and then, on the same instance, `update($b)` for a new entity
+  (`$b->id === null`) upserted `$b` with A's id (`INSERT … ON DUPLICATE KEY UPDATE` / `ON CONFLICT ("id") DO UPDATE`)
+  and replaced row A; `insert($b)` failed with a duplicate primary key; an entity with another existing id got A's
+  values for every property it left unset. Cause: `DBEntity::mapToRepository()` (and the translations branch of
+  `persistEntity()`) mapped every entity onto the model the repository kept from its last `find()`. Now the model is
+  reused only for the entity that `find()` returned (same object, id and model class,
+  `DatabaseRepoEntity::isOrmInstanceReusableForEntity()`); every other entity gets a fresh model
+  (`prepareOrmInstanceForWritingEntity()`). Affected: every version from 1.0.0 through 4.7.2, MariaDB and PostgreSQL,
+  only code that reuses one repository instance for a `find()` of one row and a write of another entity (the service
+  and `getRepoClassInstance()` create a new instance per call). `updatePartialIgnoringRights()`, `delete()`,
+  `batchUpdate()` and the set repository's `update()` were not affected.
+
+**Applications:** nothing to change. Check rows written by repository methods that find one row and then write
+another entity on `$this` (an account created by a repository method that first loaded the acting account): such a
+write may have replaced the loaded row.
+
 ## 4.7.2 (2026-12-16)
 
 ### Features

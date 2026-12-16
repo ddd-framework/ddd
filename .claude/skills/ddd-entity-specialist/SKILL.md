@@ -1390,6 +1390,12 @@ $service = {EntityName}s::getService();
 $repo = {EntityName}::getRepoClassInstance();
 ```
 
+**One repository instance, a find and a write:** a write reuses the model of the repository's last `find()` only for
+the entity that `find()` returned (same object, id and model class); any other entity — a new one, another id, another
+object — gets a fresh model, so `$repo->find($a, false); $repo->update($newEntity)` writes a new row and leaves `$a`
+alone. Up to 4.7.2 the model was reused for every entity: a new entity replaced the loaded row (data loss). Details:
+`ddd-service-specialist` › "One repository instance for a find and a write".
+
 **Identity & Relationships:**
 ```php
 $entity->uniqueKey();
