@@ -517,6 +517,7 @@ Without the gate, a caller asking for "lite Entity without `setting`" pays an N-
 - `#[ExposePropertyInsteadOfClass]` -- Flatten nested objects in serialization
 - `#[Aliases]` -- Backward-compatible property aliases
 - `#[DontPersistProperty]` -- Exclude from DB persistence (visible in API)
+- `#[KeepRawInput]` -- A request body string stays byte-exact (no input sanitizing); foreign text, escaped at output
 - `#[RequestCache]` -- GET endpoint response caching with TTL
 
 ---

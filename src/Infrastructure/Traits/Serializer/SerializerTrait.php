@@ -24,6 +24,7 @@ use DDD\Infrastructure\Traits\Serializer\Attributes\DontPersistProperty;
 use DDD\Infrastructure\Traits\Serializer\Attributes\ExposePropertyInsteadOfClass;
 use DDD\Infrastructure\Traits\Serializer\Attributes\HideProperty;
 use DDD\Infrastructure\Traits\Serializer\Attributes\HidePropertyOnSystemSerialization;
+use DDD\Infrastructure\Traits\Serializer\Attributes\KeepRawInput;
 use DDD\Infrastructure\Traits\Serializer\Attributes\OverwritePropertyName;
 use DDD\Infrastructure\Traits\Serializer\Attributes\Aliases;
 use DDD\Infrastructure\Traits\Serializer\Attributes\SerializeInToonFormat;
@@ -727,13 +728,33 @@ trait SerializerTrait
     protected static function buildHydrationPlan(): array
     {
         $hydrationPlan = [];
+        $classKeepsRawInput = static::isKeepRawInputDeclaredOnClass();
         foreach (ReflectionClass::instance(static::class)->getProperties(ReflectionProperty::IS_PUBLIC) as $property) {
             if ($property->isReadOnly()) {
                 continue;
             }
-            $hydrationPlan[] = ['name' => $property->getName(), 'property' => $property, 'allowsNull' => $property->allowsNull()];
+            $hydrationPlan[] = [
+                'name' => $property->getName(),
+                'property' => $property,
+                'allowsNull' => $property->allowsNull(),
+                'keepsRawInput' => $classKeepsRawInput || $property->getAttributes(KeepRawInput::class, ReflectionAttribute::IS_INSTANCEOF) !== [],
+            ];
         }
         return StaticRegistry::$hydrationPlansByClassName[static::class] = $hydrationPlan;
+    }
+
+    /**
+     * Whether the class or one of its parents carries `#[KeepRawInput]`: every property then skips the input
+     * sanitizing of a request body.
+     */
+    protected static function isKeepRawInputDeclaredOnClass(): bool
+    {
+        for ($classReflection = new \ReflectionClass(static::class); $classReflection !== false; $classReflection = $classReflection->getParentClass()) {
+            if ($classReflection->getAttributes(KeepRawInput::class, ReflectionAttribute::IS_INSTANCEOF) !== []) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1372,12 +1393,13 @@ trait SerializerTrait
                 $setProperty = $object->$propertyName === null ? $planOfProperty['allowsNull'] : true;
             }
             if ($setProperty) {
+                // #[KeepRawInput]: the value (and everything below it) stays byte-exact
                 $this->setPropertyFromObject(
                     $property,
                     $object->$propertyName,
                     $throwErrors,
                     $reflectionClass,
-                    $sanitizeInput
+                    $sanitizeInput && !($planOfProperty['keepsRawInput'] ?? false)
                 );
             }
         }

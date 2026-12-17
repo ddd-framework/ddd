@@ -592,6 +592,9 @@ once when 2^63 − 1 (its own "unlimited") is set explicitly.
   (`UntrustedContentHeaders::normalizeContentType()`) and use allow-lists.
 - **`html_entity_decode()` after a purifier** turns `&lt;script&gt;` into a tag: sanitise for output with
   `sanitizeHtml()` and never edit sanitised HTML by string replacement.
+- **`#[KeepRawInput]` strings are raw:** a request DTO property with it skips the input sanitizing (a prompt, a raw
+  model frame stays byte-exact); print it as HTML only through `Datafilter::sanitizeHtml()`, never raw
+  (`ddd-serializer-specialist`).
 - **HTMLPurifier "Serializer ... not writable" warnings** came from its definition cache below a read-only `vendor/`:
   `sanitizeHtml()` now caches in `htmlpurifier` below the kernel cache directory, else below the temp directory
   (`Datafilter::findWritablePurifierSerializerPath()`); neither writable → no definition cache, no warning. A

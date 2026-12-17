@@ -209,6 +209,10 @@ class ObjectSet extends ValueObject implements ArrayAccess, Iterator, Countable,
         bool $sanitizeInput = false
     ): void
     {
+        // #[KeepRawInput] on the set: its elements stay byte-exact too
+        if ($sanitizeInput && static::isKeepRawInputDeclaredOnClass()) {
+            $sanitizeInput = false;
+        }
         if (isset($object->elements) && is_array($object->elements)) {
             $allowedTypes = [];
             $property = $this->getProperty('elements');

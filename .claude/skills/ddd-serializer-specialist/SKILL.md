@@ -1,6 +1,6 @@
 ---
 name: ddd-serializer-specialist
-description: Work with the SerializerTrait in mgamadeus/ddd — the one serialization layer behind ALL API output, DB persistence, request hydration and message payloads (every DefaultObject, RequestDto and RestResponseDto uses it). Covers toObject/toJSON and the forPersistence dual mode (DontPersistProperty vs HideProperty vs HidePropertyOnSystemSerialization), setPropertiesFromObject hydration (aliases are output-only), attribute and runtime hiding incl. dotted-path hides, renaming via OverwritePropertyName and Aliases, ExposePropertyInsteadOfClass flattening, per-class toObject overrides, SerializerRegistry cache semantics, TOON tabular serialization, and model-facing time zones (MODEL_FACING_DATETIME, withInputTimezone/withModelFacingTimezone, DateTime::fromStringInZone/formatForModel). Use when configuring serialization, hiding fields, renaming output, excluding fields from persistence, debugging missing or wrong-named output, emitting tabular formats, or converting date-times at an LLM/MCP tool boundary.
+description: Work with the SerializerTrait in mgamadeus/ddd — the one serialization layer behind ALL API output, DB persistence, request hydration and message payloads. Covers toObject/toJSON and the forPersistence dual mode (DontPersistProperty vs HideProperty vs HidePropertyOnSystemSerialization), setPropertiesFromObject hydration (aliases are output-only; KeepRawInput skips input sanitizing), attribute and runtime hiding incl. dotted-path hides, renaming via OverwritePropertyName and Aliases, ExposePropertyInsteadOfClass flattening, per-class toObject overrides, SerializerRegistry cache semantics, TOON tabular serialization, and model-facing time zones (MODEL_FACING_DATETIME, withInputTimezone/withModelFacingTimezone, DateTime::fromStringInZone/formatForModel). Use when configuring serialization, hiding fields, renaming output, excluding fields from persistence, debugging missing or wrong-named output, emitting tabular formats, a request string loses its tags, or converting date-times at an LLM/MCP tool boundary.
 metadata:
   author: mgamadeus
   version: "1.3.3"
@@ -196,6 +196,27 @@ property the generated model has. A `#[DontPersistProperty]` property of a type 
 therefore keeps its column and is written; one of a type without (`array`) is an ignored column with no model field
 (`ddd-entity-specialist` › "A property of a type without SQL type"). Inside a `ValueObject` stored as JSON the
 attribute drops the property from the stored JSON.
+
+### `#[KeepRawInput]` -- A request body string stays byte-exact
+```php
+/** @var string A prompt to a coding tool ("write a <div> component") */
+#[Parameter(in: Parameter::BODY)]
+#[KeepRawInput]
+public string $prompt = '';
+```
+
+A request DTO's JSON body is hydrated with `sanitizeInput: true` (`RequestDto::setPropertiesFromRequest()`): every
+string runs through `Datafilter::sanitizeInput()` (HTMLPurifier, then `html_entity_decode`), nested objects and arrays
+included — `write a <div>` gains a `</div>`, a model name `<synthetic>` becomes `""`. A property marked
+`#[KeepRawInput]` skips that step, and so does everything below it (a nested value object, an array of objects). The
+attribute is read on the class that declares the property, so it works on a property of a nested value object and of
+each element of an `@var Foo[]` array. On a class (`#[KeepRawInput] class Frame extends ValueObject`, inherited by
+subclasses, also on an `ObjectSet` for its elements) it holds for every property. Without `sanitizeInput` (DB, cache,
+messages) it changes nothing.
+
+**Such a value is foreign text** (`ddd-untrusted-input-specialist`): never print it raw as HTML. Escape it at output —
+`Datafilter::sanitizeHtml()` where it is printed as HTML, `htmlspecialchars()` for plain text in markup; a JSON response
+needs nothing.
 
 ### `#[SerializeInToonFormat]` -- Compact tabular emission
 See **TOON Section** below.

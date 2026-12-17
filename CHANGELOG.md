@@ -2,6 +2,19 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Added
+
+- feat(serializer): `#[KeepRawInput]` (`DDD\Infrastructure\Traits\Serializer\Attributes\KeepRawInput`) keeps a string
+  of a request DTO's JSON body byte-exact. `RequestDto::setPropertiesFromRequest()` hydrates the body with
+  `sanitizeInput: true`, so every string ran through `Datafilter::sanitizeInput()` (HTMLPurifier, then
+  `html_entity_decode`): a prompt "write a <div> component" gained a `</div>`, a model name `<synthetic>` became empty.
+  A property with the attribute skips that step, and so does everything below it; it works on a property of a nested
+  value object and of each element of an array of objects, and on a class (every property; an `ObjectSet` with it keeps
+  its elements raw). Applications: mark the properties that must stay exact, and escape them at output — such a value
+  is foreign text, never printed raw as HTML (`Datafilter::sanitizeHtml()`). Nothing changes for unmarked properties.
+
 ## 4.7.4 (2026-12-16)
 
 ### Fixed

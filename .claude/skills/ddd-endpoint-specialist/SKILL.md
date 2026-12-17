@@ -334,6 +334,13 @@ property (rules in "Body shapes of a JSON route" under [Streamed downloads and u
 the protected static `RequestDto::findBodyObject()` is the hook a subclass overrides to accept another shape). A route
 whose body is a file, audio or an image puts `#[RawRequestBody]` on its DTO so the body is never decoded.
 
+Every string of a JSON body is sanitized on hydration (`Datafilter::sanitizeInput()`: HTMLPurifier, then
+`html_entity_decode`), nested objects and arrays included. A string that must stay byte-exact — a prompt to a coding
+tool ("write a <div> component"), a raw frame whose model name is `<synthetic>` — is marked `#[KeepRawInput]`
+(`DDD\Infrastructure\Traits\Serializer\Attributes\KeepRawInput`; on the property, on a property of a nested value
+object or array element, or on a class; `ddd-serializer-specialist`). Such a value is foreign text: it is escaped at
+output and never printed raw as HTML (`Datafilter::sanitizeHtml()` when printed as HTML).
+
 ### Translatable values in a request body
 
 A plain text sent for a `#[Translatable]` property (`{"resource": {"name": "Bread"}}`) is stored under the language,
