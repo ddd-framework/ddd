@@ -1,61 +1,48 @@
-# Knowledge check 4.7.4
+# Knowledge check 4.7.5
 
-Version: 4.7.4
-Since: v4.7.3
+Version: 4.7.5
+Since: v4.7.4
 
 ## Changelog entries
 
-- fix(untrusted): `app:untrusted-input:check-runtime` reported SAFE on runtimes where two things break applications. New entry `imagemagick-lower-case-output-format`: an allow-list `policy.xml` whose pattern lists upper-case names only (`{JPEG,PNG,…}`) refuses `setImageFormat('jpeg')` / `setImageFormat('png')` in a process that has not loaded that coder yet ("not authorized by the security policy `png'"); the old probes loaded every coder first and never saw it. Each format is now probed in a fresh child that decodes another format and sets the lower-case name: UNAVAILABLE (no failure: Core writes through `RasterImageDecoder::setOutputFormat()`, upper-case) when refused while the upper-case name works, BROKEN when both fail. New entry `text-rendering`: `annotateImage()` on a blank image in a child; UNAVAILABLE (never a failure) when no text is drawn or `Imagick::queryFonts()` is empty — build ImageMagick with Freetype and fontconfig and install a font package. Both probes run in child processes, never in the calling process. `ImageMagickProbeAnswer` carries the answers `LOWER_CASE_WORKS`, `LOWER_CASE_REFUSED`, `TEXT_RENDERED`, `TEXT_FAILED` and the optional field `fontCount`. — `ddd-untrusted-input-specialist` › "app:untrusted-input:check-runtime" (both entries, statuses, answers, modes, probes, install hint) and › Traps (lower-case output formats, text in images); reference `imagemagick-policy.md` (template with both cases, the case trap, Freetype and font note); README › untrusted input (what an application does); docblocks of `UntrustedInputRuntimeCheckService::checkLowerCaseOutputFormats()` / `checkTextRendering()` and `ImageMagickProbeAnswer`; description trigger "ImageMagick refuses jpeg or draws no text"
-- What to do: replace lower-case `setImageFormat()` literals with `RasterImageDecoder::setOutputFormat()`, or list both cases in the policy (the template in the skill reference `imagemagick-policy.md` now does); code that draws text catches the failure where `text-rendering` is UNAVAILABLE. — `ddd-untrusted-input-specialist` › Traps (use `RasterImageDecoder::setOutputFormat()`; catch the text failure, leave the text out, log once per process); reference `imagemagick-policy.md` (template lists both cases; never open `PS` for text)
+- feat(serializer): `#[KeepRawInput]` (`DDD\Infrastructure\Traits\Serializer\Attributes\KeepRawInput`) keeps a string of a request DTO's JSON body byte-exact. `RequestDto::setPropertiesFromRequest()` hydrates the body with `sanitizeInput: true`, so every string ran through `Datafilter::sanitizeInput()` (HTMLPurifier, then `html_entity_decode`): a prompt "write a <div> component" gained a `</div>`, a model name `<synthetic>` became empty. A property with the attribute skips that step, and so does everything below it; it works on a property of a nested value object and of each element of an array of objects, and on a class (every property; an `ObjectSet` with it keeps its elements raw). Applications: mark the properties that must stay exact, and escape them at output — such a value is foreign text, never printed raw as HTML (`Datafilter::sanitizeHtml()`). Nothing changes for unmarked properties. — `ddd-serializer-specialist` › "`#[KeepRawInput]` -- A request body string stays byte-exact" (where it acts, class and `ObjectSet` form, body only, escape at output) and description ("KeepRawInput skips input sanitizing", trigger "a request string loses its tags"); `ddd-endpoint-specialist` › request body (every body string is sanitized, the exception, body only); `ddd-untrusted-input-specialist` › rule 7 and Traps ("`#[KeepRawInput]` strings are raw"); AGENTS.md › Untrusted Input and Entity Attributes Reference; README › Untrusted Input (point 4) and Entity Attributes table; docblock of `KeepRawInput`
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `ImageMagickProbeAnswer::$fontCount` | src/Infrastructure/Untrusted/ImageMagickProbeAnswer.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `ImageMagickProbeAnswer::ANSWER_LOWER_CASE_REFUSED` | src/Infrastructure/Untrusted/ImageMagickProbeAnswer.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `ImageMagickProbeAnswer::ANSWER_LOWER_CASE_WORKS` | src/Infrastructure/Untrusted/ImageMagickProbeAnswer.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `ImageMagickProbeAnswer::ANSWER_TEXT_FAILED` | src/Infrastructure/Untrusted/ImageMagickProbeAnswer.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `ImageMagickProbeAnswer::ANSWER_TEXT_RENDERED` | src/Infrastructure/Untrusted/ImageMagickProbeAnswer.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_LOWER_CASE_OUTPUT_FORMAT_CHECK_NAME` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_LOWER_CASE_OUTPUT` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_MODE_TEXT` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::LOWER_CASE_OUTPUT_PROBES` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::RASTER_PROBE_JPEG_BASE64` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::TEXT_RENDERING_CHECK_NAME` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
-| `UntrustedInputRuntimeCheckService::TEXT_RENDERING_INSTALL_HINT` | src/Infrastructure/Services/UntrustedInputRuntimeCheckService.php | .claude/skills/ddd-untrusted-input-specialist/SKILL.md |
+| `KeepRawInput` | src/Infrastructure/Traits/Serializer/Attributes/KeepRawInput.php | .claude/skills/ddd-endpoint-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change. `git log v4.7.3..HEAD`: `f33fbe1d` fix(untrusted).
-  Loaded `ddd-composer-update-version` (Step 5a); read `## Unreleased`, the net diff `v4.7.3..HEAD` (service, value
-  object, test, skill, reference, README) and `UntrustedInputRuntimeChecks::isSafe()` (SAFE and UNAVAILABLE pass,
-  every other status fails).
-- Verified against code (statuses and hints): `checkLowerCaseOutputFormats()` runs one child per entry of
-  `LOWER_CASE_OUTPUT_PROBES` (JPEG from the PNG probe, PNG from the JPEG probe); SAFE when every lower-case name
-  works; UNAVAILABLE with the hint "the policy pattern is case-sensitive: use RasterImageDecoder::setOutputFormat()
-  (upper-case) or add lower-case names to the policy" when refused while the upper-case name works; BROKEN when the
-  upper-case name fails too, the child cannot start, gives no valid record or runs another runtime.
-  `checkTextRendering()`: SAFE only when text is drawn and `fontCount` > 0; UNAVAILABLE in every other case (no text
-  drawn, no font, child not started or no valid record) with `TEXT_RENDERING_INSTALL_HINT`; never BROKEN. Both are
-  memoised like the other ImageMagick probes (`probeImageMagickCodersAgain`). The child lists formats only after the
-  lower-case probe (`queryFormats()` would load every coder). The policy template lists both cases in `module` and
-  `coder`; matches the reference text and the check's hint.
-- Gaps fixed (knowledge): the skill and README said both new entries "never fail" the check; the lower-case entry is
-  BROKEN (exit 1) when the upper-case name fails too or the child gives no valid answer. Skill and README now state
-  which outcome fails; the skill also says `text-rendering` is UNAVAILABLE when its child gives no answer. The trap
-  "Text in images" now says `annotateImage()` throws or draws nothing (the probe checks both). Description trigger
-  "ImageMagick refuses jpeg or draws no text" added (1,022 characters, limit 1,024, no hash character; shortened
-  wording elsewhere, no capability dropped).
-- Skills new or updated, their `description` triggers: no new skill; `ddd-untrusted-input-specialist` updated (above).
-- References and READMEs updated: `imagemagick-policy.md` (in the change), README (this pass, failure wording).
-- Stale knowledge removed: searched skills, references, README and AGENTS.md for "lower-case", `setImageFormat`,
-  `annotateImage`, `queryFonts`; the old reference text ("some builds match case-sensitively") is replaced by the
-  change. Core `src/` has no lower-case `setImageFormat()` literal. In packages: `mgamadeus/ddd-agents` wrote PNG in
-  lower case in its picture service; its next releases fix it (outside this repository).
-- Standards (`ddd-standards`): no setting, env variable, secret, token or HMAC format added; the probes run as
-  `IsolatedProcess` children like the existing ones.
-- Server messages: no new exception text reaching users (check details only); see Gate.
+- Checked by: a fresh session that did not build the change. `git log v4.7.4..HEAD`: `011baa4a` feat(serializer).
+  Loaded `ddd-composer-update-version` (Step 5a); read `## Unreleased`, the net diff `v4.7.4..HEAD` (attribute,
+  `SerializerTrait` hydration plan, `ObjectSet::setPropertiesFromObject()`, fixtures, test, three skills, AGENTS.md)
+  and `RequestDto::setPropertiesFromRequest()`.
+- Verified against code: the hydration plan marks a property `keepsRawInput` when it or its class (or a parent class)
+  carries the attribute, and `setPropertyFromObject()` gets `sanitizeInput` off for it, so everything below it is
+  raw; an `ObjectSet` with the attribute clears `sanitizeInput` for its elements. Only the JSON body is hydrated
+  through that path: query, path, header, cookie and form (`Parameter::POST`) values are passed through
+  `Datafilter::sanitizeInput()` directly in `RequestDto::setPropertiesFromRequest()`, the attribute does not reach them.
+- Gaps fixed (knowledge): (1) no text said that the attribute acts on the JSON body only; a developer marking a query
+  or form parameter would expect it to stay raw. Stated in `ddd-serializer-specialist`, `ddd-endpoint-specialist` and
+  the `KeepRawInput` docblock. (2) The escape-at-output rule stood only in the serializer section and a trap near the
+  end of `ddd-untrusted-input-specialist`; it is now also in that skill's rule 7 (read first), in AGENTS.md › Untrusted
+  Input (loaded in every session) and in README › Untrusted Input ("What an application does", point 4). (3) README's
+  Entity Attributes table lacked the attribute; row added.
+- Skills new or updated, their `description` triggers: no new skill. `ddd-serializer-specialist` (in the change:
+  "KeepRawInput skips input sanitizing", trigger "a request string loses its tags"); `ddd-endpoint-specialist` and
+  `ddd-untrusted-input-specialist` body text only. The untrusted-input description is at 1,024 characters (limit); no
+  trigger added there, the serializer description routes the symptom.
+- References and READMEs updated: README (this pass); no reference file touched.
+- Stale knowledge removed: searched skills, references, README and AGENTS.md for `sanitizeInput`, "sanitiz",
+  "purifier", `html_entity_decode`; the only statement that every body string is sanitized
+  (`ddd-endpoint-specialist`) carries the exception in the same paragraph. No text elsewhere claims request strings are
+  always sanitized. No symbol renamed or removed.
+- Standards (`ddd-standards`, untrusted input): no setting, env variable, secret, token or HMAC format added. The
+  attribute opens a raw path for foreign text; the rule to escape it at output is now stated where a developer meets
+  it first (AGENTS.md › Untrusted Input, `ddd-untrusted-input-specialist` rule 7) besides the attribute's own docs.
+- Server messages: no new exception text; see Gate.
 
 ## Trigger questions
 
@@ -63,14 +50,14 @@ A session given only the skill descriptions; the skill it picked:
 
 | Question | Picked | Expected |
 |---|---|---|
-| Our worker logs "not authorized by the security policy `png'" when it writes a thumbnail, but only in a fresh worker. What is wrong with the policy? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
-| `app:untrusted-input:check-runtime` shows `text-rendering` UNAVAILABLE and our contact sheets have no numbers. What must the image install? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
+| A prompt posted to our endpoint as "write a <div> component" arrives in the DTO as "write a <div> component</div>". How do I keep the string exactly as sent? | ddd-serializer-specialist | ddd-serializer-specialist |
+| We now keep a request field raw; may we print it in our admin HTML page as it is? | ddd-untrusted-input-specialist | ddd-untrusted-input-specialist |
 
 ## Gate
 
-Run with `composer.json` temporarily at 4.7.4 (reverted; the release commit bumps it):
+Run with `composer.json` temporarily at 4.7.5 (reverted; the release commit bumps it):
 
-- `bin/ddd-knowledge-check release`: coverage since v4.7.3: 12 new symbols (12 members of classes the tag had), 12
-  named by the knowledge, 0 left out, 0 not named; consistency: 1619 symbols and 45 links checked, 0 findings; OK.
+- `bin/ddd-knowledge-check release`: coverage since v4.7.4: 1 new symbol (0 members of classes the tag had), 1 named
+  by the knowledge, 0 left out, 0 not named; consistency: 1626 symbols and 45 links checked, 0 findings; OK.
 - `bin/ddd-server-messages build --check`: 42 server messages, 0 problems.
-- `vendor/bin/phpunit`: 2025 tests, 22924 assertions, 24 skipped, no failures.
+- `vendor/bin/phpunit`: 2031 tests, 22937 assertions, 24 skipped, no failures (first run, no flaky test).

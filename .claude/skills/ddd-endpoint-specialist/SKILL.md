@@ -338,8 +338,10 @@ Every string of a JSON body is sanitized on hydration (`Datafilter::sanitizeInpu
 `html_entity_decode`), nested objects and arrays included. A string that must stay byte-exact — a prompt to a coding
 tool ("write a <div> component"), a raw frame whose model name is `<synthetic>` — is marked `#[KeepRawInput]`
 (`DDD\Infrastructure\Traits\Serializer\Attributes\KeepRawInput`; on the property, on a property of a nested value
-object or array element, or on a class; `ddd-serializer-specialist`). Such a value is foreign text: it is escaped at
-output and never printed raw as HTML (`Datafilter::sanitizeHtml()` when printed as HTML).
+object or array element, or on a class; `ddd-serializer-specialist`). It acts on the JSON body only: query, path,
+header, cookie and form parameters are always sanitized, so an exact value is sent in the body. Such a value is
+foreign text: it is escaped at output and never printed raw as HTML (`Datafilter::sanitizeHtml()` when printed as
+HTML).
 
 ### Translatable values in a request body
 

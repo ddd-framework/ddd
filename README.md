@@ -713,6 +713,9 @@ What an application does:
    `RasterImageDecoder::setOutputFormat()` or list both cases in the policy; BROKEN, a failure, only when the
    upper-case name fails too) and `text-rendering` (when ImageMagick draws no text: build it with Freetype and install
    a font package; never a failure).
+4. A request DTO property marked `#[KeepRawInput]` skips the input sanitizing of a JSON body and stays byte-exact (a
+   prompt, a raw model frame): it is foreign text, escaped at output (`Datafilter::sanitizeHtml()` when printed as
+   HTML), never printed raw.
 
 Details: skill `ddd-untrusted-input-specialist`; changes per version: `CHANGELOG.md`.
 
@@ -734,6 +737,7 @@ Details: skill `ddd-untrusted-input-specialist`; changes per version: `CHANGELOG
 | `#[HideProperty]` | Exclude from API serialization |
 | `#[HidePropertyOnSystemSerialization]` | Exclude from DB persistence |
 | `#[DontPersistProperty]` | Exclude from persistence (visible in API) |
+| `#[KeepRawInput]` | A JSON request body string stays byte-exact (no input sanitizing); escaped at output |
 | `#[OverwritePropertyName]` | Rename property in serialized output |
 | `#[Aliases]` | Backward-compatible property aliases |
 | `#[NoRecursiveUpdate]` | Prevent cascade updates from parent |

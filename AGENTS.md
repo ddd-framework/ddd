@@ -201,7 +201,7 @@ with `RasterImageDecoder`, fetch foreign URLs with `GuardedHttpFetchService`, pa
 `HtmlMarkdownConverter`, contain paths
 with `ContainedPath`, run tools as `IsolatedProcess` (inherited descriptors closed; `createSandboxed()` for bubblewrap), inspect archives with `ArchiveInspector`, read a document's text with `DocumentTextExtractionService`, serve foreign bytes with
 `UntrustedContentResponseDto`, write spreadsheets through `ExcelDocument::writeCellValue()`, print HTML through
-`Datafilter::sanitizeHtml()`, refuse and show names people read (file, folder, drive, connection names) through
+`Datafilter::sanitizeHtml()` (also every request string marked `#[KeepRawInput]`, which skips the input sanitizing), refuse and show names people read (file, folder, drive, connection names) through
 `UnsafeNameCharacters`, clean and render SVG through `SvgSanitizer` / `SvgRasterizer::rasterizeToPng()` (rsvg-convert, never
 ImageMagick) (`DDD\Infrastructure\Untrusted\…`). Any other raw sink call needs an entry with its
 reason in `config/untrusted-sinks-allowlist.php`; `tests/UntrustedSinkScanTest.php` (`UntrustedSinkScanTestCase`)

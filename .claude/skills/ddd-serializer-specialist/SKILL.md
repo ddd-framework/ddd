@@ -212,7 +212,9 @@ included — `write a <div>` gains a `</div>`, a model name `<synthetic>` become
 attribute is read on the class that declares the property, so it works on a property of a nested value object and of
 each element of an `@var Foo[]` array. On a class (`#[KeepRawInput] class Frame extends ValueObject`, inherited by
 subclasses, also on an `ObjectSet` for its elements) it holds for every property. Without `sanitizeInput` (DB, cache,
-messages) it changes nothing.
+messages) it changes nothing. It acts on the JSON body only (`Parameter::BODY`): a query, path, header, cookie or
+form (`Parameter::POST`) parameter is sanitized by `RequestDto::setPropertiesFromRequest()` itself, the attribute
+there changes nothing — a value that must stay exact goes into the JSON body.
 
 **Such a value is foreign text** (`ddd-untrusted-input-specialist`): never print it raw as HTML. Escape it at output —
 `Datafilter::sanitizeHtml()` where it is printed as HTML, `htmlspecialchars()` for plain text in markup; a JSON response

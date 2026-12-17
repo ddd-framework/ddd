@@ -29,7 +29,8 @@ dimensions).
 5. XML and HTML from outside are parsed only through `SafeXml` (no network, no DTD, no entities, no `PARSEHUGE`, size cap).
 6. Processes are `IsolatedProcess`: argument array, server-generated paths, stripped environment, timeout.
 7. Strings written into spreadsheets are text (`ExcelDocument::writeCellValue()`). HTML is sanitised once, at output
-   (`Datafilter::sanitizeHtml()`), and never edited afterwards.
+   (`Datafilter::sanitizeHtml()`), and never edited afterwards. A request string marked `#[KeepRawInput]` was not
+   sanitised on input: it is escaped at output like any foreign text.
 8. A raw call to a sink outside the helpers needs an entry with its reason in the package's
    `config/untrusted-sinks-allowlist.php`; the sink scan test enforces it.
 
