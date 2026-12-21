@@ -463,6 +463,10 @@ The framework uses property reflection to:
 - Parse `Date`/`DateTime` from strings via `fromString()`
 - NOTE: `#[Aliases]` is NOT honored on input — hydration reads only the real declared property name (aliases are output-only, see above)
 
+A property typed `mixed` (`ReflectionClass::MIXED`) takes any value (`SerializerTrait::hydrateMixedPropertyValue()`): a scalar as it is, a list as
+a list, a JSON object (`stdClass`) as an associative array at every depth (an object of another class stays that
+object); with `sanitizeInput` every string in it is sanitized, `#[KeepRawInput]` keeps it exact.
+
 Used by:
 - `RequestDto::setPropertiesFromRequest()` (HTTP request bodies)
 - `DBEntity::mapToEntity()` (Doctrine -> domain)

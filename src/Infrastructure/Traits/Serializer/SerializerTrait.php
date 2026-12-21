@@ -1419,6 +1419,29 @@ trait SerializerTrait
     }
 
     /**
+     * The value a property typed `mixed` takes from a hydrated value: a scalar as it is, a JSON object (stdClass) as an
+     * associative array and a list as a list, both converted at every depth (an object of any other class stays that
+     * object). With `$sanitizeInput` every string of it runs through {@see Datafilter::sanitizeInput()}, like every
+     * other body string.
+     */
+    protected static function hydrateMixedPropertyValue(mixed $value, bool $sanitizeInput): mixed
+    {
+        if ($value instanceof stdClass) {
+            $value = get_object_vars($value);
+        }
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                $value[$key] = static::hydrateMixedPropertyValue($item, $sanitizeInput);
+            }
+            return $value;
+        }
+        if ($sanitizeInput && is_string($value)) {
+            return Datafilter::sanitizeInput($value);
+        }
+        return $value;
+    }
+
+    /**
      * Hydrates a single property of $this from $value (recursively for nested objects and array items).
      *
      * objectType contract — SINGLE vs MULTIPLE allowed types:
@@ -1708,6 +1731,11 @@ trait SerializerTrait
                         'Property ' . static::class . '->' . $propertyName . ' does not allow null'
                     );
                 }
+                return;
+            }
+            // `mixed`: any value is taken; a JSON object (stdClass) becomes an associative array, at every depth
+            if (isset($allowedTypes->allowedTypes[ReflectionClass::MIXED])) {
+                $this->$propertyName = static::hydrateMixedPropertyValue($value, $sanitizeInput);
                 return;
             }
             $valueType = gettype($value);

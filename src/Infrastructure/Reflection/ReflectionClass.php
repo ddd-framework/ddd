@@ -33,6 +33,9 @@ class ReflectionClass extends \ReflectionClass
 
     public const string OBJECT = 'object';
 
+    /** The type `mixed`: any value; a JSON object hydrates as an associative array */
+    public const string MIXED = 'mixed';
+
     public const array SCALAR_BASE_TYPES = [
         self::STRING => true,
         self::BOOL => true,
