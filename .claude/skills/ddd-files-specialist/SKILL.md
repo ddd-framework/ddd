@@ -61,7 +61,7 @@ a new prefix without any change of their own.
 |---|---|
 | `FileReference` | `sourceName`, `id`; `tryFromString()` (null for anything else), `fromString()` (400), `toString()`, `isSameAs()` |
 | `FileReferences` | the set; `fromFileReferences(FileReference[])`, `add()`, `getElements()` |
-| `FileFacts` | `fileReference`, `name`, `family` (`FileFamily`), `contentType`, `sizeBytes`, `sha256`, `width`, `height`, `aiImageKind` (the AI mark the source's record holds: `AIImageKind::GENERATED` / `EDITED` / `NOT_AI`, null = unknown; a sink falls back to the bytes), `audience` (`FileAudience`), `isContentUntrusted` (default true), `containerLabel` (where it lies, for people), `openLink`; `isImage()` |
+| `FileFacts` | `fileReference`, `name`, `family` (`FileFamily`), `contentType`, `sizeBytes`, `sha256`, `width`, `height`, `aiImageKind` (the AI mark the source's record holds: `AIImageKind::GENERATED` / `EDITED` / `NOT_AI`, null = unknown; a sink falls back to the bytes), `FileFacts::$aiModelName` (the model that generated or edited the picture, when the record holds it; null = unknown; never read from the bytes, the mark's packet names no tool), `audience` (`FileAudience`), `isContentUntrusted` (default true), `containerLabel` (where it lies, for people), `openLink`; `isImage()` |
 | `FileFactsSet` | the facts a caller may read; `findByFileReference()` |
 | `FileContent` | `fileFacts` plus bytes (`fromFactsAndContent()`, `getContent()`, `getSizeBytes()`, `getContentStream()`); the bytes are never serialized |
 | `FileImagePreview` | a picture of a file: `fileFacts`, `contentType` (measured: `image/jpeg`, `image/png`, `image/webp`, `image/gif`), `width`, `height`, `FileImagePreview::$isReadyInSource` (the source's store had it ready), `FileImagePreview::$cacheMaxAgeSeconds` (a ready picture: how long a browser may keep it), `getContent()` |
@@ -154,6 +154,7 @@ class MediaFileSourceService extends Service implements FileSource
         $fileFacts->width = $mediaItem->width;
         $fileFacts->height = $mediaItem->height;
         // $fileFacts->aiImageKind = …;  only when the record stores the AI mark (AIImageKind::*), else it stays null
+        // $fileFacts->aiModelName = …;  only when the record stores the model's name beside the mark
         $fileFacts->audience = FileAudience::PUBLIC;               // product pictures are shown in the shop
         $fileFacts->containerLabel = 'Media library';
         $fileFacts->setOpenLinkIfSafe('/admin/media/' . $mediaItem->id);
@@ -176,7 +177,8 @@ without any `services.yaml` entry, and `FileSourcesService::setFileSources()` re
 - [ ] Audience decided per file; PERSONAL for a person's own data (attachments, uploads of a customer).
 - [ ] Content type, size, sha256 measured; `isContentUntrusted` stays true for anything uploaded or received.
 - [ ] `width` / `height` set for pictures (the pixel cap is checked from them before the read); `aiImageKind` set when
-      the record stores the AI mark (null = unknown, a sink then reads the bytes).
+      the record stores the AI mark (null = unknown, a sink then reads the bytes); `aiModelName` set when the record
+      also stores the model's name (a sink of the agent's picture tools gets it as `aiModelName` of the file to store).
 - [ ] Cap checked before the read and after it; a trashed, unreleased or blocked file is refused.
 - [ ] `openLink` only through `setOpenLinkIfSafe()`; no content URL, no presigned URL, no object key.
 - [ ] Tests (a fixture source and a registry built with `setFileSources()`; Core's own suite uses `FixtureFileSource` in `tests/Domain/Common/Files/Fixtures/`):

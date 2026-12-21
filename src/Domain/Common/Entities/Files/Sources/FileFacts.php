@@ -44,6 +44,13 @@ class FileFacts extends ValueObject
      */
     public ?string $aiImageKind = null;
 
+    /**
+     * @var string|null The name of the AI model that generated or edited the picture (`gpt-image-1`), when the source's
+     *     own record holds it; null when the source does not know (also for every picture without an AI mark). Shown
+     *     beside the mark ("AI · gpt-image-1"); the bytes never carry it (the AI mark's packet names no tool)
+     */
+    public ?string $aiModelName = null;
+
     /** @var string One of FileAudience::AUDIENCES: who sees the file where it lies */
     public string $audience = FileAudience::INTERNAL;
 
