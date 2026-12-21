@@ -903,7 +903,7 @@ $encrypted = Encrypt::encrypt($sensitiveData, $password);
 $decrypted = Encrypt::decrypt($encrypted, $password);
 $hash = Encrypt::hashWithSalt($password);            // SHA256 with env salt
 $value = Encrypt::encryptAuthenticated($secret, $scopeKey);   // AES-256-GCM, versioned; decrypt() reads both
-$fingerprint = Encrypt::calculateKeyedFingerprint('ads.refresh-token', $token);  // HMAC with the hash salt
+$fingerprint = Encrypt::calculateKeyedFingerprint('ads.refresh-token', $token);  // HMAC: fingerprint key, else the hash salt
 ```
 
 Encrypted columns (`#[DatabaseColumn(encrypted: true, encryptionScope: …)]`): scopes of the application in
@@ -912,7 +912,9 @@ GCM for new values, the opt-in soft failure (`Common.Encryption.leaveUnreadableC
 lookups: [references/encrypted-columns.md](references/encrypted-columns.md).
 
 Key material is env only, under `APP_SECURITY_`: the salt `Encrypt::ENVIRONMENT_HASH_SALT`
-(`APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`), the password of an encryption scope
+(`APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`), the optional fingerprint key `Encrypt::ENVIRONMENT_FINGERPRINT_KEY`
+(`APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY`, at least 32 characters, used by `calculateKeyedFingerprint()` instead of the
+salt when set), the password of an encryption scope
 `Encrypt::ENVIRONMENT_SCOPE_PASSWORD_PREFIX` . `<SCOPE>` . `Encrypt::ENVIRONMENT_SCOPE_PASSWORD_SUFFIX`
 (`APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD`), the cookie password `EncryptedCookie::ENV_COOKIE_PASSWORD`
 (`APP_SECURITY_COOKIE_PASSWORD`).

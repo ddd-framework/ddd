@@ -12,7 +12,8 @@ No default mirror: one name per value.
 !! (password_hash). If the app uses hash_hmac(..., APP_SECURITY_PASSWORD_HASH_KEY) the key is a live
 !! pepper — rotating it invalidates EVERY stored password. Check AuthService/Account::verifyPassword first.
 !! APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT finds scope holders and keys fingerprints: rotate only if no column uses
-   encryptionScope: and no code calls Encrypt::calculateKeyedFingerprint().
+   encryptionScope: and no code calls Encrypt::calculateKeyedFingerprint() without APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY
+   set. APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY is no default key: rotating it changes every stored fingerprint.
 
 Usage:
   rotate_env_secrets.py --file .env_backup [--keys A,B,C] [--mirror TARGET=SOURCE] [--dry-run]

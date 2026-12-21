@@ -37,6 +37,9 @@ class Encrypt
     /** @var int The shortest hash salt {@see self::calculateKeyedFingerprint()} accepts */
     public const int MIN_FINGERPRINT_SALT_LENGTH = 16;
 
+    /** @var int The shortest dedicated fingerprint key ({@see self::ENVIRONMENT_FINGERPRINT_KEY}) accepted */
+    public const int MIN_FINGERPRINT_KEY_LENGTH = 32;
+
     /** @var string Current password used for encrpytion */
     public static ?string $password = null;
 
@@ -51,6 +54,12 @@ class Encrypt
 
     /** @var string The salt of {@see self::hashWithSalt()} (a secret) */
     public const string ENVIRONMENT_HASH_SALT = 'APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT';
+
+    /**
+     * @var string The dedicated key of {@see self::calculateKeyedFingerprint()} (a secret, optional): when set, it is
+     * used instead of the hash salt, which then keeps serving {@see self::hashWithSalt()} unchanged
+     */
+    public const string ENVIRONMENT_FINGERPRINT_KEY = 'APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY';
 
     /**
      * The password a HEADLESS process uses to unlock ONE encryption scope.
@@ -93,30 +102,53 @@ class Encrypt
     }
 
     /**
-     * A keyed fingerprint of a value: HMAC-SHA256 over the context and the value with the hash salt of the environment
-     * (`APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`), as 64 hex characters. Equal values of one context give equal
-     * fingerprints, so an encrypted column can be looked up or kept unique through a fingerprint column beside it,
-     * while nobody without the salt can test a guess against it. The context (e.g. `ads.refresh-token`) keeps the
-     * fingerprints of different fields apart: the same value in two contexts never gives the same fingerprint.
+     * A keyed fingerprint of a value: HMAC-SHA256 over the context and the value, as 64 hex characters. The key is the
+     * dedicated fingerprint key of the environment (`APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY`) when it is set, else the
+     * hash salt (`APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`). Equal values of one context give equal fingerprints, so an
+     * encrypted column can be looked up or kept unique through a fingerprint column beside it, while nobody without
+     * the key can test a guess against it. The context (e.g. `ads.refresh-token`) keeps the fingerprints of different
+     * fields apart: the same value in two contexts never gives the same fingerprint. Setting or changing the key
+     * changes every fingerprint.
      *
      * @param string $context What the value is, lower case words separated by `.`, `_` or `-`
      * @param string $data
      * @return string
-     * @throws InternalErrorException When the salt is missing, shorter than {@see self::MIN_FINGERPRINT_SALT_LENGTH}
-     *                                or all digits, or the context is not a valid name
+     * @throws InternalErrorException When the context is not a valid name, or the key is unusable
+     *                                ({@see self::getFingerprintKey()})
      */
     public static function calculateKeyedFingerprint(string $context, string $data): string
     {
         if (!preg_match(self::FINGERPRINT_CONTEXT_PATTERN, $context)) {
             throw new InternalErrorException('Invalid fingerprint context: ' . $context);
         }
-        // Config::getEnv() turns a numeric value into a number (a long one loses digits): such a salt is refused, never
-        // used changed
+        return hash_hmac('sha256', $context . "\0" . $data, static::getFingerprintKey());
+    }
+
+    /**
+     * The key of {@see self::calculateKeyedFingerprint()}: the dedicated fingerprint key when the environment sets
+     * one (at least {@see self::MIN_FINGERPRINT_KEY_LENGTH} characters; a set key that is too short throws and never
+     * falls back to the salt), else the hash salt (at least {@see self::MIN_FINGERPRINT_SALT_LENGTH} characters).
+     * Config::getEnv() turns a numeric value into a number (a long one loses digits): a key or salt of digits only is
+     * refused, never used changed.
+     *
+     * @return string
+     * @throws InternalErrorException When the dedicated key is set but shorter than 32 characters or digits only, or
+     *                                it is unset and the salt is missing, shorter than 16 characters or digits only
+     */
+    public static function getFingerprintKey(): string
+    {
+        $fingerprintKey = Config::getEnv(self::ENVIRONMENT_FINGERPRINT_KEY);
+        if ($fingerprintKey !== null && $fingerprintKey !== '') {
+            if (!is_string($fingerprintKey) || strlen($fingerprintKey) < self::MIN_FINGERPRINT_KEY_LENGTH) {
+                throw new InternalErrorException('The fingerprint key in the environment must have at least 32 characters, not only digits');
+            }
+            return $fingerprintKey;
+        }
         $salt = Config::getEnv(self::ENVIRONMENT_HASH_SALT);
         if (!is_string($salt) || strlen($salt) < self::MIN_FINGERPRINT_SALT_LENGTH) {
             throw new InternalErrorException('A keyed fingerprint needs a hash salt of at least 16 characters, not only digits, in the environment');
         }
-        return hash_hmac('sha256', $context . "\0" . $data, $salt);
+        return $salt;
     }
 
     /**

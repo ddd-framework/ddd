@@ -2,6 +2,22 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Added
+
+- feat(encryption): an optional dedicated key for `Encrypt::calculateKeyedFingerprint()`:
+  `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` (`Encrypt::ENVIRONMENT_FINGERPRINT_KEY`, at least 32 characters,
+  `Encrypt::MIN_FINGERPRINT_KEY_LENGTH`), used instead of the hash salt when set (`Encrypt::getFingerprintKey()`). A set
+  key that is too short or digits only throws and never falls back to the salt. Unset, the hash salt is used as in
+  4.10.0.
+
+### Adoption
+
+- An application whose `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` is shorter than 16 characters (fingerprints throw)
+  sets `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` (64 random hex characters) and keeps its salt. Setting the key changes
+  every fingerprint: set it before the first fingerprint is stored, or recompute the stored ones.
+
 ## 4.10.0 (2026-12-21)
 
 ### Added

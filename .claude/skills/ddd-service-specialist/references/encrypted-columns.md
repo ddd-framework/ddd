@@ -90,9 +90,20 @@ An encrypted column cannot be searched or indexed. A fingerprint column beside i
 $account->refreshTokenFingerprint = Encrypt::calculateKeyedFingerprint('ads.refresh-token', $refreshToken);
 ```
 
-`Encrypt::calculateKeyedFingerprint($context, $data)`: HMAC-SHA256 over `$context . "\0" . $data` keyed with
-`APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`, 64 hex characters. The context (lower case words separated by `.`, `_` or `-`,
-`Encrypt::FINGERPRINT_CONTEXT_PATTERN`) keeps fields apart. Throws `InternalErrorException` without a salt of at least
-`Encrypt::MIN_FINGERPRINT_SALT_LENGTH` (16) characters (a salt of digits only is refused too: the environment reader
-turns it into a number) or with an invalid context. Changing the salt changes every
-fingerprint (and every holder hash). Never build an own HMAC with the salt beside it (skill `ddd-standards`).
+`Encrypt::calculateKeyedFingerprint($context, $data)`: HMAC-SHA256 over `$context . "\0" . $data`, 64 hex
+characters. The context (lower case words separated by `.`, `_` or `-`, `Encrypt::FINGERPRINT_CONTEXT_PATTERN`) keeps
+fields apart; an invalid one throws `InternalErrorException`.
+
+The key (`Encrypt::getFingerprintKey()`):
+
+| Environment | Key | Refused (`InternalErrorException`) |
+|---|---|---|
+| `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` set (`Encrypt::ENVIRONMENT_FINGERPRINT_KEY`) | that key | shorter than `Encrypt::MIN_FINGERPRINT_KEY_LENGTH` (32) or digits only; never falls back to the salt |
+| unset or empty | `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` | missing, shorter than `Encrypt::MIN_FINGERPRINT_SALT_LENGTH` (16) or digits only |
+
+Digits only is refused because the environment reader turns such a value into a number. An application whose hash
+salt is too short (it cannot lengthen it: the salt also finds every scope holder through `hashWithSalt()`) sets the
+dedicated key; a new application sets it from the start (64 random hex characters), so the salt and the fingerprints
+can be rotated apart. Setting, changing or removing the key changes every fingerprint: set it before the first
+fingerprint is stored, or recompute the stored ones. Never build an own HMAC with the salt or the key beside it (skill
+`ddd-standards`).

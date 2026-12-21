@@ -717,7 +717,7 @@ $encrypted = Encrypt::encrypt($data, $password);    // AES-256-CBC with random I
 $decrypted = Encrypt::decrypt($encrypted, $password);
 $hashed = Encrypt::hashWithSalt($data);             // SHA256 with APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT
 $value = Encrypt::encryptAuthenticated($data, $key); // AES-256-GCM (versioned prefix); decrypt() reads it and CBC
-$fingerprint = Encrypt::calculateKeyedFingerprint('ads.refresh-token', $data);  // HMAC-SHA256 with the hash salt
+$fingerprint = Encrypt::calculateKeyedFingerprint('ads.refresh-token', $data);  // HMAC-SHA256: APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY (32+), else the hash salt (16+)
 // Encrypted columns: #[DatabaseColumn(encrypted: true, encryptionScope: …)]; app scopes in Common.Encryption.scopes,
 // request password then APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD (first holder wins); ddd-service-specialist
 // › references/encrypted-columns.md

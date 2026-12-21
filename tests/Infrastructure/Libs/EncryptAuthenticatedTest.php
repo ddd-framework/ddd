@@ -15,9 +15,13 @@ class EncryptAuthenticatedTest extends TestCase
 {
     protected ?string $saltBefore = null;
 
+    protected ?string $fingerprintKeyBefore = null;
+
     protected function setUp(): void
     {
         $this->saltBefore = $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] ?? null;
+        $this->fingerprintKeyBefore = $_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY] ?? null;
+        unset($_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY]);
     }
 
     protected function tearDown(): void
@@ -26,6 +30,11 @@ class EncryptAuthenticatedTest extends TestCase
             unset($_ENV[Encrypt::ENVIRONMENT_HASH_SALT]);
         } else {
             $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = $this->saltBefore;
+        }
+        if ($this->fingerprintKeyBefore === null) {
+            unset($_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY]);
+        } else {
+            $_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY] = $this->fingerprintKeyBefore;
         }
     }
 
@@ -140,5 +149,51 @@ class EncryptAuthenticatedTest extends TestCase
 
         $this->expectException(InternalErrorException::class);
         Encrypt::calculateKeyedFingerprint("Ads Token\0", 'token-1');
+    }
+
+    public function testAFingerprintKeyReplacesAShortSalt(): void
+    {
+        $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = 'short';
+        $_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY] = 'a-dedicated-fingerprint-key-of-32-or-more';
+
+        $this->assertSame(
+            hash_hmac('sha256', "ads.refresh-token\0token-1", 'a-dedicated-fingerprint-key-of-32-or-more'),
+            Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1')
+        );
+    }
+
+    public function testAFingerprintKeyWinsOverTheSalt(): void
+    {
+        $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = 'a-salt-of-sixteen-or-more';
+        $fingerprintWithSalt = Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1');
+        $_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY] = 'a-dedicated-fingerprint-key-of-32-or-more';
+
+        $this->assertNotSame($fingerprintWithSalt, Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1'));
+    }
+
+    public function testAnEmptyFingerprintKeyFallsBackToTheSalt(): void
+    {
+        $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = 'a-salt-of-sixteen-or-more';
+        $_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY] = '';
+
+        $this->assertSame('a-salt-of-sixteen-or-more', Encrypt::getFingerprintKey());
+    }
+
+    public function testAShortFingerprintKeyThrowsInsteadOfFallingBack(): void
+    {
+        $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = 'a-salt-of-sixteen-or-more';
+        $_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY] = 'only-twenty-characters';
+
+        $this->expectException(InternalErrorException::class);
+        Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1');
+    }
+
+    public function testAFingerprintKeyOfDigitsOnlyThrows(): void
+    {
+        $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = 'a-salt-of-sixteen-or-more';
+        $_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY] = '123456789012345678901234567890123456';
+
+        $this->expectException(InternalErrorException::class);
+        Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1');
     }
 }

@@ -22,7 +22,8 @@ would be the placeholder `.env`.
 | `APP_SECRET`, `APP_SECURITY_COOKIE_PASSWORD` | yes | sessions/cookies invalid → everyone logged out once |
 | `APP_SECURITY_JWT_SIGNING_KEY` (also the base of every purpose token: open signed links die too) | yes | all JWTs invalid → everyone logged out once |
 | `APP_SECURITY_PASSWORD_HASH_KEY` | only if passwords are `password_hash` (Argon2id/bcrypt) | if the app does `hash_hmac(method, plaintext, APP_SECURITY_PASSWORD_HASH_KEY)` the key is a live pepper: rotating it invalidates every password — reset them (`app:accounts:set-password`) or keep the key |
-| `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` | only if no encrypted column (`encryptionScope:`) and no keyed fingerprint (`calculateKeyedFingerprint`) is in use | it finds every scope holder by its salted hash, and keys every stored fingerprint |
+| `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` | only if no encrypted column (`encryptionScope:`) is in use and no keyed fingerprint (`calculateKeyedFingerprint`) falls back to it | it finds every scope holder by its salted hash, and keys every stored fingerprint while `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` is unset |
+| `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` (optional, 32+ characters) | only if no keyed fingerprint is stored, or the stored ones are recomputed | keys every stored fingerprint; not in the script's default keys |
 
 Check before rotating: `grep -rn "hash_hmac\|password_verify\|encryptionScope\|calculateKeyedFingerprint" src vendor/mgamadeus`.
 A docblock mentioning "legacy HMAC rehash" is not proof — read the code path.
