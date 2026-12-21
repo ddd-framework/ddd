@@ -130,14 +130,15 @@ class EncryptionScope extends Entity
 
     /**
      * The scopes of the setting `Common.Encryption.scopes`: scope name => description, the application's and the
-     * packages' together (an application description wins).
+     * framework default's together (an application description wins). A module cannot ship its own
+     * `config/app/Common/Encryption.php` (one config file per path); it names the scope the application declares.
      *
      * @return string[]
      * @throws InternalErrorException When the setting is no map or holds an invalid scope name
      */
     protected static function getConfiguredScopeDescriptions(): array
     {
-        // both tiers count: a scope a package declares stays declared when the application declares its own
+        // both tiers are read, so a default of the framework's file stays when the application declares its own
         $packageScopes = Config::getPackageValue(self::SETTING_SCOPES) ?? [];
         $applicationScopes = Config::getApplicationValue(self::SETTING_SCOPES) ?? [];
         if (!is_array($packageScopes) || !is_array($applicationScopes)) {

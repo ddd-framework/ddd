@@ -11,7 +11,8 @@ No default mirror: one name per value.
 !! APP_SECURITY_PASSWORD_HASH_KEY: only rotate it when the app hashes passwords with Argon2id/bcrypt
 !! (password_hash). If the app uses hash_hmac(..., APP_SECURITY_PASSWORD_HASH_KEY) the key is a live
 !! pepper — rotating it invalidates EVERY stored password. Check AuthService/Account::verifyPassword first.
-!! APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT salts the Encrypt helper: rotate only if no DB column uses enryptionScope (sic).
+!! APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT finds scope holders and keys fingerprints: rotate only if no column uses
+   encryptionScope: and no code calls Encrypt::calculateKeyedFingerprint().
 
 Usage:
   rotate_env_secrets.py --file .env_backup [--keys A,B,C] [--mirror TARGET=SOURCE] [--dry-run]

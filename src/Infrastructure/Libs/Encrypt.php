@@ -102,20 +102,19 @@ class Encrypt
      * @param string $context What the value is, lower case words separated by `.`, `_` or `-`
      * @param string $data
      * @return string
-     * @throws InternalErrorException When the salt is missing or shorter than {@see self::MIN_FINGERPRINT_SALT_LENGTH},
-     *                                or the context is not a valid name
+     * @throws InternalErrorException When the salt is missing, shorter than {@see self::MIN_FINGERPRINT_SALT_LENGTH}
+     *                                or all digits, or the context is not a valid name
      */
     public static function calculateKeyedFingerprint(string $context, string $data): string
     {
         if (!preg_match(self::FINGERPRINT_CONTEXT_PATTERN, $context)) {
             throw new InternalErrorException('Invalid fingerprint context: ' . $context);
         }
+        // Config::getEnv() turns a numeric value into a number (a long one loses digits): such a salt is refused, never
+        // used changed
         $salt = Config::getEnv(self::ENVIRONMENT_HASH_SALT);
-        if (is_int($salt)) {
-            $salt = (string)$salt;
-        }
         if (!is_string($salt) || strlen($salt) < self::MIN_FINGERPRINT_SALT_LENGTH) {
-            throw new InternalErrorException('A keyed fingerprint needs a hash salt of at least 16 characters in the environment');
+            throw new InternalErrorException('A keyed fingerprint needs a hash salt of at least 16 characters, not only digits, in the environment');
         }
         return hash_hmac('sha256', $context . "\0" . $data, $salt);
     }

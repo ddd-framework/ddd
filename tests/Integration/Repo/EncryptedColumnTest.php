@@ -253,6 +253,46 @@ class EncryptedColumnTest extends IntegrationTestCase
         $this->assertSame($storedSecret, $this->storedSecret($rowId));
     }
 
+    public function testAnUnserializedCopyKeepsTheRecordAndItsWriteIsRefused(): void
+    {
+        $rowId = $this->writeRowAsWorker('refresh-token-1');
+        $storedSecret = $this->storedSecret($rowId);
+        Config::overrideSettingForTest(DBEntity::SETTING_LEAVE_UNREADABLE_ENCRYPTED_COLUMNS_UNSET, true);
+        $encryptedRow = $this->loadFresh($rowId);
+
+        /** @var EncryptedRow $copiedRow */
+        $copiedRow = unserialize(serialize($encryptedRow));
+        $this->assertFalse((new \ReflectionProperty(EncryptedRow::class, 'secret'))->isInitialized($copiedRow));
+        $this->assertSame(
+            UnreadableEncryptedProperties::REASON_NO_SCOPE_PASSWORD,
+            UnreadableEncryptedProperties::findUnreadableReason($copiedRow, 'secret')
+        );
+        $copiedRow->label = 'written by a copy';
+        try {
+            $copiedRow->update();
+            $this->fail('A full write of a copy with an unread encrypted property must be refused');
+        } catch (UnauthorizedException) {
+        }
+        $this->assertSame($storedSecret, $this->storedSecret($rowId));
+    }
+
+    public function testACloneWithoutTheRecordLeavesTheStoredValueUntouched(): void
+    {
+        $rowId = $this->writeRowAsWorker('refresh-token-1');
+        $storedSecret = $this->storedSecret($rowId);
+        Config::overrideSettingForTest(DBEntity::SETTING_LEAVE_UNREADABLE_ENCRYPTED_COLUMNS_UNSET, true);
+        $encryptedRow = $this->loadFresh($rowId);
+
+        $clonedRow = clone $encryptedRow;
+        $this->assertSame([], UnreadableEncryptedProperties::getUnreadablePropertyNames($clonedRow));
+        $this->assertFalse((new \ReflectionProperty(EncryptedRow::class, 'secret'))->isInitialized($clonedRow));
+        $clonedRow->label = 'written by a clone';
+        $clonedRow->update();
+
+        $this->assertSame('written by a clone', $this->fetchRow('EncryptedRows', $rowId)['label']);
+        $this->assertSame($storedSecret, $this->storedSecret($rowId));
+    }
+
     public function testAPropertySetAgainAfterASoftFailureIsWritten(): void
     {
         $rowId = $this->writeRowAsWorker('refresh-token-1');

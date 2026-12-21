@@ -126,6 +126,14 @@ class EncryptAuthenticatedTest extends TestCase
         Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1');
     }
 
+    public function testAFingerprintWithASaltOfDigitsOnlyThrows(): void
+    {
+        $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = '12345678901234567890123';
+
+        $this->expectException(InternalErrorException::class);
+        Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1');
+    }
+
     public function testAFingerprintWithAnInvalidContextThrows(): void
     {
         $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = 'a-salt-of-sixteen-or-more';

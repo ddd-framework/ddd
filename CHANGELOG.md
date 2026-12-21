@@ -34,9 +34,10 @@ Notes on what applications must do after an upgrade. Every release is described 
 ### Adoption
 
 - An application with encrypted columns deploys all its processes (web, workers, crons) to this release together:
-  older releases cannot read a GCM value. Running mixed releases for a while: set
+  an older release reads a GCM value as an empty string, and its full write puts that empty string back. Running mixed releases for a while: set
   `Common.Encryption.authenticatedColumnValues` to false until all processes read both.
-- A GCM value is about 5 characters longer; an encrypted column of a non-text type is `VARCHAR(255)`.
+- A GCM value is up to 25 characters longer: an encrypted `VARCHAR(255)` column holds at most 155 bytes of plain text
+  (159 before).
 - Details: skill `ddd-service-specialist` › `references/encrypted-columns.md`.
 
 ## 4.9.0 (2026-12-21)

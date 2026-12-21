@@ -550,9 +550,9 @@ class DBEntity extends DatabaseRepoEntity
         // special-type / translation handling below, scoped to the named columns. Null = map every set property (full).
         $restrictedProperties = $restrictToPropertyNames === null ? null : array_fill_keys([...$restrictToPropertyNames, 'id'], true);
 
+        $this->throwForUnreadableEncryptedPropertiesOfWrite($entity, $restrictedProperties);
         // The model of the last find() is reused only for the entity it was loaded for (same object, id and model
         // class); every other entity starts from a fresh model, so it is never written into a row loaded for another
-        $this->throwForUnreadableEncryptedPropertiesOfWrite($entity, $restrictedProperties);
         $this->prepareOrmInstanceForWritingEntity($entity);
         $this->mapCreatedAndUpdatedTime($entity);
         // map all fields from Entity to ormInstance to

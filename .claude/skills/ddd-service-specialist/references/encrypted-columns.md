@@ -15,7 +15,8 @@ decrypted on load. The key is the scope's key ("scope password"); who may open i
   ```
 
   A name is upper case words separated by `.` (`EncryptionScope::SCOPE_NAME_PATTERN`); an invalid name throws. The
-  package tier and the application tier are both read (an application declaring its own scopes keeps a package's).
+  application declares them; a module cannot ship its own `config/app/Common/Encryption.php` (Core ships that path),
+  so a module that needs a scope names it in its docs and the application declares it.
   `EncryptionScope::getScopeDescription()` gives the constant's docblock or the declared description. Model
   generation refuses an encrypted column whose scope is not among them. The scope row and its holders are created by
   the application (admin screen or a command), never by a migration of the package.
@@ -52,7 +53,10 @@ The same holds for an authenticated value that fails its check (altered, or writ
 **Writes of such an entity:** `update()` / `insert()` (a full write) throws `UnauthorizedException` ("An entity whose
 encrypted property could not be read cannot be written") while a recorded property is still unset: the column would be
 written empty. `updatePartialIgnoringRights()` of other columns runs. A property set again (`$row->secret = …`) is
-written normally and its record is dropped. Note: the entity registry keeps the loaded entity for the process, so a
+written normally and its record is dropped. A serialized copy (a Messenger payload, a cache entry) carries the record
+(`SerializerTrait::__serialize()`): the copy's property is unset again and its write refused. A `clone` has no record
+but keeps the property unset; an unset property is left out of the write, so the column keeps its stored value. Note:
+the entity registry keeps the loaded entity for the process, so a
 later read in the same process gets the unset property until the registry forgets the row.
 
 ## The cipher of new values
@@ -68,11 +72,13 @@ reads only the new one). The GCM key is derived from the scope key with HKDF-SHA
 `Encrypt::AUTHENTICATED_TAG_BYTES`, cipher `Encrypt::AUTHENTICATED_METHOD`. A CBC value that does not decrypt still
 reads as an empty string (old data stays loadable); a GCM value that does not decrypt never reads as anything.
 
-- **Rollout:** releases before 4.10.0 cannot read a GCM value. Deploy every process of the application (web, workers,
-  crons) to 4.10.0 or later together; an application whose processes run mixed releases for a while sets
-  `authenticatedColumnValues` to false until all read both. Values are re-encrypted only when written again.
-- **Length:** a GCM value is about 5 characters longer than a CBC value of the same text; an encrypted column of a
-  non-text type is `VARCHAR(255)`, so a value near 170 characters needs a text-typed property.
+- **Rollout:** a release before 4.10.0 reads a GCM value as an EMPTY string, without an error, and a full `update()`
+  from such a process writes that empty string back over the real value. Deploy every process of the application
+  (web, workers, crons) to 4.10.0 or later together; an application whose processes run mixed releases for a while
+  sets `authenticatedColumnValues` to false until all read both. Values are re-encrypted only when written again.
+- **Length:** a GCM value is 1 to 25 characters longer than a CBC value of the same text. An encrypted column is
+  `VARCHAR(255)` unless the property's type is text-shaped, so it holds at most 155 bytes of plain text under GCM (159
+  under CBC); a longer value needs a `TEXT` column (`#[DatabaseColumn(sqlType: …)]`).
 
 Cookies (`EncryptedCookie`) and the holder rows keep `Encrypt::encrypt()` (CBC).
 
@@ -87,5 +93,6 @@ $account->refreshTokenFingerprint = Encrypt::calculateKeyedFingerprint('ads.refr
 `Encrypt::calculateKeyedFingerprint($context, $data)`: HMAC-SHA256 over `$context . "\0" . $data` keyed with
 `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`, 64 hex characters. The context (lower case words separated by `.`, `_` or `-`,
 `Encrypt::FINGERPRINT_CONTEXT_PATTERN`) keeps fields apart. Throws `InternalErrorException` without a salt of at least
-`Encrypt::MIN_FINGERPRINT_SALT_LENGTH` (16) characters or with an invalid context. Changing the salt changes every
+`Encrypt::MIN_FINGERPRINT_SALT_LENGTH` (16) characters (a salt of digits only is refused too: the environment reader
+turns it into a number) or with an invalid context. Changing the salt changes every
 fingerprint (and every holder hash). Never build an own HMAC with the salt beside it (skill `ddd-standards`).

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Infrastructure\Traits\Serializer;
 
+use DDD\Domain\Base\Repo\DB\Database\UnreadableEncryptedProperties;
 use DDD\Domain\Base\Entities\DefaultObject;
 use DDD\Domain\Base\Entities\LazyLoad\LazyLoad;
 use DDD\Domain\Base\Entities\ObjectSet;
@@ -1254,8 +1255,21 @@ trait SerializerTrait
     public function __serialize(): array
     {
         $return = ['unset' => [], 'properties' => []];
+        // encrypted properties a load could not read travel with the copy: unset and recorded again on unserialize, so
+        // the copy's write is refused instead of writing the property's default over the stored value
+        $unreadableEncryptedPropertyNames = UnreadableEncryptedProperties::getUnreadablePropertyNames($this);
+        if ($unreadableEncryptedPropertyNames !== []) {
+            $return['unreadableEncryptedProperties'] = [];
+            foreach ($unreadableEncryptedPropertyNames as $unreadablePropertyName) {
+                $return['unreadableEncryptedProperties'][$unreadablePropertyName] =
+                    UnreadableEncryptedProperties::findUnreadableReason($this, $unreadablePropertyName);
+            }
+        }
         foreach ($this->getProperties(null, true) as $property) {
             $propertyName = $property->getName();
+            if (isset($return['unreadableEncryptedProperties'][$propertyName])) {
+                continue;
+            }
             $isStatic = $property->isStatic();
             // if property is not set, serializer will wake up the classs with the property default, this creates problems with autoloading
             // as __get is not called anymore
@@ -1294,6 +1308,10 @@ trait SerializerTrait
         }
         foreach ($unserialized['unset'] as $key => $true) {
             $this->unset($key);
+        }
+        foreach ($unserialized['unreadableEncryptedProperties'] ?? [] as $unreadablePropertyName => $reason) {
+            unset($this->$unreadablePropertyName);
+            UnreadableEncryptedProperties::recordUnreadableProperty($this, (string)$unreadablePropertyName, (string)$reason);
         }
     }
 
