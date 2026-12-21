@@ -14,7 +14,9 @@ use DDD\Domain\Base\Entities\QueryOptions\QueryOptionsTrait;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseIndex;
 use DDD\Domain\Common\Repo\DB\Encryption\DBEncryptionScope;
 use DDD\Domain\Common\Services\EncryptionScopesService;
+use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\UnauthorizedException;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Libs\Encrypt;
 use DDD\Infrastructure\Validation\Constraints\Choice;
 use ReflectionClassConstant;
@@ -57,6 +59,12 @@ class EncryptionScope extends Entity
      */
     public const string SCOPE_AI_CHANNELS_CREDENTIALS = 'AI.CHANNELS.CREDENTIALS';
 
+    /** @var string The setting that holds the application's scopes: scope name => description */
+    public const string SETTING_SCOPES = 'Common.Encryption.scopes';
+
+    /** @var string What a scope name looks like: upper case words separated by `.`, at most 128 characters */
+    public const string SCOPE_NAME_PATTERN = '/^(?=.{1,128}$)[A-Z][A-Z0-9_]*(?:\.[A-Z][A-Z0-9_]*)*$/';
+
     /** @var string The Scope's name */
     #[DatabaseIndex(indexType: DatabaseIndex::TYPE_UNIQUE)]
     #[Choice(callback: [self::class, 'getScopes'])]
@@ -69,17 +77,81 @@ class EncryptionScope extends Entity
     public string $scopePassword;
 
 
+    /**
+     * Every scope name an encrypted column, a scope row and a holder may use: the SCOPE_* constants of this class (and
+     * of an application's subclass) and the scopes the application declares in the setting `Common.Encryption.scopes`.
+     *
+     * @return string[]
+     * @throws InternalErrorException When a declared scope name is not a valid name
+     */
     public static function getScopes(): array
     {
-        // getConstants(IS_PUBLIC) includes inherited constants (e.g. Entity::IS_ENTITY = true), which must not
-        // land in the Choice whitelist — only SCOPE_* string constants are scope names.
+        $scopeNames = [];
+        foreach (static::getScopeConstantValuesByName() as $scopeName) {
+            $scopeNames[$scopeName] = true;
+        }
+        foreach (array_keys(static::getConfiguredScopeDescriptions()) as $scopeName) {
+            $scopeNames[$scopeName] = true;
+        }
+        return array_map('strval', array_keys($scopeNames));
+    }
+
+    /**
+     * The description of a scope: the docblock of its constant, else its description in `Common.Encryption.scopes`.
+     *
+     * @param string $scopeName
+     * @return string|null null for an unknown scope
+     * @throws InternalErrorException When a declared scope name is not a valid name
+     */
+    public static function getScopeDescription(string $scopeName): ?string
+    {
+        if (in_array($scopeName, static::getScopeConstantValuesByName(), true)) {
+            return static::getReflectionClass()->getConstantDescriptionForConstantValue($scopeName);
+        }
+        return static::getConfiguredScopeDescriptions()[$scopeName] ?? null;
+    }
+
+    /**
+     * The SCOPE_* string constants, by constant name. getConstants(IS_PUBLIC) includes inherited constants (e.g.
+     * Entity::IS_ENTITY = true), which must not count as scope names.
+     *
+     * @return string[]
+     */
+    protected static function getScopeConstantValuesByName(): array
+    {
         $scopeConstants = [];
         foreach (static::getReflectionClass()->getConstants(ReflectionClassConstant::IS_PUBLIC) as $name => $value) {
             if (str_starts_with($name, 'SCOPE_') && is_string($value)) {
-                $scopeConstants[] = $value;
+                $scopeConstants[$name] = $value;
             }
         }
         return $scopeConstants;
+    }
+
+    /**
+     * The scopes of the setting `Common.Encryption.scopes`: scope name => description, the application's and the
+     * packages' together (an application description wins).
+     *
+     * @return string[]
+     * @throws InternalErrorException When the setting is no map or holds an invalid scope name
+     */
+    protected static function getConfiguredScopeDescriptions(): array
+    {
+        // both tiers count: a scope a package declares stays declared when the application declares its own
+        $packageScopes = Config::getPackageValue(self::SETTING_SCOPES) ?? [];
+        $applicationScopes = Config::getApplicationValue(self::SETTING_SCOPES) ?? [];
+        if (!is_array($packageScopes) || !is_array($applicationScopes)) {
+            throw new InternalErrorException('The setting Common.Encryption.scopes must map scope names to descriptions');
+        }
+        $configuredScopes = array_merge($packageScopes, $applicationScopes);
+        $scopeDescriptions = [];
+        foreach ($configuredScopes as $scopeName => $description) {
+            if (!is_string($scopeName) || !preg_match(self::SCOPE_NAME_PATTERN, $scopeName)) {
+                throw new InternalErrorException('Invalid encryption scope name in Common.Encryption.scopes: ' . $scopeName);
+            }
+            $scopeDescriptions[$scopeName] = is_string($description) ? $description : '';
+        }
+        return $scopeDescriptions;
     }
 
     /**
@@ -91,7 +163,7 @@ class EncryptionScope extends Entity
     public function updateUsingPassword(string $encryptionPassword): ?static
     {
         $this->scopePassword = Encrypt::encrypt($this->scopePassword, $encryptionPassword);
-        $this->description = self::getReflectionClass()->getConstantDescriptionForConstantValue($this->scope);
+        $this->description = (string)static::getScopeDescription($this->scope);
         return parent::update();
     }
 

@@ -169,12 +169,61 @@ class EncryptionScopesService extends EntitiesService
         );
         if (!$decryptedEncryptionScopePassword && $this->throwErrors) {
             throw new UnauthorizedException('Password is wrong, decryption failed');
-        } elseif (!$encryptionScopePassword) {
+        } elseif (!$decryptedEncryptionScopePassword) {
             self::$encryptionScopePasswordCache[$password . '_' . $scopeName] = null;
             return null;
         }
         self::$encryptionScopePasswordCache[$password . '_' . $scopeName] = $decryptedEncryptionScopePassword;
         return $decryptedEncryptionScopePassword;
+    }
+
+    /**
+     * The passwords this process may unlock a scope with, in the order they are tried: the password of the request
+     * (the admin's cookie, or the one a Messenger message carries) first, then the scope's environment password
+     * `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD` of a headless holder.
+     *
+     * @param string $scopeName
+     * @return string[]
+     */
+    public function getAvailablePasswordsForScope(string $scopeName): array
+    {
+        $availablePasswords = [];
+        if (is_string(Encrypt::$password) && Encrypt::$password !== '') {
+            $availablePasswords[] = Encrypt::$password;
+        }
+        $environmentPassword = Encrypt::getEnvironmentPasswordForScope($scopeName);
+        if ($environmentPassword !== null && !in_array($environmentPassword, $availablePasswords, true)) {
+            $availablePasswords[] = $environmentPassword;
+        }
+        return $availablePasswords;
+    }
+
+    /**
+     * The decrypted scope password through the first available password that holds the scope
+     * ({@see self::getAvailablePasswordsForScope()}): an admin who holds other scopes but not this one does not stop
+     * a worker's environment password from opening it.
+     *
+     * @param string $scopeName
+     * @return string|null null when no available password holds the scope (or none is available)
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     * @throws InvalidArgumentException
+     * @throws ReflectionException
+     */
+    public function findScopePasswordOfAvailableHolders(string $scopeName): ?string
+    {
+        $throwErrorsBefore = $this->disableThrowErrors();
+        try {
+            foreach ($this->getAvailablePasswordsForScope($scopeName) as $availablePassword) {
+                $scopePassword = $this->getScopePassword($availablePassword, $scopeName);
+                if (is_string($scopePassword) && $scopePassword !== '') {
+                    return $scopePassword;
+                }
+            }
+        } finally {
+            $this->restoreThrowErrors($throwErrorsBefore);
+        }
+        return null;
     }
 
     /**

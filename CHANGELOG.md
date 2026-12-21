@@ -2,6 +2,43 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Added
+
+- feat(encryption): encryption scopes of the application. `Common.Encryption.scopes` (name => description, e.g.
+  `'ADS.OAUTH.TOKENS' => '…'`) adds scopes beside the `EncryptionScope::SCOPE_*` constants; `EncryptionScope::getScopes()`
+  (the scope `Choice`, model generation's check of `#[DatabaseColumn(encrypted: true, encryptionScope: …)]`) and
+  `EncryptionScope::getScopeDescription()` honour them. A name is upper case words separated by `.`
+  (`EncryptionScope::SCOPE_NAME_PATTERN`); an invalid one throws. The scope row and its holders are still created by
+  the application.
+- feat(encryption): new values of encrypted columns are written with AES-256-GCM (`Encrypt::encryptAuthenticated()`,
+  prefix `Encrypt::AUTHENTICATED_VALUE_PREFIX`); `Encrypt::decrypt()` reads them and the old CBC values. An altered
+  value or one of another key no longer reads as garbage: `InternalErrorException`. Old values are re-encrypted when
+  written again.
+- feat(encryption): `Common.Encryption.leaveUnreadableColumnsUnset` (default false = throw as before): a column no
+  available password opens stays unset on load and is recorded in `UnreadableEncryptedProperties`; a full write of
+  that entity is refused while the property is unset, a partial write of other columns runs.
+- feat(encryption): `Encrypt::calculateKeyedFingerprint($context, $value)`: HMAC-SHA256 with
+  `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` (at least 16 characters, else it throws), for a lookup or unique column
+  beside an encrypted one. Use it instead of an own HMAC.
+
+### Changed
+
+- fix(encryption): an encrypted column tries every available password: the request's (cookie / Messenger message),
+  then `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD`; the first that holds the scope wins
+  (`EncryptionScopesService::findScopePasswordOfAvailableHolders()`). Before, a request password that did not hold the
+  scope threw, although the environment password did. `EncryptionScopesService::getScopePassword()` no longer fails
+  with a TypeError when a holder's key does not decrypt.
+
+### Adoption
+
+- An application with encrypted columns deploys all its processes (web, workers, crons) to this release together:
+  older releases cannot read a GCM value. Running mixed releases for a while: set
+  `Common.Encryption.authenticatedColumnValues` to false until all processes read both.
+- A GCM value is about 5 characters longer; an encrypted column of a non-text type is `VARCHAR(255)`.
+- Details: skill `ddd-service-specialist` › `references/encrypted-columns.md`.
+
 ## 4.9.0 (2026-12-21)
 
 ### Added

@@ -818,7 +818,7 @@ search-in-repo orchestration → **`ddd-service-specialist` → "Vector / semant
 | `allowsNull` | nullability (default `true`) — but prefer `#[NotNull]`, see Critical Rules |
 | `varCharLength` (default 255) / `isUnsigned` / `hasAutoIncrement` | VARCHAR length / INT modifiers |
 | `vectorDimensions` (default 1024) | `VECTOR(n)` dimension |
-| `encrypted: true` + `encryptionScope:` | at-rest column encryption (stored as `VARCHAR`/`TEXT`) |
+| `encrypted: true` + `encryptionScope:` | at-rest column encryption (stored as `VARCHAR`/`TEXT`); scope from `EncryptionScope::getScopes()` (constants + `Common.Encryption.scopes`), opened by the request's or the scope's environment password; `ddd-service-specialist` › `references/encrypted-columns.md` |
 | `collation:` (`COLLATION_*`) | per-column `CHARACTER SET … COLLATE …` |
 | `isMergableJSONColumn: true` | JSON column upserted via `JSON_MERGE_PATCH` |
 | `onUpdateAction:` | custom `ON DUPLICATE KEY UPDATE` expression (e.g. counter increment) |

@@ -1,6 +1,6 @@
 ---
 name: ddd-service-specialist
-description: "Services, logic, QueryBuilder, rights in mgamadeus/ddd — vector search, Translatable fulltext, atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB and PostgreSQL (SqlDialect: atomic JSON update, locks, timeouts, isolation, insert skipping rows). Covers find() placement, update/delete overrides, junctions, async, throwErrors, database scopes (several databases per process, statement timeout, state reset on a switch), utilities (Config, Cache locks, Encrypt, JWT signed links, IssuesLogService, ObjectStorage: S3/R2, streamed reads, app drivers, OAuth refresh refused vs failed). Use when creating services, raw SQL for both DBs, a worker serves several tenant databases or needs a statement timeout per tenant, an OAuth client throws after a scope switch, implementing rights, vector or fulltext search, storing files, a storage driver, S3 reads fail behind a proxy, safe, partial or wrong-row writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
+description: "Services, QueryBuilder, rights in mgamadeus/ddd — vector search, Translatable fulltext, atomic writes, updatePartialIgnoringRights, strict insert(), raw SQL for MariaDB/PostgreSQL (SqlDialect: JSON update, locks, timeouts, isolation). Covers find() placement, overrides, junctions, async, throwErrors, database scopes (several databases per process, statement timeout, state reset on a switch), utilities (Config, Cache locks, encrypted columns and scopes, JWT signed links, IssuesLogService, ObjectStorage: S3/R2, streaming, app drivers, OAuth refresh refused vs failed). Use when creating services, raw SQL for both DBs, a worker serves several tenant databases or needs a per-tenant statement timeout, an OAuth client throws after a scope switch, an encrypted column fails to load, implementing rights, vector or fulltext search, storing files, a storage driver, S3 reads fail behind a proxy, safe, partial or wrong-row writes, or debugging a null getService(), No-alias-was-set or a lookup throwing only sometimes."
 metadata:
   author: mgamadeus
   version: "1.4.2"
@@ -902,7 +902,14 @@ use DDD\Infrastructure\Libs\Encrypt;
 $encrypted = Encrypt::encrypt($sensitiveData, $password);
 $decrypted = Encrypt::decrypt($encrypted, $password);
 $hash = Encrypt::hashWithSalt($password);            // SHA256 with env salt
+$value = Encrypt::encryptAuthenticated($secret, $scopeKey);   // AES-256-GCM, versioned; decrypt() reads both
+$fingerprint = Encrypt::calculateKeyedFingerprint('ads.refresh-token', $token);  // HMAC with the hash salt
 ```
+
+Encrypted columns (`#[DatabaseColumn(encrypted: true, encryptionScope: …)]`): scopes of the application in
+`Common.Encryption.scopes`, the request's password and then the scope's environment password (first holder wins),
+GCM for new values, the opt-in soft failure (`Common.Encryption.leaveUnreadableColumnsUnset`), fingerprints for
+lookups: [references/encrypted-columns.md](references/encrypted-columns.md).
 
 Key material is env only, under `APP_SECURITY_`: the salt `Encrypt::ENVIRONMENT_HASH_SALT`
 (`APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`), the password of an encryption scope

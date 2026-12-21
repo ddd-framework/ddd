@@ -21,15 +21,18 @@ use DDD\Domain\Base\Entities\ValueObject;
 use DDD\Domain\Base\Repo\DatabaseRepoEntity;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseColumn;
 use DDD\Domain\Base\Repo\DB\Database\DatabaseVirtualColumn;
+use DDD\Domain\Base\Repo\DB\Database\UnreadableEncryptedProperties;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineEntityRegistry;
 use DDD\Domain\Base\Repo\DB\Doctrine\DoctrineModel;
 use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Domain\Common\Entities\Encryption\EncryptionScopes;
+use DDD\Domain\Common\Services\EncryptionScopesService;
 use DDD\Infrastructure\Base\DateTime\Date;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Exceptions\UnauthorizedException;
+use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Libs\Encrypt;
 use DDD\Infrastructure\Reflection\ReflectionClass;
 use DDD\Infrastructure\Traits\Serializer\SerializerRegistry;
@@ -43,6 +46,12 @@ use Throwable;
 
 class DBEntity extends DatabaseRepoEntity
 {
+    /** @var string Setting: an encrypted column no available password opens is left unset (recorded) instead of throwing */
+    public const string SETTING_LEAVE_UNREADABLE_ENCRYPTED_COLUMNS_UNSET = 'Common.Encryption.leaveUnreadableColumnsUnset';
+
+    /** @var string Setting: new encrypted column values are written with AES-256-GCM (false: AES-256-CBC) */
+    public const string SETTING_AUTHENTICATED_ENCRYPTED_COLUMN_VALUES = 'Common.Encryption.authenticatedColumnValues';
+
     /**
      * @var array Used to avoid recursion on mapToEntity and mapPropertyToEntity
      * e.g. Post > PostMediaItems > Post
@@ -254,41 +263,35 @@ class DBEntity extends DatabaseRepoEntity
             DatabaseColumn::class
         );
 
-        $encryptionScopePassword = null;
+        $isEncryptedValueDecrypted = false;
+        $decryptedStoredValue = null;
         // Resolve the scope ONLY when there is actually a stored value to DECRYPT: a NULL column needs no
         // password, and resolving anyway couples every row of the entity to the encryption infrastructure —
         // live incident 2026-08-12: saving a plain owner mobile (AccountChannelAddress, whose ONLY encrypted
         // column voiceProviderRegistrations was NULL) died on the EncryptionScopes table lookup.
         if ($databaseColumnAttribute && $databaseColumnAttribute->encrypted && ($this->ormInstance->$propertyName ?? null) !== null) {
-            // A human-driven request supplies the password (cookie / Messenger message) and keeps precedence; a
-            // headless webhook or worker has neither and falls back to this scope's environment password.
-            $encryptionPassword = Encrypt::$password
-                ?: Encrypt::getEnvironmentPasswordForScope($databaseColumnAttribute->enryptionScope);
-            if (!$encryptionPassword) {
-                throw new UnauthorizedException(
-                    'Encryption cannot be performed without an encryption password set in Encrypt class'
-                );
-            }
-            $encryptionScopePassword = EncryptionScopes::getService()->getScopePassword(
-                $encryptionPassword,
+            $decryptedStoredValue = $this->decryptStoredValueOfEncryptedProperty(
+                $entity,
+                $entityPropertyName,
+                (string)$this->ormInstance->$propertyName,
                 $databaseColumnAttribute->enryptionScope
             );
-            if (!$encryptionScopePassword) {
-                throw new UnauthorizedException(
-                    'No EncryptionScopePassword available for given encryptionPassword'
-                );
+            if ($decryptedStoredValue === null) {
+                // unreadable and recorded (setting Common.Encryption.leaveUnreadableColumnsUnset): the property stays unset
+                return;
             }
+            $isEncryptedValueDecrypted = true;
         }
 
         foreach ($possibleEntityTypes as $possibleEntityType) {
             $possibleEntityTypeName = $possibleEntityType->getName();
             // Handling of simple types in case of encryption
-            if ($encryptionScopePassword) {
+            if ($isEncryptedValueDecrypted) {
                 // Compare the TYPE NAME, never the ReflectionNamedType object: the object's __toString() keeps
                 // the nullability marker ("?string"), so a loose object comparison against 'string' silently
                 // missed every NULLABLE encrypted property — the raw ciphertext then fell through to the
                 // generic assignment and was served as the value.
-                $decryptedString = Encrypt::decrypt($this->ormInstance->$propertyName, $encryptionScopePassword);
+                $decryptedString = $decryptedStoredValue;
                 if ($possibleEntityTypeName == ReflectionClass::STRING) {
                     $entity->$entityPropertyName = (string)$decryptedString;
                     continue;
@@ -411,8 +414,8 @@ class DBEntity extends DatabaseRepoEntity
                     $valueObject = new $valueObjectClassName();
                     // Handling ValueObjects in case of encryption
                     $propertyValue = $this->ormInstance->$propertyName;
-                    if ($encryptionScopePassword) {
-                        $propertyValue = Encrypt::decrypt($propertyValue, $encryptionScopePassword);
+                    if ($isEncryptedValueDecrypted) {
+                        $propertyValue = $decryptedStoredValue;
                     }
                     $valueObject->mapFromRepository($propertyValue);
                     $entity->$entityPropertyName = $valueObject;
@@ -549,6 +552,7 @@ class DBEntity extends DatabaseRepoEntity
 
         // The model of the last find() is reused only for the entity it was loaded for (same object, id and model
         // class); every other entity starts from a fresh model, so it is never written into a row loaded for another
+        $this->throwForUnreadableEncryptedPropertiesOfWrite($entity, $restrictedProperties);
         $this->prepareOrmInstanceForWritingEntity($entity);
         $this->mapCreatedAndUpdatedTime($entity);
         // map all fields from Entity to ormInstance to
@@ -777,6 +781,143 @@ class DBEntity extends DatabaseRepoEntity
     }
 
     /**
+     * The scope password this process opens an encrypted column's scope with: the first available password that
+     * holds the scope ({@see EncryptionScopesService::findScopePasswordOfAvailableHolders()}: the request's password,
+     * then the scope's environment password).
+     *
+     * @param string $scopeName
+     * @return string|null null when no available password holds the scope
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     * @throws InvalidArgumentException
+     * @throws ReflectionException
+     */
+    protected function findScopePasswordOfEncryptedColumn(string $scopeName): ?string
+    {
+        return EncryptionScopes::getService()->findScopePasswordOfAvailableHolders($scopeName);
+    }
+
+    /**
+     * Throws the refusal for an encrypted column whose scope no available password opens
+     * @param string $scopeName
+     * @return void
+     * @throws UnauthorizedException
+     */
+    protected function throwForMissingScopePassword(string $scopeName): void
+    {
+        if (EncryptionScopes::getService()->getAvailablePasswordsForScope($scopeName) === []) {
+            throw new UnauthorizedException(
+                'Encryption cannot be performed without an encryption password set in Encrypt class'
+            );
+        }
+        throw new UnauthorizedException('No EncryptionScopePassword available for given encryptionPassword');
+    }
+
+    /**
+     * The decrypted stored value of an encrypted property. A value no available password opens, or an authenticated
+     * value that fails its check, throws; with the setting `Common.Encryption.leaveUnreadableColumnsUnset` it is
+     * recorded in {@see UnreadableEncryptedProperties} instead and null is returned (the property stays unset).
+     * An unauthenticated (CBC) value that does not decrypt reads as an empty string, as before.
+     *
+     * @param DefaultObject $entity
+     * @param string $entityPropertyName
+     * @param string $storedValue
+     * @param string $scopeName
+     * @return string|null null when unreadable and recorded
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     * @throws InvalidArgumentException
+     * @throws ReflectionException
+     * @throws UnauthorizedException
+     */
+    protected function decryptStoredValueOfEncryptedProperty(
+        DefaultObject $entity,
+        string $entityPropertyName,
+        string $storedValue,
+        string $scopeName
+    ): ?string {
+        $leaveUnreadableColumnsUnset = (bool)Config::getSetting(self::SETTING_LEAVE_UNREADABLE_ENCRYPTED_COLUMNS_UNSET);
+        $scopePassword = $this->findScopePasswordOfEncryptedColumn($scopeName);
+        if ($scopePassword === null) {
+            if ($leaveUnreadableColumnsUnset) {
+                UnreadableEncryptedProperties::recordUnreadableProperty(
+                    $entity,
+                    $entityPropertyName,
+                    UnreadableEncryptedProperties::REASON_NO_SCOPE_PASSWORD
+                );
+                // a default of the property (e.g. `= null`) would read as "no value" and be written back as such
+                unset($entity->$entityPropertyName);
+                return null;
+            }
+            $this->throwForMissingScopePassword($scopeName);
+        }
+        $decryptedValue = Encrypt::decrypt($storedValue, $scopePassword);
+        if ($decryptedValue === false && Encrypt::isAuthenticatedValue($storedValue)) {
+            if ($leaveUnreadableColumnsUnset) {
+                UnreadableEncryptedProperties::recordUnreadableProperty(
+                    $entity,
+                    $entityPropertyName,
+                    UnreadableEncryptedProperties::REASON_NOT_DECRYPTABLE
+                );
+                // a default of the property (e.g. `= null`) would read as "no value" and be written back as such
+                unset($entity->$entityPropertyName);
+                return null;
+            }
+            throw new InternalErrorException('An encrypted column value failed its authentication check');
+        }
+        return (string)$decryptedValue;
+    }
+
+    /**
+     * The value to store for an encrypted property: AES-256-GCM ({@see Encrypt::encryptAuthenticated()}) unless the
+     * setting `Common.Encryption.authenticatedColumnValues` is false (then AES-256-CBC as before)
+     *
+     * @param string $value
+     * @param string $scopeName
+     * @return string
+     * @throws BadRequestException
+     * @throws InternalErrorException
+     * @throws InvalidArgumentException
+     * @throws ReflectionException
+     * @throws UnauthorizedException
+     */
+    protected function encryptValueOfEncryptedProperty(string $value, string $scopeName): string
+    {
+        $scopePassword = $this->findScopePasswordOfEncryptedColumn($scopeName);
+        if ($scopePassword === null) {
+            $this->throwForMissingScopePassword($scopeName);
+        }
+        if (Config::getSetting(self::SETTING_AUTHENTICATED_ENCRYPTED_COLUMN_VALUES) === false) {
+            return (string)Encrypt::encrypt($value, $scopePassword);
+        }
+        return Encrypt::encryptAuthenticated($value, $scopePassword);
+    }
+
+    /**
+     * Refuses a write that would cover an encrypted property a load left unset because it could not read it
+     * ({@see UnreadableEncryptedProperties}): the column would be written empty. A property set again since is written.
+     *
+     * @param DefaultObject $entity
+     * @param array|null $restrictedProperties property name => true of a partial write, null for a full write
+     * @return void
+     * @throws UnauthorizedException
+     */
+    protected function throwForUnreadableEncryptedPropertiesOfWrite(DefaultObject $entity, ?array $restrictedProperties): void
+    {
+        foreach (UnreadableEncryptedProperties::getUnreadablePropertyNames($entity) as $propertyName) {
+            if (ReflectionClass::isPropertyInitialized($entity, $propertyName)) {
+                UnreadableEncryptedProperties::forgetUnreadableProperty($entity, $propertyName);
+                continue;
+            }
+            if ($restrictedProperties !== null && !isset($restrictedProperties[$propertyName])) {
+                continue;
+            }
+            // the property is named by UnreadableEncryptedProperties::getUnreadablePropertyNames($entity)
+            throw new UnauthorizedException('An entity whose encrypted property could not be read cannot be written');
+        }
+    }
+
+    /**
      * Maps single property from Entity to repository
      * @param Entity $entity
      * @param string $propertyName
@@ -910,28 +1051,13 @@ class DBEntity extends DatabaseRepoEntity
             // NULL is stored as NULL — nothing to encrypt, no scope resolution (mirror of the read-path guard:
             // a row whose encrypted column is empty must not touch the encryption infrastructure at all).
             if ($databaseColumnAttribute && $databaseColumnAttribute->encrypted && $mappedValue !== null) {
-                // Same fallback as on the read path: a human-driven request keeps precedence, a headless webhook
-                // or worker uses this scope's environment password.
-                $encryptionPassword = Encrypt::$password
-                    ?: Encrypt::getEnvironmentPasswordForScope($databaseColumnAttribute->enryptionScope);
-                if (!$encryptionPassword) {
-                    throw new UnauthorizedException(
-                        'Encryption cannot be performed without an encryption password set in Encrypt class'
-                    );
-                }
-                $scopePassword = EncryptionScopes::getService()->getScopePassword(
-                    $encryptionPassword,
-                    $databaseColumnAttribute->enryptionScope
-                );
-                if (!$scopePassword) {
-                    throw new UnauthorizedException(
-                        'No EncryptionScopePassword available for given encryptionPassword'
-                    );
-                }
                 if (is_array($mappedValue)) {
                     $mappedValue = json_encode($mappedValue, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
                 }
-                $mappedValue = Encrypt::encrypt((string)$mappedValue, $scopePassword);
+                $mappedValue = $this->encryptValueOfEncryptedProperty(
+                    (string)$mappedValue,
+                    $databaseColumnAttribute->enryptionScope
+                );
             }
         }
         if ($mappedValueSet) {

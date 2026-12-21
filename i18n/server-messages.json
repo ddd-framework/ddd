@@ -32,12 +32,19 @@
             ]
         },
         {
+            "key": "An entity whose encrypted property could not be read cannot be written",
+            "text": "An entity whose encrypted property could not be read cannot be written",
+            "hint": "Saving a record whose encrypted field this process could not read (no password of its scope): the caller unlocks the scope and loads the record again, or saves only the other fields.",
+            "origins": [
+                "DBEntity::throwForUnreadableEncryptedPropertiesOfWrite"
+            ]
+        },
+        {
             "key": "Encryption cannot be performed without an encryption password set in Encrypt class",
             "text": "Encryption cannot be performed without an encryption password set in Encrypt class",
             "hint": "Reading or saving an encrypted field: no encryption password is set for its scope; the caller unlocks the scope (enters its password) or an operator configures the scope's key, then retries.",
             "origins": [
-                "DBEntity::mapPropertyToEntity",
-                "DBEntity::mapPropertyToRepository"
+                "DBEntity::throwForMissingScopePassword"
             ]
         },
         {
@@ -96,8 +103,7 @@
             "text": "No EncryptionScopePassword available for given encryptionPassword",
             "hint": "Reading or saving an encrypted field: the password given unlocks no key of the field's scope; the caller enters the scope's password again or asks for access to the scope.",
             "origins": [
-                "DBEntity::mapPropertyToEntity",
-                "DBEntity::mapPropertyToRepository"
+                "DBEntity::throwForMissingScopePassword"
             ]
         },
         {

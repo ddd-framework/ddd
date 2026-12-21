@@ -293,7 +293,7 @@ class DatabaseColumn extends ValueObject
      * */
     public ?string $onUpdateAction;
 
-    /** @var string If encryption is set, encryptionScope is required, it can be one of the scopes defined in EncryptionScope ø */
+    /** @var string If encryption is set, encryptionScope is required: one of EncryptionScope::getScopes() (its SCOPE_* constants and the application's `Common.Encryption.scopes`) */
     #[Choice(callback: [EncryptionScope::class, 'getScopes'])]
     public ?string $enryptionScope;
 

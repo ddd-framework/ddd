@@ -68,6 +68,7 @@ return [
         'DDD\Infrastructure\Cache\Cache::$instances' => 'connections per cache group; keys of scope data carry the scope prefix',
         'DDD\Infrastructure\Services\IssuesLogService::$settings' => 'issues-log configuration',
         'DDD\Infrastructure\Services\IssuesLogService::$loggedThrowables' => 'a WeakMap of throwables already logged; holds no row',
+        'DDD\Domain\Base\Repo\DB\Database\UnreadableEncryptedProperties::$reasonsByPropertyNameOfEntities' => 'a WeakMap keyed by entity objects (property names a load could not decrypt); an entry goes with its object, holds no row',
         'DDD\Infrastructure\Services\SourceMapResolverService::$storeErrorLoggedReleases' => 'releases whose store error was logged',
         'DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService::$*' => 'probes of the host (SVG renderer, ImageMagick coders)',
         'DDD\Infrastructure\Untrusted\IsolatedProcess::$*' => 'probes of the host (shell, bubblewrap)',
