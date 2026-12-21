@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Infrastructure\Libs;
 
+use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Traits\SingletonTrait;
 use InvalidArgumentException;
 
@@ -745,6 +746,45 @@ class Config
             self::$configNodePathsWithoutOwnFile = $configNodePathsWithoutOwnFileBefore;
         }
         return self::$settingValuesByTierKey[$tierKey][$configPath] = $value;
+    }
+
+    /** @var string[] How an unresolved reference to a secret manager starts (`op://<vault>/<item>/<field>`) */
+    public const array UNRESOLVED_SECRET_REFERENCE_PREFIXES = ['op://'];
+
+    /** Whether a value is still a reference to a secret manager, not the secret (the process did not resolve it) */
+    public static function isUnresolvedSecretReference(mixed $value): bool
+    {
+        if (!is_string($value)) {
+            return false;
+        }
+        $trimmedValue = ltrim($value);
+        foreach (static::UNRESOLVED_SECRET_REFERENCE_PREFIXES as $referencePrefix) {
+            if (str_starts_with($trimmedValue, $referencePrefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * An environment variable that holds key material (a signing key, a salt, a password), as {@see self::getEnv()};
+     * a value that is still a secret-manager reference (`op://…`, a process started without `op run` or before its
+     * environment was refreshed) throws: the reference text is public and must never key, sign or encrypt anything.
+     *
+     * @param string $varname
+     * @return bool|int|float|string|null
+     * @throws InternalErrorException When the variable holds an unresolved secret reference
+     */
+    public static function getSecretEnv(string $varname): bool|int|float|string|null
+    {
+        $value = static::getEnv($varname);
+        if (static::isUnresolvedSecretReference($value)) {
+            throw new InternalErrorException(sprintf(
+                '%s holds an unresolved secret reference, not the secret: resolve it for this process (op run) or set the value',
+                $varname
+            ));
+        }
+        return $value;
     }
 
     /**

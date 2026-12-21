@@ -85,7 +85,7 @@ class Encrypt
         $environmentKey = self::ENVIRONMENT_SCOPE_PASSWORD_PREFIX
             . strtoupper(str_replace(['.', '-'], '_', $scopeName))
             . self::ENVIRONMENT_SCOPE_PASSWORD_SUFFIX;
-        $environmentPassword = Config::getEnv($environmentKey);
+        $environmentPassword = Config::getSecretEnv($environmentKey);
 
         return is_string($environmentPassword) && $environmentPassword !== '' ? $environmentPassword : null;
     }
@@ -97,7 +97,7 @@ class Encrypt
      */
     public static function hashWithSalt(string $data): string
     {
-        $salt = Config::getEnv(self::ENVIRONMENT_HASH_SALT);
+        $salt = Config::getSecretEnv(self::ENVIRONMENT_HASH_SALT);
         return hash('sha256', $salt . $data);
     }
 
@@ -137,7 +137,7 @@ class Encrypt
      */
     protected static function getFingerprintKey(): string
     {
-        $fingerprintKey = Config::getEnv(self::ENVIRONMENT_FINGERPRINT_KEY);
+        $fingerprintKey = Config::getSecretEnv(self::ENVIRONMENT_FINGERPRINT_KEY);
         if ($fingerprintKey !== null) {
             if (!is_string($fingerprintKey) || trim($fingerprintKey) === ''
                 || strlen($fingerprintKey) < static::MIN_FINGERPRINT_KEY_LENGTH) {
@@ -149,7 +149,7 @@ class Encrypt
             }
             return $fingerprintKey;
         }
-        $salt = Config::getEnv(self::ENVIRONMENT_HASH_SALT);
+        $salt = Config::getSecretEnv(self::ENVIRONMENT_HASH_SALT);
         if (!is_string($salt) || trim($salt) === '' || strlen($salt) < static::MIN_FINGERPRINT_SALT_LENGTH) {
             throw new InternalErrorException(sprintf(
                 'A keyed fingerprint needs %s (at least %d characters) or %s with at least %d characters, neither reading as a number or as true / false',

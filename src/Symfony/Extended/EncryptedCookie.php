@@ -26,7 +26,7 @@ class EncryptedCookie extends Cookie
         bool $raw = false,
         ?string $sameSite = self::SAMESITE_LAX
     ): Cookie {
-        $password = Config::getEnv(self::ENV_COOKIE_PASSWORD);
+        $password = Config::getSecretEnv(self::ENV_COOKIE_PASSWORD);
         $encryptedValue = 'ENC:' . Encrypt::encrypt($value, $password);
         return Cookie::create($name, $encryptedValue, $expire, $path, $domain, $secure, $httpOnly, $raw, $sameSite);
     }
@@ -38,7 +38,7 @@ class EncryptedCookie extends Cookie
             return null;
         }
 
-        $password = Config::getEnv(self::ENV_COOKIE_PASSWORD);
+        $password = Config::getSecretEnv(self::ENV_COOKIE_PASSWORD);
         $cookieValue = $cookies->get($cookieName);
 
         if (str_starts_with($cookieValue, 'ENC:')) {

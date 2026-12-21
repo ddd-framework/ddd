@@ -142,10 +142,12 @@ class JWTPayload
      * The key every JWT is signed and verified with: `APP_SECURITY_JWT_SIGNING_KEY`.
      *
      * @return string
+     * @throws InternalErrorException When the variable holds an unresolved secret reference ({@see Config::getSecretEnv()})
      */
     public static function getHashKey(): string
     {
-        return self::getEnvAsString(self::ENV_HASH_KEY);
+        $hashKey = Config::getSecretEnv(self::ENV_HASH_KEY);
+        return $hashKey === null || $hashKey === false ? '' : (string)$hashKey;
     }
 
     /**

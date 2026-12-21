@@ -162,6 +162,7 @@ file-based leak, and the remote dev workspace with the shell hook needs nothing 
 | Symptom | See |
 |---|---|
 | `Access denied for user 'op://VAULT/item/KEY'@…` | Critical rule 4; `references/server-runtime.md` §1, §9 |
+| `APP_SECURITY_… holds an unresolved secret reference, not the secret` (`InternalErrorException`) | this process got the `op://` text, not the value (PHP-FPM not restarted with the resolved env, a console without `op run`): resolve it like the DB case above. Core reads key material with `Config::getSecretEnv()` (JWT signing key, cookie password, password hash key, hash salt, fingerprint key, scope passwords), which refuses a reference (`Config::isUnresolvedSecretReference()`, `Config::UNRESOLVED_SECRET_REFERENCE_PREFIXES`). A test run that keeps references sets real test keys for those in `.env.test` |
 | supervisor workers `RUNNING` but `uptime 0:00:00`, thousands of `exited … exit status 1` | `references/server-runtime.md` §5 |
 | `op … can't safely access "/tmp/op"` as www-data | hook sets `OP_CONFIG_DIR=/tmp/op-uid-<uid>`; update the hook |
 | `invalid secret reference 'op:///…': vault can't be empty` | `OP_VAULT` missing from the process env (Critical rule 2) |

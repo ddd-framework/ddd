@@ -2,6 +2,23 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Changed
+
+- fix(security): key material that is still a secret-manager reference (`op://…`, a process that got the reference
+  text instead of the value) no longer signs, keys or encrypts anything: `Config::getSecretEnv()` throws
+  `InternalErrorException` for it (`Config::isUnresolvedSecretReference()`, `Config::UNRESOLVED_SECRET_REFERENCE_PREFIXES`).
+  Read through it: the JWT signing key (`JWTPayload::getHashKey()`), the cookie password, the password hash key, the
+  hash salt (`Encrypt::hashWithSalt()`, fingerprints), the fingerprint key and the scope passwords of the environment.
+  Before, the public reference text was used as the key without an error.
+
+### Adoption
+
+- A process whose environment still holds `op://` references for these variables now fails at the first use instead of
+  using the reference text: restart it with the resolved environment (skill `ddd-secrets-and-env-hardening-specialist`).
+  A test run that keeps references on purpose sets real test values for them (e.g. in `.env.test`).
+
 ## 4.11.0 (2026-12-21)
 
 ### Added

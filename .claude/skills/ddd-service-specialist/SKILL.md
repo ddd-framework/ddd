@@ -911,7 +911,7 @@ Encrypted columns (`#[DatabaseColumn(encrypted: true, encryptionScope: …)]`): 
 GCM for new values, the opt-in soft failure (`Common.Encryption.leaveUnreadableColumnsUnset`), fingerprints for
 lookups: [references/encrypted-columns.md](references/encrypted-columns.md).
 
-Key material is env only, under `APP_SECURITY_`: the salt `Encrypt::ENVIRONMENT_HASH_SALT`
+Key material is env only, under `APP_SECURITY_`, read with `Config::getSecretEnv()` (an unresolved `op://` reference throws instead of keying anything): the salt `Encrypt::ENVIRONMENT_HASH_SALT`
 (`APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`), the optional fingerprint key `Encrypt::ENVIRONMENT_FINGERPRINT_KEY`
 (`APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY`, at least 32 characters, used by `calculateKeyedFingerprint()` instead of the
 salt when set), the password of an encryption scope

@@ -8,7 +8,7 @@ value with `Config::getEnv()`. No package or application adds an env variable fo
 
 | Kind | Examples | Where | Read with |
 |---|---|---|---|
-| SECRET | keys, passwords, tokens, client secrets, DSNs with credentials, DB user names | env only, filled from the secret manager (`op://` references, skill `ddd-secrets-and-env-hardening-specialist`) | `Config::getEnv()` |
+| SECRET | keys, passwords, tokens, client secrets, DSNs with credentials, DB user names | env only, filled from the secret manager (`op://` references, skill `ddd-secrets-and-env-hardening-specialist`) | `Config::getEnv()`; key material that signs, keys or encrypts: `Config::getSecretEnv()` (throws for a value that is still an `op://` reference) |
 | PLATFORM | hosts, ports, URLs of the deployment (`APP_PUBLIC_URL`), `APP_ENV`, `APP_DEBUG`, `APP_STAGE`, DB host and name, Redis host, host paths | env (set by the deployment, differs per host) | `Config::getEnv()` |
 | SETTING | everything else: TTLs, limits, flags, prefixes, header values, algorithms, language lists, cache backends, DB drivers | config file `config/app/<Area>/<File>.php`, per stage in `config/app/@stages/<APP_STAGE>/…` | `Config::getSetting()` |
 

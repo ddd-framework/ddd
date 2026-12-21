@@ -369,7 +369,7 @@ class AuthService
         $password = hash_hmac(
             (string)Config::getSetting('Common.Auth.passwordHashMethod'),
             $password,
-            Config::getEnv('APP_SECURITY_PASSWORD_HASH_KEY')
+            Config::getSecretEnv('APP_SECURITY_PASSWORD_HASH_KEY')
         );
         if ($account->password !== $password) {
             throw new UnauthorizedException('Wrong credentials.');

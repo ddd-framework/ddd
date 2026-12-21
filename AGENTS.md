@@ -678,6 +678,7 @@ $value = Config::get('database.host');              // Dot-notation config path
 $timeout = Config::getSetting('Common.HttpClient.timeoutSeconds');
                                                     // A SETTING: app config (stage file first) > package default, never env
 $env = Config::getEnv('DATABASE_URL');              // SECRETS and PLATFORM values only (type coercion: "true"/"false", numerics)
+$signingKey = Config::getSecretEnv('APP_SECURITY_JWT_SIGNING_KEY');  // key material: throws for an unresolved op:// reference
 Config::addConfigDirectory($path, isModule: true);  // Register config directory (app > module priority)
 Config::overrideSettingForTest('Common.Auth.jwtHashMethod', 'HS256');  // tests only; Config::resetSettingOverridesForTest() in tearDown()
 // Stage layer: <root>/@stages/<APP_STAGE>/<same path>.php merged key by key over the file that won (Config::getStage())
