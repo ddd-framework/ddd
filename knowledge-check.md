@@ -1,55 +1,45 @@
-# Knowledge check 4.8.0
+# Knowledge check 4.9.0
 
-Version: 4.8.0
-Since: v4.7.5
+Version: 4.9.0
+Since: v4.8.0
 
 ## Changelog entries
 
-- fix(serializer): a property typed `mixed` refused every value on hydration ("needs to be of type mixed, but object provided"), so a request DTO could not take a free-form JSON value. It now takes any value: a scalar as it is, a list as a list, a JSON object as an associative array (at every depth; an object of another class stays that object). With `sanitizeInput` (a request body) every string in it is sanitized like other body strings; `#[KeepRawInput]` keeps it exact. Applications: a DTO that hydrated such a value by hand can declare it `mixed`. — `ddd-serializer-specialist` › hydration (what a `mixed` property takes, `ReflectionClass::MIXED`, `SerializerTrait::hydrateMixedPropertyValue()`, sanitizing, keys kept as sent, foreign input) and Troubleshooting (the old error text); `ddd-endpoint-specialist` › schema mapping table (`mixed`: no `type`, on input any JSON value)
-- feat(exceptions): an answer of a DDD exception with a status of 500 or above (`InternalErrorException`, `BadGatewayException`, `ServiceUnavailableException`, a host's own subclass) carries `incidentId`: the `event.id` of the issues-log line of the error, written by the capture subscriber (or earlier by the code with `logThrowable()`). Quote it to find the line by its `event.id` in the log backend. No id when the error was not logged (capture off, an own logging that bypasses `logThrowable()`); 4xx answers are unchanged. `IssuesLogService::findEventIdOfLoggedThrowable()`, `Exception::$incidentId`, `ExceptionListener::MINIMUM_STATUS_WITH_INCIDENT_ID`. A host that answers a failing upstream throws `BadGatewayException` (502) and gets the id with it. — `ddd-endpoint-specialist` › Error Handling › "Incident id of a 5xx answer" (DDD exceptions only, when no id, null left out, OpenAPI lists the field, 502 via `BadGatewayException`); `ddd-issues-log-specialist` › "Incident id" (recorded by `logThrowable()`, no id for `markLogged()` or capture off, how to find the line per backend); AGENTS.md › architecture tree (Exceptions)
+- feat(files): `FileFacts::$aiModelName`: the name of the AI model that generated or edited a picture, beside its AI mark (`aiImageKind`), when the source's own record holds it; null when the source does not know. A host that records the origin of an AI picture ("AI · <model>") reads it there. Never read from the bytes: the AI mark's packet names no tool. Nothing to do for an application; a file source sets it when its record keeps the name. The drive's source (`mgamadeus/ddd-clouddrive`) keeps no model name: a picture read from the drive answers null. — `ddd-files-specialist` › value objects table (`FileFacts::$aiModelName`: null = unknown, drive pictures null, never from the bytes), source skeleton (set only when the record keeps it), checklist (the agent's picture tools hand it to their sink; only a source whose own store kept it answers it; the drive keeps none); README › file sources (`FileFacts` carry `aiModelName` only from a source whose record keeps it)
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `Exception::$incidentId` | src/Infrastructure/Exceptions/Exception.php | .claude/skills/ddd-endpoint-specialist/SKILL.md |
-| `ExceptionListener::MINIMUM_STATUS_WITH_INCIDENT_ID` | src/Symfony/EventListeners/ExceptionListener.php | .claude/skills/ddd-endpoint-specialist/SKILL.md |
-| `IssuesLogService::findEventIdOfLoggedThrowable()` | src/Infrastructure/Services/IssuesLogService.php | .claude/skills/ddd-endpoint-specialist/SKILL.md |
-| `ReflectionClass::MIXED` | src/Infrastructure/Reflection/ReflectionClass.php | .claude/skills/ddd-serializer-specialist/SKILL.md |
+| `FileFacts::$aiModelName` | src/Domain/Common/Entities/Files/Sources/FileFacts.php | .claude/skills/ddd-files-specialist/SKILL.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change. `git log v4.7.5..HEAD`: `5000a41c` fix(serializer),
-  `0005d0be` feat(exceptions). Loaded `ddd-composer-update-version` (Step 5a); read `## Unreleased`, the net diff
-  `v4.7.5..HEAD` (`SerializerTrait`, `ReflectionClass`, `Exception`, `ExceptionListener`, `IssuesLogService`, tests,
-  three skills, AGENTS.md), `IssuesCaptureSubscriber` (priority 100 before `ExceptionListener`), the OpenAPI error
-  responses (`Path` reflects the exception class) and the issues query backends (text filters).
-- Verified against code: the `mixed` branch runs before the type-match check and takes any value; `stdClass` becomes
-  an array recursively, other objects stay; with `sanitizeInput` string values run through
-  `Datafilter::sanitizeInput()`, array keys do not. `logThrowable()` stores the `event.id` of its context in the
-  WeakMap after the line is written; `markLogged()` stores `true`, so `findEventIdOfLoggedThrowable()` answers null.
-  `ExceptionListener` fills `incidentId` only for a DDD `Exception` with code >= 500; a null property is left out of
-  the body (tests: 4xx and unlogged 5xx bodies unchanged).
-- Gaps fixed (knowledge): (1) `ddd-endpoint-specialist` said "an answer of 500 or above" carries the id; it is the
-  answer of a DDD exception only (a non-DDD throwable keeps Symfony's response); stated, with the cases without an id
-  (capture off, own logging, `markLogged()` only), that a null id is left out, and that the generated OpenAPI lists
-  `incidentId` as an optional field of every documented error response, 4xx included. (2) `ddd-issues-log-specialist`
-  did not say how to find the line from an id: on Loki `app:issues:search --text=<incidentId>` matches the whole line;
-  on Elasticsearch / OpenSearch the text filter reads only message fields, so the backend is queried by `event.id`
-  directly. (3) `ddd-serializer-specialist`: array keys of a `mixed` value are not sanitized, the value is still
-  foreign input, and a Troubleshooting row for the old error text.
-- Skills new or updated, their `description` triggers: no new skill. `ddd-serializer-specialist`,
-  `ddd-endpoint-specialist`, `ddd-issues-log-specialist` body text only; their descriptions are at 1,018–1,021
-  characters (limit 1,024), no trigger added; the trigger questions below route correctly without one.
-- References and READMEs updated: none needed; README names no exception body shape and no `mixed` rule.
-- Stale knowledge removed: searched skills, references, README and AGENTS.md for `mixed`, "needs to be of type",
-  `stdClass`, "free-form", `{"error"`, 5xx / 502 / `BadGateway`, `event.id` / `eventId`. No text said `mixed` is
-  refused (`ddd-entity-specialist` › "`mixed` documents as unconstrained" still holds); the 503 and 429 body texts
-  in `ddd-endpoint-specialist` stay true (429 is not a DDD exception; a logged 503 adds `incidentId`, which the
-  incident-id paragraph above it covers). No symbol renamed or removed; no package links to a changed section.
-- Standards (`ddd-standards`): no setting, env variable, secret, token or HMAC format added. `incidentId` is the
-  existing `event.id` UUID, no new identifier scheme. Untrusted input: a `mixed` value keeps the body sanitizing (or
-  `#[KeepRawInput]`), so no new raw path.
+- Checked by: a fresh session that did not build the change. `git log v4.8.0..HEAD`: `b96928e8` feat(files). Loaded
+  `ddd-composer-update-version` (Step 5a); read `## Unreleased`, the net diff `v4.8.0..HEAD` (`FileFacts`, the new
+  test, `ddd-files-specialist`), the uses of `aiImageKind` in `src/` (`FileSourcesService`, `AIImageIptcTag`,
+  `AIImageDigitalSourceType`) and the drive's file source of `mgamadeus/ddd-clouddrive` (sets `aiImageKind` from its
+  node, no model name).
+- Verified against code: `FileFacts::$aiModelName` is a plain nullable public property, default null, serialized by
+  `toObject()` beside `aiImageKind`. Nothing in Core sets or reads it: no Core source fills it, metadata removal and
+  the AI mark packet (`AIImageIptcTag`) never carry a model name, so the name reaches a reader only from a source whose
+  own record stored it. The agents' picture tools hand it to a sink (`ddd-agents` 3.7.0); the drive's sink and source
+  keep none, so a drive picture answers null.
+- Gaps fixed (knowledge): (1) the checklist line of `ddd-files-specialist` read as if a source receives the name from
+  the agent's tools ("a sink … gets it"); it now says the tools hand it to their sink, a source answers it only when
+  its own store kept it, and the drive keeps none. (2) The value-object row says a drive picture answers null.
+  (3) README › file sources named only the AI mark; it now names `aiModelName` and its limit. (4) The changelog entry
+  states the drive limit, so a host does not expect the name on drive pictures.
+- Skills new or updated, their `description` triggers: no new skill; `ddd-files-specialist` body only. Its
+  description is at 1,013 characters (limit 1,024), no trigger added; "adding a file source" / "exposing stored files
+  to the agent" route the trigger questions below.
+- References and READMEs updated: README › file sources (one sentence).
+- Stale knowledge removed: searched skills, references, README and AGENTS.md for `aiImageKind`, "AI mark",
+  `aiModelName`, "AI ·". No text said the facts or the bytes name the model; the AI badge (`AIBadgeStampService`)
+  and `removeImageMetadata()` texts stay true (they carry the kind, never a model). No symbol renamed or removed. The
+  package linking here (`ddd-agents` › image-generation reference) is corrected in its own 3.7.0 pass.
+- Standards (`ddd-standards`): no setting, env variable, secret, token, link or HMAC format added; no foreign input
+  path (the name is a value the source's own record holds, never parsed from bytes).
 - Server messages: no new exception text; see Gate.
 
 ## Trigger questions
@@ -58,17 +48,14 @@ A session given only the skill descriptions; the skill it picked:
 
 | Question | Picked | Expected |
 |---|---|---|
-| My request DTO has `public mixed $payload`; posting a JSON object fails with "needs to be of type mixed, but object provided". What does a mixed property accept? | ddd-serializer-specialist | ddd-serializer-specialist |
-| I want a request DTO field that takes an arbitrary JSON value (string, number, list or object). How do I declare it and what PHP value do I get? | ddd-endpoint-specialist | ddd-endpoint-specialist or ddd-serializer-specialist (the endpoint table points to the serializer) |
-| Our API answered a user with a 500 and a field `incidentId`. How do I find the matching log line? | ddd-issues-log-specialist | ddd-issues-log-specialist |
-| A controller calls an upstream API that fails; what do I throw so the client gets a 502 with an incident id? | ddd-endpoint-specialist | ddd-endpoint-specialist |
+| My file source stores which AI model generated a picture; where do I hand that to readers of the file's facts? | ddd-files-specialist | ddd-files-specialist |
+| A picture in the drive was generated by the agent; why do its file facts show no model name? | ddd-files-specialist | ddd-files-specialist |
 
 ## Gate
 
-Run on a scratch clone of the working tree with `composer.json` at 4.8.0 (the repository keeps 4.7.5; the release
+Run on a scratch clone of the working tree with `composer.json` at 4.9.0 (the repository keeps 4.8.0; the release
 commit bumps it):
 
-- `bin/ddd-knowledge-check release`: coverage since v4.7.5: 4 new symbols (4 members of classes the tag had), 4 named
-  by the knowledge, 0 left out, 0 not named; consistency: 1634 symbols and 45 links checked, 0 findings; OK.
+- `bin/ddd-knowledge-check release`: coverage since v4.8.0: 1 new symbol (1 member of a class the tag had), 1 named
+  by the knowledge, 0 left out, 0 not named; consistency: 1635 symbols and 45 links checked, 0 findings; OK.
 - `bin/ddd-server-messages build --check`: 42 server messages, 0 problems.
-- `vendor/bin/phpunit`: 2040 tests, 22957 assertions, 24 skipped, no failures.

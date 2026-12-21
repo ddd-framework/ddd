@@ -2,14 +2,15 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.9.0 (2026-12-21)
 
 ### Added
 
 - feat(files): `FileFacts::$aiModelName`: the name of the AI model that generated or edited a picture, beside its AI
   mark (`aiImageKind`), when the source's own record holds it; null when the source does not know. A host that records
   the origin of an AI picture ("AI · <model>") reads it there. Never read from the bytes: the AI mark's packet names no
-  tool. Nothing to do for an application; a file source sets it when its record keeps the name.
+  tool. Nothing to do for an application; a file source sets it when its record keeps the name. The drive's source
+  (`mgamadeus/ddd-clouddrive`) keeps no model name: a picture read from the drive answers null.
 
 ## 4.8.0 (2026-12-21)
 
