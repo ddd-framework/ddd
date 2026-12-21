@@ -1,61 +1,53 @@
-# Knowledge check 4.9.0
+# Knowledge check 4.10.0
 
-Version: 4.9.0
-Since: v4.8.0
+Version: 4.10.0
+Since: v4.9.0
 
 ## Changelog entries
 
-- feat(files): `FileFacts::$aiModelName`: the name of the AI model that generated or edited a picture, beside its AI mark (`aiImageKind`), when the source's own record holds it; null when the source does not know. A host that records the origin of an AI picture ("AI · <model>") reads it there. Never read from the bytes: the AI mark's packet names no tool. Nothing to do for an application; a file source sets it when its record keeps the name. The drive's source (`mgamadeus/ddd-clouddrive`) keeps no model name: a picture read from the drive answers null. — `ddd-files-specialist` › value objects table (`FileFacts::$aiModelName`: null = unknown, drive pictures null, never from the bytes), source skeleton (set only when the record keeps it), checklist (the agent's picture tools hand it to their sink; only a source whose own store kept it answers it; the drive keeps none); README › file sources (`FileFacts` carry `aiModelName` only from a source whose record keeps it)
+- feat(encryption): encryption scopes of the application. `Common.Encryption.scopes` (name => description, e.g. `'ADS.OAUTH.TOKENS' => '…'`) adds scopes beside the `EncryptionScope::SCOPE_*` constants; `EncryptionScope::getScopes()` (the scope `Choice`, model generation's check of `#[DatabaseColumn(encrypted: true, encryptionScope: …)]`) and `EncryptionScope::getScopeDescription()` honour them. A name is upper case words separated by `.` (`EncryptionScope::SCOPE_NAME_PATTERN`); an invalid one throws. The scope row and its holders are still created by the application. — `ddd-service-specialist` › `references/encrypted-columns.md` › "Scopes and holders" (setting, `SCOPE_NAME_PATTERN`, `getScopeDescription()`, rows and holders made by the application); `ddd-entity-specialist` › DatabaseColumn table, `encrypted` row; `ddd-standards` › standards table; AGENTS.md › Encryption
+- feat(encryption): new values of encrypted columns are written with AES-256-GCM (`Encrypt::encryptAuthenticated()`, prefix `Encrypt::AUTHENTICATED_VALUE_PREFIX`); `Encrypt::decrypt()` reads them and the old CBC values. An altered value or one of another key no longer reads as garbage: `InternalErrorException`. Old values are re-encrypted when written again. — `ddd-service-specialist` › `references/encrypted-columns.md` › "The cipher of new values" (prefix `ddd-gcm1:`, HKDF-SHA256, nonce/tag constants, `decrypt()` reads both, GCM failure never reads as a value); `ddd-service-specialist` › Encryption; AGENTS.md › Encryption
+- feat(encryption): `Common.Encryption.leaveUnreadableColumnsUnset` (default false = throw as before): a column no available password opens stays unset on load and is recorded in `UnreadableEncryptedProperties`; a full write of that entity is refused while the property is unset, a partial write of other columns runs. — `ddd-service-specialist` › `references/encrypted-columns.md` › "What a load does when no password opens the column" (setting table, `UnreadableEncryptedProperties` API and reasons, full write refused, partial write runs, entity registry note)
+- feat(encryption): `Encrypt::calculateKeyedFingerprint($context, $value)`: HMAC-SHA256 with `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` (at least 16 characters, else it throws), for a lookup or unique column beside an encrypted one. Use it instead of an own HMAC. — `ddd-service-specialist` › `references/encrypted-columns.md` › "Keyed fingerprints" (context pattern, 16-character salt, `InternalErrorException`, salt change changes every fingerprint); `ddd-standards` › standards table (no own HMAC with the hash salt); `ddd-service-specialist` › Encryption
+- fix(encryption): an encrypted column tries every available password: the request's (cookie / Messenger message), then `APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD`; the first that holds the scope wins (`EncryptionScopesService::findScopePasswordOfAvailableHolders()`). Before, a request password that did not hold the scope threw, although the environment password did. `EncryptionScopesService::getScopePassword()` no longer fails with a TypeError when a holder's key does not decrypt. — `ddd-service-specialist` › `references/encrypted-columns.md` › "Which password opens a column" (`getAvailablePasswordsForScope()` order: request, then environment; first holder wins; reads and writes); AGENTS.md › Encryption; `ddd-entity-specialist` › `encrypted` row
+- An application with encrypted columns deploys all its processes (web, workers, crons) to this release together: an older release reads a GCM value as an empty string, and its full write puts that empty string back. Running mixed releases for a while: set `Common.Encryption.authenticatedColumnValues` to false until all processes read both. — `ddd-service-specialist` › `references/encrypted-columns.md` › "The cipher of new values" › Rollout (`Common.Encryption.authenticatedColumnValues`)
+- A GCM value is up to 25 characters longer: an encrypted `VARCHAR(255)` column holds at most 155 bytes of plain text (159 before). — `ddd-service-specialist` › `references/encrypted-columns.md` › "The cipher of new values" › Length
+- Details: skill `ddd-service-specialist` › `references/encrypted-columns.md`. — `ddd-service-specialist` › `references/encrypted-columns.md` itself, linked from `ddd-service-specialist` › Encryption, `ddd-entity-specialist` › `encrypted` row, `ddd-standards` and AGENTS.md
 
 ## New symbols
 
 | Symbol | Declared in | Knowledge |
 |---|---|---|
-| `FileFacts::$aiModelName` | src/Domain/Common/Entities/Files/Sources/FileFacts.php | .claude/skills/ddd-files-specialist/SKILL.md |
+| `DBEntity::SETTING_AUTHENTICATED_ENCRYPTED_COLUMN_VALUES` | src/Domain/Base/Repo/DB/DBEntity.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `DBEntity::SETTING_LEAVE_UNREADABLE_ENCRYPTED_COLUMNS_UNSET` | src/Domain/Base/Repo/DB/DBEntity.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `Encrypt::AUTHENTICATED_KEY_DERIVATION_INFO` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `Encrypt::AUTHENTICATED_METHOD` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `Encrypt::AUTHENTICATED_NONCE_BYTES` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `Encrypt::AUTHENTICATED_TAG_BYTES` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `Encrypt::AUTHENTICATED_VALUE_PREFIX` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `Encrypt::FINGERPRINT_CONTEXT_PATTERN` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `Encrypt::MIN_FINGERPRINT_SALT_LENGTH` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `Encrypt::calculateKeyedFingerprint()` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/SKILL.md |
+| `Encrypt::decryptAuthenticated()` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `Encrypt::encryptAuthenticated()` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/SKILL.md |
+| `Encrypt::isAuthenticatedValue()` | src/Infrastructure/Libs/Encrypt.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `EncryptionScope::SCOPE_NAME_PATTERN` | src/Domain/Common/Entities/Encryption/EncryptionScope.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `EncryptionScope::SETTING_SCOPES` | src/Domain/Common/Entities/Encryption/EncryptionScope.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `EncryptionScope::getScopeDescription()` | src/Domain/Common/Entities/Encryption/EncryptionScope.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `EncryptionScopesService::findScopePasswordOfAvailableHolders()` | src/Domain/Common/Services/EncryptionScopesService.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `EncryptionScopesService::getAvailablePasswordsForScope()` | src/Domain/Common/Services/EncryptionScopesService.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
+| `UnreadableEncryptedProperties` | src/Domain/Base/Repo/DB/Database/UnreadableEncryptedProperties.php | .claude/skills/ddd-service-specialist/references/encrypted-columns.md |
 
 ## Knowledge pass (a fresh session, not the one that built the change)
 
-- Checked by: a fresh session that did not build the change. `git log v4.8.0..HEAD`: `b96928e8` feat(files). Loaded
-  `ddd-composer-update-version` (Step 5a); read `## Unreleased`, the net diff `v4.8.0..HEAD` (`FileFacts`, the new
-  test, `ddd-files-specialist`), the uses of `aiImageKind` in `src/` (`FileSourcesService`, `AIImageIptcTag`,
-  `AIImageDigitalSourceType`) and the drive's file source of `mgamadeus/ddd-clouddrive` (sets `aiImageKind` from its
-  node, no model name).
-- Verified against code: `FileFacts::$aiModelName` is a plain nullable public property, default null, serialized by
-  `toObject()` beside `aiImageKind`. Nothing in Core sets or reads it: no Core source fills it, metadata removal and
-  the AI mark packet (`AIImageIptcTag`) never carry a model name, so the name reaches a reader only from a source whose
-  own record stored it. The agents' picture tools hand it to a sink (`ddd-agents` 3.7.0); the drive's sink and source
-  keep none, so a drive picture answers null.
-- Gaps fixed (knowledge): (1) the checklist line of `ddd-files-specialist` read as if a source receives the name from
-  the agent's tools ("a sink … gets it"); it now says the tools hand it to their sink, a source answers it only when
-  its own store kept it, and the drive keeps none. (2) The value-object row says a drive picture answers null.
-  (3) README › file sources named only the AI mark; it now names `aiModelName` and its limit. (4) The changelog entry
-  states the drive limit, so a host does not expect the name on drive pictures.
-- Skills new or updated, their `description` triggers: no new skill; `ddd-files-specialist` body only. Its
-  description is at 1,013 characters (limit 1,024), no trigger added; "adding a file source" / "exposing stored files
-  to the agent" route the trigger questions below.
-- References and READMEs updated: README › file sources (one sentence).
-- Stale knowledge removed: searched skills, references, README and AGENTS.md for `aiImageKind`, "AI mark",
-  `aiModelName`, "AI ·". No text said the facts or the bytes name the model; the AI badge (`AIBadgeStampService`)
-  and `removeImageMetadata()` texts stay true (they carry the kind, never a model). No symbol renamed or removed. The
-  package linking here (`ddd-agents` › image-generation reference) is corrected in its own 3.7.0 pass.
-- Standards (`ddd-standards`): no setting, env variable, secret, token, link or HMAC format added; no foreign input
-  path (the name is a value the source's own record holds, never parsed from bytes).
-- Server messages: no new exception text; see Gate.
-
-## Trigger questions
-
-A session given only the skill descriptions; the skill it picked:
-
-| Question | Picked | Expected |
-|---|---|---|
-| My file source stores which AI model generated a picture; where do I hand that to readers of the file's facts? | ddd-files-specialist | ddd-files-specialist |
-| A picture in the drive was generated by the agent; why do its file facts show no model name? | ddd-files-specialist | ddd-files-specialist |
-
-## Gate
-
-Run on a scratch clone of the working tree with `composer.json` at 4.9.0 (the repository keeps 4.8.0; the release
-commit bumps it):
-
-- `bin/ddd-knowledge-check release`: coverage since v4.8.0: 1 new symbol (1 member of a class the tag had), 1 named
-  by the knowledge, 0 left out, 0 not named; consistency: 1635 symbols and 45 links checked, 0 findings; OK.
-- `bin/ddd-server-messages build --check`: 42 server messages, 0 problems.
+- Skills new or updated, their `description` triggers: `ddd-service-specialist` (description now names "encrypted columns and scopes" and the trigger "an encrypted column fails to load"; Encryption section adds `encryptAuthenticated()`, `calculateKeyedFingerprint()` and the pointer to the reference); `ddd-entity-specialist` (DatabaseColumn `encrypted` row: scopes from `EncryptionScope::getScopes()`, password order, pointer; description unchanged); `ddd-standards` (new row "Secret values at rest; finding or keeping unique an encrypted value"; description unchanged, so "fingerprint / encrypted column" questions do not route there by description, they reach the row only when the skill is loaded for another reason). Gap: no description names fingerprints, GCM or "look up an encrypted value"; a session asking that lands on `ddd-service-specialist` through "encrypted columns", which is enough.
+- References and READMEs updated: new `ddd-service-specialist/references/encrypted-columns.md` (scopes and holders, password order, soft failure, cipher, rollout, length, fingerprints); AGENTS.md › Infrastructure Utilities › Encryption (GCM, fingerprint, encrypted columns line); `config/app/Common/Encryption.php` documents the three settings and their defaults. README.md unchanged (its utilities list still shows only `Encrypt::encrypt()`, not wrong).
+- Stale knowledge removed (renamed or removed symbols, contradictions, packages that link here): no symbol was renamed or removed. `grep -R` over `.claude/skills`, AGENTS.md and README.md for `Encrypt::`, `encryptionScope`, `EncryptionScope`, `getScopes` finds no text saying only Core constants are scopes or that the cookie password alone decides. Stale and fixed after this pass: `ddd-secrets-and-env-hardening-specialist` › `references/rotation-and-cleanup.md` (row `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` and its grep check) and `scripts/rotate_env_secrets.py` line 14 test only for `enryptionScope` (the property name; applications write the argument `encryptionScope:`, so the grep finds nothing) and do not mention fingerprint columns of `Encrypt::calculateKeyedFingerprint()`, which a salt rotation also invalidates. Mismatch fixed in the reference and changelog after this pass: a GCM value is 1–25 characters longer than CBC (not "about 5"), and a non-text encrypted column (`VARCHAR(255)`) holds at most 155 bytes of plain text under GCM (159 under CBC), not "near 170".
+- Trigger questions (1–2 per feature, a fresh session picks the right skill):
+  - "My application needs its own encryption scope `ADS.OAUTH.TOKENS` for a column; model generation says the scope is not a valid choice." → `ddd-service-specialist` ("encrypted columns and scopes"), then `ddd-entity-specialist` for the attribute row.
+  - "How do I declare an encrypted property on an entity?" → `ddd-entity-specialist` (DatabaseColumn table) → reference.
+  - "Encrypted column values should be tamper-proof / which cipher do encrypted columns use, and can old values still be read?" → `ddd-service-specialist` ("encrypted columns").
+  - "We roll out web first and workers a day later; will workers read the new values?" → `ddd-service-specialist` → reference › Rollout; `ddd-composer-update-version` is the second pick for an upgrade question and does not carry it.
+  - "An admin without the scope opens a list and the whole page 401s on one encrypted column; can the rest load?" → `ddd-service-specialist` ("an encrypted column fails to load").
+  - "I need to find an account by its refresh token, which is stored encrypted / keep it unique." → `ddd-service-specialist` ("encrypted columns"); `ddd-standards` if the session first thinks "hash_hmac" ("writing hash_hmac for a token").
+  - "A webhook worker throws No EncryptionScopePassword although APP_SECURITY_ENCRYPTION_SCOPE_<SCOPE>_PASSWORD is set, when a message carries an admin's password." → `ddd-service-specialist` ("an encrypted column fails to load"), reference › "Which password opens a column".
