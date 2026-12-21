@@ -171,12 +171,37 @@ class EncryptAuthenticatedTest extends TestCase
         $this->assertNotSame($fingerprintWithSalt, Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1'));
     }
 
-    public function testAnEmptyFingerprintKeyFallsBackToTheSalt(): void
+    public function testAnAbsentFingerprintKeyUsesTheSalt(): void
     {
         $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = 'a-salt-of-sixteen-or-more';
-        $_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY] = '';
 
-        $this->assertSame('a-salt-of-sixteen-or-more', Encrypt::getFingerprintKey());
+        $this->assertSame(
+            hash_hmac('sha256', "ads.refresh-token\0token-1", 'a-salt-of-sixteen-or-more'),
+            Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1')
+        );
+    }
+
+    /**
+     * @dataProvider provideUnusableFingerprintKeys
+     */
+    public function testAPresentButUnusableFingerprintKeyThrowsInsteadOfFallingBack(string $fingerprintKey): void
+    {
+        $_ENV[Encrypt::ENVIRONMENT_HASH_SALT] = 'a-salt-of-sixteen-or-more';
+        $_ENV[Encrypt::ENVIRONMENT_FINGERPRINT_KEY] = $fingerprintKey;
+
+        $this->expectException(InternalErrorException::class);
+        Encrypt::calculateKeyedFingerprint('ads.refresh-token', 'token-1');
+    }
+
+    public static function provideUnusableFingerprintKeys(): array
+    {
+        return [
+            'empty' => [''],
+            'blank' => [str_repeat(' ', 40)],
+            'true' => ['true'],
+            'false' => ['FALSE'],
+            'exponent' => ['1e5'],
+        ];
     }
 
     public function testAShortFingerprintKeyThrowsInsteadOfFallingBack(): void

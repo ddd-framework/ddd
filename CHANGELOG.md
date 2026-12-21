@@ -8,9 +8,9 @@ Notes on what applications must do after an upgrade. Every release is described 
 
 - feat(encryption): an optional dedicated key for `Encrypt::calculateKeyedFingerprint()`:
   `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` (`Encrypt::ENVIRONMENT_FINGERPRINT_KEY`, at least 32 characters,
-  `Encrypt::MIN_FINGERPRINT_KEY_LENGTH`), used instead of the hash salt when set (`Encrypt::getFingerprintKey()`). A set
-  key that is too short or digits only throws and never falls back to the salt. Unset, the hash salt is used as in
-  4.10.0.
+  `Encrypt::MIN_FINGERPRINT_KEY_LENGTH`), used instead of the hash salt when the variable is present. A present key that
+  is empty, blank, too short or reads as a number or true / false throws and never falls back to the salt. Absent, the
+  hash salt is used as in 4.10.0.
 
 ### Adoption
 

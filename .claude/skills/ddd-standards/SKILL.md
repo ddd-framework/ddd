@@ -26,7 +26,7 @@ code of a concern listed here.
 | Concern | Standard | Reference |
 |---|---|---|
 | Short-lived signed tokens and links | `JWTPayload` with a purpose; no own HMAC formats, no secret per feature | [signed-tokens.md](references/signed-tokens.md) |
-| Secret values at rest; finding or keeping unique an encrypted value | `#[DatabaseColumn(encrypted: true, encryptionScope: …)]` (scopes of the application in `Common.Encryption.scopes`); `Encrypt::calculateKeyedFingerprint()` with a context for a lookup column; no own cipher, no own HMAC with the hash salt | skill `ddd-service-specialist` › `references/encrypted-columns.md` |
+| Secret values at rest; finding or keeping unique an encrypted value | `#[DatabaseColumn(encrypted: true, encryptionScope: …)]` (scopes of the application in `Common.Encryption.scopes`); `Encrypt::calculateKeyedFingerprint()` with a context for a lookup column; no own cipher, no own HMAC with the hash salt or the fingerprint key | skill `ddd-service-specialist` › `references/encrypted-columns.md` |
 | Foreign input (uploads, URLs, XML, archives, model output) | the `DDD\Infrastructure\Untrusted` helpers and the sink scan | skill `ddd-untrusted-input-specialist` |
 | Errors of production code | `IssuesLogService` | skill `ddd-issues-log-specialist` |
 | Settings vs secrets | secrets in env from the secret manager; every setting in a config file (`Config::getSetting()`, stage files `config/app/@stages/<APP_STAGE>/`); no env variable for a setting; env names `APP_` / `APP_SECURITY_` / `PLATFORM_` / `DEV_` | [settings-and-secrets.md](references/settings-and-secrets.md) |

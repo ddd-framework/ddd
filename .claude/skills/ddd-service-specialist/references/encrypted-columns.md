@@ -94,14 +94,14 @@ $account->refreshTokenFingerprint = Encrypt::calculateKeyedFingerprint('ads.refr
 characters. The context (lower case words separated by `.`, `_` or `-`, `Encrypt::FINGERPRINT_CONTEXT_PATTERN`) keeps
 fields apart; an invalid one throws `InternalErrorException`.
 
-The key (`Encrypt::getFingerprintKey()`):
+The key (chosen inside `Encrypt`, never handed out):
 
 | Environment | Key | Refused (`InternalErrorException`) |
 |---|---|---|
-| `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` set (`Encrypt::ENVIRONMENT_FINGERPRINT_KEY`) | that key | shorter than `Encrypt::MIN_FINGERPRINT_KEY_LENGTH` (32) or digits only; never falls back to the salt |
-| unset or empty | `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` | missing, shorter than `Encrypt::MIN_FINGERPRINT_SALT_LENGTH` (16) or digits only |
+| `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` present (`Encrypt::ENVIRONMENT_FINGERPRINT_KEY`) | that key | empty, blank, shorter than `Encrypt::MIN_FINGERPRINT_KEY_LENGTH` (32) or read as a number or true / false; never falls back to the salt |
+| absent | `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` | missing, blank, shorter than `Encrypt::MIN_FINGERPRINT_SALT_LENGTH` (16) or read as a number or true / false |
 
-Digits only is refused because the environment reader turns such a value into a number. An application whose hash
+A value `Config::getEnv()` reads as a number (digits, sign, exponent, decimal point) or as true / false is refused: the reader would change it. An empty variable counts as present (an unresolved secret must not move every fingerprint silently). An application whose hash
 salt is too short (it cannot lengthen it: the salt also finds every scope holder through `hashWithSalt()`) sets the
 dedicated key; a new application sets it from the start (64 random hex characters), so the salt and the fingerprints
 can be rotated apart. Setting, changing or removing the key changes every fingerprint: set it before the first

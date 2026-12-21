@@ -9,7 +9,7 @@ declare(strict_types=1);
  * `config/app/@stages/<APP_STAGE>/`); a key it leaves out keeps this default.
  *
  * NO SECRETS HERE: the keys (`APP_SECURITY_JWT_SIGNING_KEY`, `APP_SECURITY_PASSWORD_HASH_KEY`,
- * `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`) come from the environment only, filled from the secret manager.
+ * `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT`, `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY`) come from the environment only, filled from the secret manager.
  */
 return [
     // the auth token type (request header) that means "a JWT"; null = not set

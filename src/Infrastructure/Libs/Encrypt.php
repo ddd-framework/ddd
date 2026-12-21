@@ -125,28 +125,39 @@ class Encrypt
     }
 
     /**
-     * The key of {@see self::calculateKeyedFingerprint()}: the dedicated fingerprint key when the environment sets
-     * one (at least {@see self::MIN_FINGERPRINT_KEY_LENGTH} characters; a set key that is too short throws and never
-     * falls back to the salt), else the hash salt (at least {@see self::MIN_FINGERPRINT_SALT_LENGTH} characters).
-     * Config::getEnv() turns a numeric value into a number (a long one loses digits): a key or salt of digits only is
-     * refused, never used changed.
+     * The key of {@see self::calculateKeyedFingerprint()}: the dedicated fingerprint key when the environment has the
+     * variable (at least {@see self::MIN_FINGERPRINT_KEY_LENGTH} characters; a present key that is empty, blank or too
+     * short throws and never falls back to the salt), else the hash salt (at least
+     * {@see self::MIN_FINGERPRINT_SALT_LENGTH} characters). Config::getEnv() turns a value that reads as a number or as
+     * true / false into that type (a long number loses digits): such a key or salt is refused, never used changed.
+     * Protected: the key material never leaves this class (no own HMAC beside the helper).
      *
      * @return string
-     * @throws InternalErrorException When the dedicated key is set but shorter than 32 characters or digits only, or
-     *                                it is unset and the salt is missing, shorter than 16 characters or digits only
+     * @throws InternalErrorException When the key is present but unusable, or absent and the salt is unusable
      */
-    public static function getFingerprintKey(): string
+    protected static function getFingerprintKey(): string
     {
         $fingerprintKey = Config::getEnv(self::ENVIRONMENT_FINGERPRINT_KEY);
-        if ($fingerprintKey !== null && $fingerprintKey !== '') {
-            if (!is_string($fingerprintKey) || strlen($fingerprintKey) < self::MIN_FINGERPRINT_KEY_LENGTH) {
-                throw new InternalErrorException('The fingerprint key in the environment must have at least 32 characters, not only digits');
+        if ($fingerprintKey !== null) {
+            if (!is_string($fingerprintKey) || trim($fingerprintKey) === ''
+                || strlen($fingerprintKey) < static::MIN_FINGERPRINT_KEY_LENGTH) {
+                throw new InternalErrorException(sprintf(
+                    '%s must have at least %d characters and must not read as a number or as true / false',
+                    self::ENVIRONMENT_FINGERPRINT_KEY,
+                    static::MIN_FINGERPRINT_KEY_LENGTH
+                ));
             }
             return $fingerprintKey;
         }
         $salt = Config::getEnv(self::ENVIRONMENT_HASH_SALT);
-        if (!is_string($salt) || strlen($salt) < self::MIN_FINGERPRINT_SALT_LENGTH) {
-            throw new InternalErrorException('A keyed fingerprint needs a hash salt of at least 16 characters, not only digits, in the environment');
+        if (!is_string($salt) || trim($salt) === '' || strlen($salt) < static::MIN_FINGERPRINT_SALT_LENGTH) {
+            throw new InternalErrorException(sprintf(
+                'A keyed fingerprint needs %s (at least %d characters) or %s with at least %d characters, neither reading as a number or as true / false',
+                self::ENVIRONMENT_FINGERPRINT_KEY,
+                static::MIN_FINGERPRINT_KEY_LENGTH,
+                self::ENVIRONMENT_HASH_SALT,
+                static::MIN_FINGERPRINT_SALT_LENGTH
+            ));
         }
         return $salt;
     }
