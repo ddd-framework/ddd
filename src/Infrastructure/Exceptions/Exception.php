@@ -20,6 +20,12 @@ class Exception extends \Exception
 
     public ?ExceptionDetails $exceptionDetails = null;
 
+    /**
+     * @var string|null Of an answer with a status of 500 or above: the `event.id` of the issues-log line of this
+     * error, to quote when reporting it (set by the exception listener; null when the error was not logged)
+     */
+    public ?string $incidentId = null;
+
     /** @var int The default */
     protected static int $defaultCode = Response::HTTP_NOT_FOUND;
 

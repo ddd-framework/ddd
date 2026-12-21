@@ -42,6 +42,9 @@ $issuesLogService->logThrowable(
   Logging and rethrowing is fine — a throwable is logged **once** per process (`IssuesLogService::wasLogged()`), the
   capture sees the mark and skips it.
 - `AppMessageHandler` and the cron runner already log their failures.
+- **Incident id:** `logThrowable()` records the `event.id` of the line per throwable
+  (`IssuesLogService::findEventIdOfLoggedThrowable()`); the exception listener puts it into every DDD answer of 500 or
+  above as `incidentId`, so a user or client quotes the id and the line is found by its `event.id` in the log backend.
 - **Context of the process:** `$issuesLogService->setContextValue('tenant', $tenantId)` puts a value into every
   following event of the process (a worker that serves several tenants sets it AFTER each `setActiveScope()`: a change
   to another database scope empties the values, `resetStateForScopeChange()`; a new generation of the same scope keeps

@@ -2,6 +2,27 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Fixed
+
+- fix(serializer): a property typed `mixed` refused every value on hydration ("needs to be of type mixed, but object
+  provided"), so a request DTO could not take a free-form JSON value. It now takes any value: a scalar as it is, a list
+  as a list, a JSON object as an associative array (at every depth; an object of another class stays that object).
+  With `sanitizeInput` (a request body) every string in it is sanitized like other body strings; `#[KeepRawInput]`
+  keeps it exact. Applications: a DTO that hydrated such a value by hand can declare it `mixed`.
+
+### Added
+
+- feat(exceptions): an answer of a DDD exception with a status of 500 or above (`InternalErrorException`,
+  `BadGatewayException`, `ServiceUnavailableException`, a host's own subclass) carries `incidentId`: the `event.id` of
+  the issues-log line of the error, written by the capture subscriber (or earlier by the code with `logThrowable()`).
+  Quote it to find the line by its `event.id` in the log backend. No id when the error was not
+  logged (capture off, an own logging that bypasses `logThrowable()`); 4xx answers are unchanged.
+  `IssuesLogService::findEventIdOfLoggedThrowable()`, `Exception::$incidentId`,
+  `ExceptionListener::MINIMUM_STATUS_WITH_INCIDENT_ID`. A host that answers a failing upstream throws
+  `BadGatewayException` (502) and gets the id with it.
+
 ## 4.7.5 (2026-12-17)
 
 ### Added

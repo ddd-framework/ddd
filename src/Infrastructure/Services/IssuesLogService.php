@@ -49,7 +49,7 @@ use WeakMap;
  */
 class IssuesLogService implements ScopeBoundServiceStateInterface
 {
-    /** @var WeakMap<Throwable, true>|null The throwables already logged in this process */
+    /** @var WeakMap<Throwable, string|true>|null The throwables already logged in this process: the `event.id` of their line, or true */
     protected static ?WeakMap $loggedThrowables = null;
 
     /** @var IssuesLogSettings|null Read from the environment on first use */
@@ -159,6 +159,9 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
         }
 
         $this->safeLog($level, $this->buildThrowableMessage($throwable), $context);
+        if (isset($context['event.id']) && is_string($context['event.id'])) {
+            static::$loggedThrowables[$throwable] = $context['event.id'];
+        }
     }
 
     /**
@@ -887,6 +890,17 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
     {
         static::$loggedThrowables ??= new WeakMap();
         static::$loggedThrowables[$throwable] = true;
+    }
+
+    /**
+     * The `event.id` of the issues-log line this throwable was logged with in this process (by
+     * {@see self::logThrowable()}, also through the capture subscriber); null when it was not logged, or marked
+     * without a line ({@see self::markLogged()}). The exception listener puts it into a 5xx answer as `incidentId`.
+     */
+    public static function findEventIdOfLoggedThrowable(Throwable $throwable): ?string
+    {
+        $loggedValue = static::$loggedThrowables[$throwable] ?? null;
+        return is_string($loggedValue) ? $loggedValue : null;
     }
 
     public static function getSettings(): IssuesLogSettings

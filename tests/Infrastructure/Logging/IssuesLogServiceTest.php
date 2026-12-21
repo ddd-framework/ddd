@@ -81,6 +81,20 @@ class IssuesLogServiceTest extends TestCase
         $this->assertSame(RuntimeException::class, $context['error.type']);
     }
 
+    public function testTheEventIdOfTheLineIsRecordedForTheThrowable(): void
+    {
+        $testHandler = new TestHandler();
+        $exception = new RuntimeException('failed');
+        $this->assertNull(IssuesLogService::findEventIdOfLoggedThrowable($exception));
+
+        $this->serviceWith($this->loggerWith($testHandler))->logThrowable($exception);
+
+        $this->assertSame($testHandler->getRecords()[0]->context['event.id'], IssuesLogService::findEventIdOfLoggedThrowable($exception));
+        $markedException = new RuntimeException('marked only');
+        IssuesLogService::markLogged($markedException);
+        $this->assertNull(IssuesLogService::findEventIdOfLoggedThrowable($markedException));
+    }
+
     public function testAThrowableIsLoggedOnce(): void
     {
         $testHandler = new TestHandler();
