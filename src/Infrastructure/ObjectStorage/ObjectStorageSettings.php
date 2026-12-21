@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DDD\Infrastructure\ObjectStorage;
 
 use DDD\Domain\Base\Entities\ValueObject;
+use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Libs\Config;
 use Throwable;
 
@@ -424,7 +425,11 @@ class ObjectStorageSettings extends ValueObject
         return is_array($committedConfig) ? $committedConfig : [];
     }
 
-    /** From .env (Config) or the process environment */
+    /**
+     * From .env (Config) or the process environment
+     *
+     * @throws InternalErrorException When the value is an unresolved secret reference (`op://…`)
+     */
     protected static function readEnv(string $name): ?string
     {
         $value = Config::getEnv($name);
@@ -433,6 +438,13 @@ class ObjectStorageSettings extends ValueObject
         }
         if ($value === false || $value === null || $value === '') {
             return null;
+        }
+        if (Config::isUnresolvedSecretReference($value)) {
+            // a key read as its op:// text would sign presigned URLs that fail only when a client opens them
+            throw new InternalErrorException(sprintf(
+                '%s holds an unresolved secret reference, not the value: resolve it for this process (op run) or set the value',
+                $name
+            ));
         }
         return is_bool($value) ? ($value ? 'true' : 'false') : (string)$value;
     }

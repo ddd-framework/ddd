@@ -789,7 +789,8 @@ $seedData = Config::get('Catalog.Allergens');         // Load seed data arrays f
 ```
 
 **Settings vs secrets (standard, skill `ddd-standards` › `references/settings-and-secrets.md`):** a secret (key,
-password, token) or a platform value (host, port, URL, `APP_ENV`, `APP_STAGE`) is `Config::getEnv()`; every other
+password, token) or a platform value (host, port, URL, `APP_ENV`, `APP_STAGE`) is `Config::getEnv()` (key material
+that signs, keys or encrypts: `Config::getSecretEnv()`, which refuses an unresolved `op://` reference); every other
 setting is a config key read with `Config::getSetting($dotPath)`: the application's config (stage file, then base
 file), else the package's config default — per key, so an application file that leaves a key out keeps the default.
 The environment is never read for a setting; never add an env variable for one. `Config::getApplicationValue()` /
@@ -1103,6 +1104,8 @@ A store per tenant, from settings the caller holds (not cached under a name):
   host's credentials (IAM role, web identity, profile) declares it: `'credentials' => 'ambient'`. Hetzner: endpoint
   `https://<location>.your-objectstorage.com`, region = location; R2: region `auto`; MinIO / SeaweedFS: `pathStyle: true`;
   AWS: no endpoint.
+- **Unresolved references:** a `PLATFORM_STORAGE_<NAME>_*` value that is still an `op://` reference throws
+  `InternalErrorException` when the store's settings are read (never signs a presigned URL with the reference text).
 - **Required platform values:** an s3 store without a bucket (`PLATFORM_STORAGE_<NAME>_BUCKET` or `bucket`) and a
   filesystem store without a directory (`PLATFORM_STORAGE_<NAME>_DIR` or `path`) are NOT configured either: null and
   a reason naming the variable, never a throw at first use.

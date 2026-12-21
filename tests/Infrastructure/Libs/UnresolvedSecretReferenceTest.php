@@ -8,6 +8,8 @@ use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Libs\Encrypt;
 use DDD\Infrastructure\Libs\JWTPayload;
+use DDD\Infrastructure\ObjectStorage\ObjectStorageSettings;
+use DDD\Symfony\Extended\EncryptedCookie;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -23,6 +25,9 @@ class UnresolvedSecretReferenceTest extends TestCase
         Encrypt::ENVIRONMENT_FINGERPRINT_KEY,
         JWTPayload::ENV_HASH_KEY,
         'APP_SECURITY_ENCRYPTION_SCOPE_TEST_SECRETS_PASSWORD',
+        EncryptedCookie::ENV_COOKIE_PASSWORD,
+        'PLATFORM_STORAGE_REFERENCETEST_SECRET_ACCESS_KEY',
+        'APP_SECURITY_TEST_FLAG',
     ];
 
     /** @var array<string, string|null> */
@@ -99,5 +104,37 @@ class UnresolvedSecretReferenceTest extends TestCase
 
         $this->expectException(InternalErrorException::class);
         JWTPayload::getHashKey();
+    }
+
+    public function testAPlainJwtReadSurfacesAReferenceKeyInsteadOfReadingAsAnInvalidToken(): void
+    {
+        $_ENV[JWTPayload::ENV_HASH_KEY] = static::REFERENCE;
+
+        $this->expectException(InternalErrorException::class);
+        JWTPayload::getParametersFromJWT('a.b.c');
+    }
+
+    public function testACookiePasswordThatIsAReferenceThrows(): void
+    {
+        $_ENV[EncryptedCookie::ENV_COOKIE_PASSWORD] = static::REFERENCE;
+
+        $this->expectException(InternalErrorException::class);
+        EncryptedCookie::createEncryptedCookie('session', 'value');
+    }
+
+    public function testAStorageSecretKeyThatIsAReferenceThrows(): void
+    {
+        $_ENV[ObjectStorageSettings::getEnvName('referencetest', ObjectStorageSettings::SETTING_SECRET_KEY)] = static::REFERENCE;
+
+        $this->expectException(InternalErrorException::class);
+        ObjectStorageSettings::fromEnvironment('referencetest');
+    }
+
+    public function testASecretReaderKeepsTheTypesOfTheEnvironmentReader(): void
+    {
+        $_ENV['APP_SECURITY_TEST_FLAG'] = 'true';
+        self::assertTrue(Config::getSecretEnv('APP_SECURITY_TEST_FLAG'));
+        $_ENV['APP_SECURITY_TEST_FLAG'] = '1234';
+        self::assertSame(1234, Config::getSecretEnv('APP_SECURITY_TEST_FLAG'));
     }
 }

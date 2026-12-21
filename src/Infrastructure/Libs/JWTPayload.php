@@ -200,10 +200,12 @@ class JWTPayload
             unset($parameters['expiresAt']);
             return $parameters;
         }
+        // read before the try: a key that is an unresolved secret reference throws instead of reading as an invalid token
+        $hashKey = self::getHashKey();
         try {
             $decoded = JWT::decode(
                 $jwt,
-                new Key(self::getHashKey(), self::getHashMethod())
+                new Key($hashKey, self::getHashMethod())
             );
         } catch (Throwable) {
             return false;

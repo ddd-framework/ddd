@@ -98,8 +98,8 @@ The key (chosen inside `Encrypt`, never handed out):
 
 | Environment | Key | Refused (`InternalErrorException`) |
 |---|---|---|
-| `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` present (`Encrypt::ENVIRONMENT_FINGERPRINT_KEY`) | that key | empty, blank, shorter than `Encrypt::MIN_FINGERPRINT_KEY_LENGTH` (32) or read as a number or true / false; never falls back to the salt |
-| absent | `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` | missing, blank, shorter than `Encrypt::MIN_FINGERPRINT_SALT_LENGTH` (16) or read as a number or true / false |
+| `APP_SECURITY_ENCRYPTION_FINGERPRINT_KEY` present (`Encrypt::ENVIRONMENT_FINGERPRINT_KEY`) | that key | empty, blank, shorter than `Encrypt::MIN_FINGERPRINT_KEY_LENGTH` (32) or read as a number or true / false or an unresolved `op://` reference; never falls back to the salt |
+| absent | `APP_SECURITY_ENCRYPTION_SCOPE_HASH_SALT` | missing, blank, shorter than `Encrypt::MIN_FINGERPRINT_SALT_LENGTH` (16) or read as a number or true / false or an unresolved `op://` reference |
 
 A value `Config::getEnv()` reads as a number (digits, sign, exponent, decimal point) or as true / false is refused: the reader would change it. An empty variable counts as present (an unresolved secret must not move every fingerprint silently). An application whose hash
 salt is too short (it cannot lengthen it: the salt also finds every scope holder through `hashWithSalt()`) sets the

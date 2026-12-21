@@ -11,7 +11,10 @@ Notes on what applications must do after an upgrade. Every release is described 
   `InternalErrorException` for it (`Config::isUnresolvedSecretReference()`, `Config::UNRESOLVED_SECRET_REFERENCE_PREFIXES`).
   Read through it: the JWT signing key (`JWTPayload::getHashKey()`), the cookie password, the password hash key, the
   hash salt (`Encrypt::hashWithSalt()`, fingerprints), the fingerprint key and the scope passwords of the environment.
-  Before, the public reference text was used as the key without an error.
+  Before, the public reference text was used as the key without an error. A plain JWT read
+  (`JWTPayload::getParametersFromJWT()`, `AuthService::validateJwt()`) now throws for such a key instead of reading
+  every token as invalid (401 without a log line). Object storage refuses a `PLATFORM_STORAGE_<NAME>_*` value that is a
+  reference (a secret key read as its reference signed presigned URLs that failed only when a client opened them).
 
 ### Adoption
 

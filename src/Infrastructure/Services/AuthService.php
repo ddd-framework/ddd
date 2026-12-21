@@ -171,6 +171,7 @@ class AuthService
     /**
      * @param string|null $jwt
      * @return bool
+     * @throws InternalErrorException When the signing key is an unresolved secret reference
      * @throws InvalidArgumentException
      */
     public function validateJwt(?string $jwt): bool
@@ -178,10 +179,12 @@ class AuthService
         if (!$jwt) {
             return false;
         }
+        // read before the try: a key that is an unresolved secret reference throws instead of reading as an invalid token
+        $hashKey = JWTPayload::getHashKey();
         try {
             $decoded = JWT::decode(
                 $jwt,
-                new Key(JWTPayload::getHashKey(), JWTPayload::getHashMethod())
+                new Key($hashKey, JWTPayload::getHashMethod())
             );
 
             if ($decoded->user_id) {
