@@ -465,7 +465,9 @@ The framework uses property reflection to:
 
 A property typed `mixed` (`ReflectionClass::MIXED`) takes any value (`SerializerTrait::hydrateMixedPropertyValue()`): a scalar as it is, a list as
 a list, a JSON object (`stdClass`) as an associative array at every depth (an object of another class stays that
-object); with `sanitizeInput` every string in it is sanitized, `#[KeepRawInput]` keeps it exact.
+object); with `sanitizeInput` every string value in it is sanitized (array keys are kept as sent), `#[KeepRawInput]`
+keeps it exact. Before 4.8.0 such a property refused every value ("needs to be of type mixed, but object provided"):
+declare a free-form JSON field `mixed` instead of decoding the raw body by hand; its content is still foreign input.
 
 Used by:
 - `RequestDto::setPropertiesFromRequest()` (HTTP request bodies)
@@ -693,6 +695,7 @@ class TagGroup
 | Stale serialized output after config change | `SerializerRegistry::$toOjectCache = [];` -- the setters clear it but manual cache mutations don't |
 | `setPropertiesFromObject` ignores some fields | Field name must match the real declared property — `#[Aliases]` are output-only and NOT read on input; unmatched fields are silently dropped |
 | Nested object not deserialized correctly | Property must be typed (`public ?MyEntity $foo`); an **untyped** property THROWS `InternalErrorException('… has no Type definition')` on hydration (`ReflectionAllowedTypes.php:29-32`) — it does not stay as stdClass |
+| `… needs to be of type mixed, but object provided` | Core before 4.8.0; since then a `mixed` property takes any value (a JSON object as an associative array) |
 
 ---
 

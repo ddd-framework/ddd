@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.8.0 (2026-12-21)
 
 ### Fixed
 
@@ -18,7 +18,7 @@ Notes on what applications must do after an upgrade. Every release is described 
   `BadGatewayException`, `ServiceUnavailableException`, a host's own subclass) carries `incidentId`: the `event.id` of
   the issues-log line of the error, written by the capture subscriber (or earlier by the code with `logThrowable()`).
   Quote it to find the line by its `event.id` in the log backend. No id when the error was not
-  logged (capture off, an own logging that bypasses `logThrowable()`); 4xx answers are unchanged.
+  logged (capture off, an own logging that bypasses `logThrowable()`); 4xx answers carry no id (the generated OpenAPI lists the optional `incidentId` on every documented error response).
   `IssuesLogService::findEventIdOfLoggedThrowable()`, `Exception::$incidentId`,
   `ExceptionListener::MINIMUM_STATUS_WITH_INCIDENT_ID`. A host that answers a failing upstream throws
   `BadGatewayException` (502) and gets the id with it.

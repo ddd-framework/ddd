@@ -613,11 +613,15 @@ that makes it longer goes into a `%s` value. A package lists these texts in `i18
 `ddd-server-messages build --check` refuses a longer text or one with markup (README › "Server messages of packages
 (text export)").
 
-**Incident id of a 5xx answer:** an answer of 500 or above carries `incidentId`, the `event.id` of the error's
-issues-log line (`IssuesLogService::findEventIdOfLoggedThrowable()`, set by `ExceptionListener` from
+**Incident id of a 5xx answer:** the answer of a DDD exception of 500 or above carries `incidentId`, the `event.id` of
+the error's issues-log line (`IssuesLogService::findEventIdOfLoggedThrowable()`, set by `ExceptionListener` from
 `ExceptionListener::MINIMUM_STATUS_WITH_INCIDENT_ID` on, `Exception::$incidentId`): `{"error":"…","incidentId":"0f8f…"}`.
 A failing upstream is a `BadGatewayException` (502), never an own 502 response, so it gets the id and the issues line.
-No id when the error was not logged; 4xx answers carry none.
+No id when the error was not logged (`Common.Issues.captureEnabled` off, an own logging past `logThrowable()`, only
+`markLogged()`); 4xx answers carry none, and a non-DDD throwable keeps Symfony's own error response. A null id is left
+out of the body; the generated OpenAPI schema of an error response reflects the exception class, so it lists
+`incidentId` as an optional field there (4xx included). Show the id to the user ("quote this id when reporting"); the
+log backend finds the line by `event.id` (`ddd-issues-log-specialist`).
 
 **Response headers of an exception:** an exception that implements `ExceptionWithResponseHeadersInterface`
 (`getResponseHeaders()`: header values by name) gets those headers on its JSON error response from `ExceptionListener`;

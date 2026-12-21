@@ -45,6 +45,10 @@ $issuesLogService->logThrowable(
 - **Incident id:** `logThrowable()` records the `event.id` of the line per throwable
   (`IssuesLogService::findEventIdOfLoggedThrowable()`); the exception listener puts it into every DDD answer of 500 or
   above as `incidentId`, so a user or client quotes the id and the line is found by its `event.id` in the log backend.
+  A throwable only marked (`markLogged()`), or one nobody logged (capture off and no `logThrowable()` call), has no
+  id, and its answer carries none. Finding the line: on Loki `app:issues:search --text=<incidentId>` (the text
+  filter matches the whole line); on Elasticsearch / OpenSearch the text filter reads only the message fields, so query
+  `event.id` in the backend itself. No command filters by event id.
 - **Context of the process:** `$issuesLogService->setContextValue('tenant', $tenantId)` puts a value into every
   following event of the process (a worker that serves several tenants sets it AFTER each `setActiveScope()`: a change
   to another database scope empties the values, `resetStateForScopeChange()`; a new generation of the same scope keeps
