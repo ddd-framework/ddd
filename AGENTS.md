@@ -147,7 +147,7 @@ Client Request -> Symfony Router -> Controller
 
 ### 8. Rights Protection System
 
-Entities are rights-protected at the database query level for **read**, **update**, and **delete** operations via three overridable static methods in `DatabaseRepoEntity`:
+Entities are rights-protected at the database query level for **read**, **update**, **delete** and **create** operations via four overridable static methods in `DatabaseRepoEntity` (`applyCreateRightsQuery()` gates the insert branch of an upsert and delegates to `applyUpdateRightsQuery()`):
 
 | Method | Default Behavior | Called During |
 |--------|-----------------|--------------|
@@ -155,7 +155,7 @@ Entities are rights-protected at the database query level for **read**, **update
 | `applyUpdateRightsQuery()` | Delegates to `applyReadRightsQuery()` | `update()` |
 | `applyDeleteRightsQuery()` | Delegates to `applyUpdateRightsQuery()` | `delete()` |
 
-All three are gated by `$applyRightsRestrictions` (default `true`). Override these in DB repository classes (`DB{EntityName}`) to implement entity-level access control. See the `entity-creator` skill for implementation patterns.
+All are gated by `$applyRightsRestrictions` (default `true`). Override these in DB repository classes (`DB{EntityName}`) to implement entity-level access control. An update is tested on the STORED row; an entity with `#[OwnerColumns([...])]` is also tested on the row as written when an owner column changes (no hand-over to a foreign owner). Implementation patterns: skill `ddd-rights-specialist`.
 
 ### 9. Module System
 

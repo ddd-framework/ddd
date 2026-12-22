@@ -1222,7 +1222,7 @@ DDDService::instance()->raiseMemoryLimitToAtLeast('512M');   // true when the li
 
 ## Rights Protection System
 
-> **Full documentation:** See `ddd-rights-specialist` for the complete rights system: all 6 patterns (direct filter, leftJoin chain, subquery, custom update rights, property hiding, RolesRequiredForUpdate), the `_rights` alias convention, snapshot/restore mechanism, and real-world examples from 18+ repository implementations.
+> **Full documentation:** See `ddd-rights-specialist` for the complete rights system: all 6 patterns (direct filter, leftJoin chain, subquery, custom update rights, property hiding, RolesRequiredForUpdate), `#[OwnerColumns]` (an update that moves a row to a foreign owner is refused: remove own "owner changed" guards from services), the `_rights` alias convention, snapshot/restore mechanism, and real-world examples from 18+ repository implementations.
 
 ---
 
