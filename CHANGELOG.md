@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.13.0 (2026-12-22)
 
 ### Added
 
@@ -15,7 +15,9 @@ Notes on what applications must do after an upgrade. Every release is described 
   `requireCreateRightsOnNewOwner: true` tests the CREATE rights (`applyCreateRightsQuery()`). Not tested: inserts,
   rights off, an unchanged owner, `updatePartialIgnoringRights()`. Cost per update of a marked entity: one locked
   `SELECT` of the owner columns by id; the second rights query only on a change. Opt-in: without the attribute nothing
-  changes. Adoption: replace own "owner changed" guards in services with the attribute.
+  changes. A name that is no column of the model (a typo, or the relation property `business` instead of
+  `businessId`) fails the first update with an `InternalErrorException`. Adoption: replace own "owner changed" guards
+  in services with the attribute.
 - feat(serializer): `SerializerRegistry::isRestoringStoredObject()` / `withStoredObjectRestore()`. The extended entity
   cache (`DoctrineEntityRegistry::get()`) restores an entity inside it, so an override of `setPropertiesFromObject()`
   that drops properties a client may not set filters input only and keeps them on cached reads (before, such an
