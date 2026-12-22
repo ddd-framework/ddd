@@ -61,7 +61,7 @@ Entity-level access control via query-level rights restrictions in the DDD Core 
 
 ## Rights Methods (there are FOUR)
 
-> The fourth, `applyCreateRightsQuery()`, gates the INSERT branch of `upsert()` and defaults to delegating to `applyUpdateRightsQuery`; the update method runs only when the entity already has an id (`DatabaseRepoEntity.php:462-464`, `:756-758`). Override `applyCreateRightsQuery` to allow CREATE while denying UPDATE.
+> The fourth, `applyCreateRightsQuery()`, gates the INSERT branch of `upsert()` and defaults to delegating to `applyUpdateRightsQuery`; the update method runs only when the entity already has an id (the rights choice in `persistEntity()` of `DatabaseRepoEntity.php`). Override `applyCreateRightsQuery` to allow CREATE while denying UPDATE.
 
 
 Override these in `DB{EntityName}` repository classes (not on the EntitySet repo):
@@ -76,7 +76,7 @@ Override these in `DB{EntityName}` repository classes (not on the EntitySet repo
 **Return values:** `true` = restrictions applied (query modified), `false` = no restrictions.
 
 > ⚠️ **CRITICAL — the bool return gates rights on EXPAND, UPDATE and DELETE (not just expand).**
-> `update()` reads it as `$updateRightsQueryBuilder = $rightsQueryApplied ? $updateRightsQueryBuilder : null;` and `delete()` as `if (static::applyDeleteRightsQuery($qb)) { $queryBuilder = $qb; }` (`DatabaseRepoEntity.php:465`, `:778-780`). So a method that adds conditions and returns `false` silently bypasses **write and delete** rights too, not only expand.
+> `update()` reads it as `$updateRightsQueryBuilder = $rightsQueryApplied ? $updateRightsQueryBuilder : null;` and `delete()` as `if (static::applyDeleteRightsQuery($qb)) { $queryBuilder = $qb; }` (`persistEntity()` and `delete()` of `DatabaseRepoEntity.php`). So a method that adds conditions and returns `false` silently bypasses **write and delete** rights too, not only expand.
 >
 > `DBEntity::find()` / `DBEntitySet::find()` apply rights via **side effect on the QueryBuilder** and ignore the return value. So a wrong return value won't break direct finds — the bug stays hidden.
 >
@@ -462,8 +462,11 @@ What `DatabaseRepoEntity::update()` then does for an entity with an id, rights o
 
 - The attribute counts on the class or any parent class (`OwnerColumns::getForEntityClass()`): an application's
   subclass of a marked module entity stays marked; the nearest attribute wins.
-- Names are entity property names that map to model fields (scalar columns, the `{name}Id` of a relation). An
-  unknown name is ignored.
+- Names are entity property names that map to model fields (scalar columns, the `{name}Id` of a relation). A
+  name that is no column of the model fails the first update with an `InternalErrorException` — also the relation
+  property itself: `#[OwnerColumns(['business'])]` is refused, name `businessId`. A relation object set on the entity (`$product->business = $otherBusiness`) is covered
+  through that column: the nested save copies the object's id into `businessId` before the row is written (not for an
+  `addAsParent` relation or a `NoRecursiveUpdate` one: there only `businessId` itself moves the row).
 - Not covered: a reference to a sibling row of another owner (a table naming a zone of another venue) — the row's own
   owner is unchanged; that check stays in the application's service.
 - Cost: one locked `SELECT` by id per update of a marked entity; the second rights query only on a change.

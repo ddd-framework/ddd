@@ -1205,9 +1205,15 @@ abstract class DatabaseRepoEntity extends RepoEntity
         $modelReflectionClass = ReflectionClass::instance($this->ormInstance::class);
         $ownerFieldNames = [];
         foreach ($ownerColumns->propertyNames as $propertyName) {
+            if (!$metadata->hasField($propertyName)) {
+                // a misspelt name or a relation property (`business` instead of `businessId`) would silently switch
+                // the protection off: refuse it loudly
+                throw new InternalErrorException(
+                    'OwnerColumns names a property that is no column of the model: ' . $this->ormInstance::class . '::$' . $propertyName
+                );
+            }
             if (
-                !$metadata->hasField($propertyName)
-                || $metadata->isIdentifier($propertyName)
+                $metadata->isIdentifier($propertyName)
                 || isset($this->ormInstance::$virtualColumns[$propertyName])
                 || !$modelReflectionClass->getProperty($propertyName)->isInitialized($this->ormInstance)
             ) {
