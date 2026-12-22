@@ -10,8 +10,8 @@ use JsonException;
 /**
  * The answer of an ImageMagick probe child of {@see \DDD\Infrastructure\Services\UntrustedInputRuntimeCheckService}:
  * one record on the child's stdout, {@see self::RECORD_PREFIX} + the base64 of a JSON object + a line feed, nothing
- * else. Besides the outcome the child names its runtime (ImageMagick version, imagick extension version, hash of the
- * format list), which the parent compares with its own before it trusts the outcome.
+ * else. Besides the outcome the child names its runtime (ImageMagick version, imagick extension version), which the
+ * parent compares with its own before it trusts the outcome, and the hash of its format list (informative only).
  */
 class ImageMagickProbeAnswer extends ValueObject
 {

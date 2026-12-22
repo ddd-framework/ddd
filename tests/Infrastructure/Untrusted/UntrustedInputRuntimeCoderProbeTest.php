@@ -230,13 +230,6 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
         $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $versionCheck->status);
         $this->assertStringContainsString("the CLI's ImageMagick differs from this process's: version ImageMagick 0.0.1 other vs", $versionCheck->detail);
 
-        $formatsService = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized')));
-        $formatsService::$otherFormatsHash = hash('sha256', 'PNG');
-        $formatsCheck = $formatsService->checkOneCoder('PS');
-        // another list of formats is no other runtime: the list names the modules a process loaded so far
-        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $formatsCheck->status);
-        $formatsService::$otherFormatsHash = null;
-
         $missingCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_IMAGICK_MISSING)))->checkOneCoder('PS');
         $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $missingCheck->status);
         $this->assertStringContainsString('no imagick extension', $missingCheck->detail);
@@ -425,5 +418,13 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
                 $this->assertStringNotContainsString('not probed', $untrustedInputRuntimeCheck->detail);
             }
         }
+    }
+
+    public function testAnotherListOfFormatsIsNoOtherRuntime(): void
+    {
+        $formatsService = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized')));
+        $formatsService::$otherFormatsHash = hash('sha256', 'PNG');
+        // the list names the coder modules a process has loaded so far: two processes of one runtime differ
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $formatsService->checkOneCoder('PS')->status);
     }
 }

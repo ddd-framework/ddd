@@ -831,7 +831,9 @@ class UntrustedInputRuntimeCheckService extends Service
     }
 
     /**
-     * @return string sha256 of this process's `Imagick::queryFormats()`, comma-joined (as the child computes it)
+     * @return string sha256 of this process's `Imagick::queryFormats()`, comma-joined (as the child computes it); not
+     *     compared since 4.12.1 (the list depends on the modules a process has loaded), kept for subclasses
+     * @deprecated no caller in the framework; removed with the next major
      */
     protected function findThisProcessFormatsHash(): string
     {
