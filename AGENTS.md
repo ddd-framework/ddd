@@ -511,6 +511,7 @@ Without the gate, a caller asking for "lite Entity without `setting`" pays an N-
 - `#[NoRecursiveUpdate]` -- Prevent cascade updates from parent
 - `#[PreserveOnOmission]` -- An update payload that omits the property keeps its stored value (no PHP default on the generated model)
 - `#[RolesRequiredForUpdate]` -- Role-based write authorization
+- `#[OwnerColumns([...])]` -- An update that changes an owner column (businessId, parent id) is tested against the rights on the row as written (403 + rollback)
 - `#[SubclassIndicator]` -- Single Table Inheritance (discriminator pattern)
 - `#[DatabaseTrigger]` -- SQL trigger integration
 - `#[OverwritePropertyName]` -- Rename property in serialized output

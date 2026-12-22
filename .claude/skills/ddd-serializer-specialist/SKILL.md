@@ -1,6 +1,6 @@
 ---
 name: ddd-serializer-specialist
-description: Work with the SerializerTrait in mgamadeus/ddd — the one serialization layer behind ALL API output, DB persistence, request hydration and message payloads. Covers toObject/toJSON and the forPersistence dual mode (DontPersistProperty vs HideProperty vs HidePropertyOnSystemSerialization), setPropertiesFromObject hydration (aliases are output-only; KeepRawInput skips input sanitizing), attribute and runtime hiding incl. dotted-path hides, renaming via OverwritePropertyName and Aliases, ExposePropertyInsteadOfClass flattening, per-class toObject overrides, SerializerRegistry cache semantics, TOON tabular serialization, and model-facing time zones (MODEL_FACING_DATETIME, withInputTimezone/withModelFacingTimezone, DateTime::fromStringInZone/formatForModel). Use when configuring serialization, hiding fields, renaming output, excluding fields from persistence, debugging missing or wrong-named output, emitting tabular formats, a request string loses its tags, or converting date-times at an LLM/MCP tool boundary.
+description: The SerializerTrait of mgamadeus/ddd — the one serialization layer behind ALL API output, DB persistence, request hydration and message payloads. Covers toObject/toJSON and the forPersistence dual mode (DontPersistProperty vs HideProperty vs HidePropertyOnSystemSerialization), setPropertiesFromObject hydration (aliases output-only; KeepRawInput skips sanitizing; isRestoringStoredObject tells a cache restore from input), attribute, runtime and dotted-path hiding, OverwritePropertyName and Aliases, ExposePropertyInsteadOfClass flattening, per-class toObject overrides, SerializerRegistry cache, TOON tabular output, and model-facing time zones (MODEL_FACING_DATETIME, withInputTimezone/withModelFacingTimezone, DateTime::fromStringInZone/formatForModel). Use when configuring serialization, hiding fields, renaming output, excluding fields from persistence, missing or wrong-named output, an input-filtering override empties cached reads, a request string loses its tags, or date-times at an LLM/MCP tool boundary.
 metadata:
   author: mgamadeus
   version: "1.3.3"
@@ -473,6 +473,38 @@ Used by:
 - `RequestDto::setPropertiesFromRequest()` (HTTP request bodies)
 - `DBEntity::mapToEntity()` (Doctrine -> domain)
 - `AppMessage::decode()` (Messenger payload deserialization)
+- `DoctrineEntityRegistry::get()` (an entity of the extended entity cache, `#[EntityCache(useExtendedRegistryCache: true)]`)
+
+### Input vs a restore of stored data (`SerializerRegistry::isRestoringStoredObject()`)
+
+The same method hydrates a request body and restores a cached entity. An override that drops properties a client may
+not set (a lock, a server-set note) would therefore also empty them on every read served from the extended entity
+cache — the column is in the database and missing in the answer. The cache restore runs inside
+`SerializerRegistry::withStoredObjectRestore()`, so the override can tell the two apart. Filter input only, and filter
+a copy (`$object` is passed by reference: changing it changes the caller's payload):
+
+```php
+use DDD\Infrastructure\Traits\Serializer\SerializerRegistry;
+
+public function setPropertiesFromObject(object &$object, $throwErrors = true, bool $rootCall = true, bool $sanitizeInput = false): void
+{
+    if (SerializerRegistry::isRestoringStoredObject()) {
+        parent::setPropertiesFromObject($object, $throwErrors, $rootCall, $sanitizeInput);
+        return;
+    }
+    $filteredObject = clone $object;
+    unset($filteredObject->lockedUntil);          // a client may not set it
+    parent::setPropertiesFromObject($filteredObject, $throwErrors, $rootCall, $sanitizeInput);
+}
+```
+
+- `isRestoringStoredObject()` is true only inside `withStoredObjectRestore()` (nestable, ends on an exception). Only
+  the extended entity cache restore sets it; the in-process registry hands out the object itself (no hydration), and a
+  DB load (`mapToEntity()`) does not call the entity's own `setPropertiesFromObject()`.
+- `AppMessage` decoding and value-object columns (`mapFromRepository()`) are not marked: an override on a message or a
+  value object still sees them as input.
+- Code that restores stored data of its own the same way wraps it: `SerializerRegistry::withStoredObjectRestore(fn () => $entity->setPropertiesFromObject($storedObject))`.
+- For a hard guarantee, keep the lock in the service (refuse the change on write) — the override only shapes hydration.
 
 ---
 
@@ -693,6 +725,7 @@ class TagGroup
 | TOON output wrong columns | Check resolution order: instance spec -> class spec -> default. Use `getToonColumnsSpec()` to inspect |
 | TOON not activating | Verify one of: `#[SerializeInToonFormat]`, `addStaticPropertiesToSerializeAsToon`, `addPropertiesToSerializeAsToon` |
 | Stale serialized output after config change | `SerializerRegistry::$toOjectCache = [];` -- the setters clear it but manual cache mutations don't |
+| A property is missing only on cached reads | An override of `setPropertiesFromObject()` drops it from input; skip the filter while `SerializerRegistry::isRestoringStoredObject()` |
 | `setPropertiesFromObject` ignores some fields | Field name must match the real declared property — `#[Aliases]` are output-only and NOT read on input; unmatched fields are silently dropped |
 | Nested object not deserialized correctly | Property must be typed (`public ?MyEntity $foo`); an **untyped** property THROWS `InternalErrorException('… has no Type definition')` on hydration (`ReflectionAllowedTypes.php:29-32`) — it does not stay as stdClass |
 | `… needs to be of type mixed, but object provided` | Core before 4.8.0; since then a `mixed` property takes any value (a JSON object as an associative array) |

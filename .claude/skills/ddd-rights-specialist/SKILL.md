@@ -1,6 +1,6 @@
 ---
 name: ddd-rights-specialist
-description: Implement entity-level access control in the mgamadeus/ddd framework — the FOUR rights methods (applyReadRightsQuery, applyUpdateRightsQuery, applyDeleteRightsQuery, applyCreateRightsQuery for the INSERT branch of upsert), six patterns with a selection guide (direct column filter, leftJoin with the _rights alias, subqueries, stricter update rights, delete delegation, mapToEntity post-load property hiding), the request-to-response rights pipeline, RolesRequiredForUpdate gating, the expand-system interaction where the bool return gates rights merging on EXPAND, UPDATE and DELETE (returning false after adding conditions silently bypasses rights on expand joins and writes), and disabling rights via deactivateEntityRightsRestrictions nestable snapshot/restore. Use when implementing or debugging access control in DB repositories, choosing a rights pattern, hiding fields after load, bypassing rights in CLI commands or message handlers, or debugging entity-not-found errors or unrestricted expand results.
+description: Entity-level access control in mgamadeus/ddd — the FOUR rights methods (applyReadRightsQuery, applyUpdateRightsQuery, applyDeleteRightsQuery, applyCreateRightsQuery for the INSERT branch of upsert), six patterns with a selection guide (column filter, leftJoin with the _rights alias, subqueries, stricter update rights, delete delegation, mapToEntity hiding), the request-to-response pipeline, RolesRequiredForUpdate, OwnerColumns (an update that moves a row to another owner is tested on the row as written), the expand interaction where the bool return gates rights on EXPAND, UPDATE and DELETE (false after adding conditions silently bypasses rights), and deactivateEntityRightsRestrictions nestable snapshot/restore. Use when implementing or debugging access control in DB repositories, choosing a rights pattern, an account can hand a row to a foreign owner, hiding fields after load, bypassing rights in CLI commands or message handlers, or debugging entity-not-found errors or unrestricted expand results.
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -46,6 +46,8 @@ Entity-level access control via query-level rights restrictions in the DDD Core 
    |   |     entity has id  -> applyUpdateRightsQuery($qb)
    |   |     no id (INSERT) -> applyCreateRightsQuery($qb)  // defaults to applyUpdateRightsQuery
    |   +-- Execute upsert with rights-restricted WHERE
+   |   +-- #[OwnerColumns] + an owner value changed: rights query again on the row AS WRITTEN
+   |       (same transaction; outside the rights -> rollback + ForbiddenException)
    |
    +-- Repository.delete(entity)
        +-- canUpdateOrDeleteBasedOnRoles() -> early return if fails
@@ -420,6 +422,52 @@ public function mapToEntity(
 
 ---
 
+## Moving a Row to Another Owner (`#[OwnerColumns]`)
+
+`update()` tests the UPDATE rights on the STORED row (the rights-scoped `UPDATE … WHERE id = ? AND id IN (<rights
+query>)`). The row as written is not tested: an account that may edit a row can hand it to an owner it has no rights
+for by changing an owner column (`businessId`, `locationId`, a parent id) — also inside a nested save, where no
+controller sees the child. Name the owner columns on the entity and Core tests the new side too:
+
+```php
+use DDD\Domain\Base\Entities\Attributes\OwnerColumns;
+
+#[OwnerColumns(['businessId', 'locationId'])]                              // new side: UPDATE rights
+class Ingredient extends Entity { … }
+
+#[OwnerColumns(['locationId'], requireCreateRightsOnNewOwner: true)]       // new side: CREATE rights
+class Product extends Entity { … }
+```
+
+What `DatabaseRepoEntity::update()` then does for an entity with an id, rights on, and an owner property in the write:
+
+1. Opens a transaction (or a savepoint inside the caller's), reads the stored owner values with a write lock
+   (`SELECT <owner columns> … WHERE id = ? FOR UPDATE`).
+2. Writes as before (rights-scoped UPDATE on MariaDB and PostgreSQL).
+3. Only when an owner value changed (or the row did not exist): a fresh query builder,
+   `applyUpdateRightsQuery()` (or `applyCreateRightsQuery()` with `requireCreateRightsOnNewOwner`), `select(<alias>.id)`,
+   `AND <alias>.id = <written id>` — the rights query on the row as written, same connection, same transaction. No
+   row: the write is rolled back (own transaction, or only the savepoint: the caller's earlier work stays) and
+   `ForbiddenException` (403) "The record cannot be moved to an owner outside your rights." is thrown. A rights method
+   that returns `false` (no restriction) passes.
+
+| Case | Second test |
+|---|---|
+| owner unchanged (also: owner property not initialized, so not written) | none |
+| rights restrictions off (`deactivateEntityRightsRestrictions()`: system moves) | none, the move passes |
+| insert (no id), strict `insert()` | none: the CREATE rights already test the new row |
+| `updatePartialIgnoringRights()` | none: ignores rights by definition |
+| nested save (`$parent->update()` cascading into a child with the attribute) | yes, per child; a denied child throws out of the parent's save (rows the cascade wrote before it stay, unless the caller runs a transaction) |
+| `batchUpdate()` | none (applies no rights at all) |
+
+- The attribute counts on the class or any parent class (`OwnerColumns::getForEntityClass()`): an application's
+  subclass of a marked module entity stays marked; the nearest attribute wins.
+- Names are entity property names that map to model fields (scalar columns, the `{name}Id` of a relation). An
+  unknown name is ignored.
+- Not covered: a reference to a sibling row of another owner (a table naming a zone of another venue) — the row's own
+  owner is unchanged; that check stays in the application's service.
+- Cost: one locked `SELECT` by id per update of a marked entity; the second rights query only on a change.
+
 ## RolesRequiredForUpdate (Entity-Level)
 
 Applied on the entity class, checked before any write operation:
@@ -471,6 +519,7 @@ try {
 | Write stricter than read | Override `applyUpdateRightsQuery`, apply read rights once via `static::applyReadRightsQuery` (never `parent::`) | DBAccount |
 | Hide fields, not filter rows | Override `mapToEntity`, call `addPropertiesToHide()` | DBAccount (email, password, device info) |
 | Entire entity class restricted | `#[RolesRequiredForUpdate]` attribute | DBWorld (ADMIN only) |
+| An edit could move the row to a foreign owner | `#[OwnerColumns]` on the entity: rights tested on the row as written | Ingredient (`businessId`, `locationId`) |
 | CLI/system needs bypass | `deactivateEntityRightsRestrictions()` + restore | Auth context setup, imports |
 
 ## Expand System Interaction
@@ -535,6 +584,7 @@ A parent's own rights that leftJoin a **collection** (Pattern 2) decide which pa
 - [ ] **Return `true` exactly where conditions were added; return `false` only on paths where no conditions were added.** Never `return parent::applyReadRightsQuery(...)` after adding conditions — the parent returns `false` and the expand merger drops them. See *Anti-Pattern* section.
 - [ ] If update stricter than read: override `applyUpdateRightsQuery()`. Apply read rights once via `static::applyReadRightsQuery($queryBuilder)` (NOT `parent::`), then `return true` — never `return parent::applyUpdateRightsQuery(...)`, that double-applies read rights.
 - [ ] If property hiding needed: override `mapToEntity()`, check `$applyRightsRestrictions` + auth
+- [ ] Owner columns an account could change (`businessId`, `locationId`, parent id): declare `#[OwnerColumns([...])]` on the entity
 - [ ] Never use `private` -- always `protected`
 
 ---

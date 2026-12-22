@@ -6,6 +6,7 @@ namespace DDD\Domain\Base\Repo;
 
 use DDD\Domain\Common\Services\EntityModelGeneratorService;
 use DDD\Domain\Base\Entities\Attributes\NoRecursiveUpdate;
+use DDD\Domain\Base\Entities\Attributes\OwnerColumns;
 use DDD\Domain\Base\Entities\Attributes\RolesRequiredForUpdate;
 use DDD\Domain\Base\Entities\ChangeHistory\ChangeHistory;
 use DDD\Domain\Base\Entities\ChangeHistory\ChangeHistoryTrait;
@@ -36,6 +37,7 @@ use Doctrine\DBAL\Exception;
 use Doctrine\DBAL\Exception\DeadlockException;
 use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\NonUniqueResultException;
 use Doctrine\ORM\Query;
 use Doctrine\ORM\Query\Expr\From;
@@ -61,6 +63,12 @@ abstract class DatabaseRepoEntity extends RepoEntity
 
     /** @var bool[] Whether the table of a repository class is excluded by the application, by repository class */
     protected static array $isTableExcludedByRepoClass = [];
+
+    /**
+     * Per-process counter for the savepoint names of {@see upsertTestingRightsOfChangedOwnerColumns()}: a savepoint
+     * name reused inside one transaction replaces the earlier mark, and nested saves nest these checks.
+     */
+    protected static int $ownerColumnsRightsSavepointCounter = 0;
 
     /**
      * @var string The application config key that switches back to mapping every relation Doctrine holds as loaded,
@@ -782,7 +790,10 @@ abstract class DatabaseRepoEntity extends RepoEntity
                         // and collided with the new $onlyFieldNames param — dropped. Full upsert ⇒ $onlyFieldNames null.
                         $updatedID = $insertOnly
                             ? $entityManager->insert($this->ormInstance, $updateRightsQueryBuilder)
-                            : $entityManager->upsert($this->ormInstance, $updateRightsQueryBuilder);
+                            : $this->upsertTestingRightsOfChangedOwnerColumns(
+                                $entity,
+                                fn (): ?int => $entityManager->upsert($this->ormInstance, $updateRightsQueryBuilder)
+                            );
                     } catch (Throwable $t) {
                         if ($startedTransaction) {
                             try { $connection->rollBack(); } catch (Throwable) {}
@@ -860,9 +871,9 @@ abstract class DatabaseRepoEntity extends RepoEntity
                     // itself, and the old 3rd/4th args here flowed a ?string into the ?array $onlyFieldNames
                     // parameter — a hard TypeError under strict_types whenever this translations+change-history
                     // path ran with a non-null created column.
-                    $entityManager->upsert(
-                        $this->ormInstance,
-                        $updateRightsQueryBuilder
+                    $this->upsertTestingRightsOfChangedOwnerColumns(
+                        $entity,
+                        fn (): ?int => $entityManager->upsert($this->ormInstance, $updateRightsQueryBuilder)
                     );
                     if ($this instanceof DBEntity) {
                         $this->applyPersistedChangeHistory($entity, true);
@@ -1112,6 +1123,203 @@ abstract class DatabaseRepoEntity extends RepoEntity
             }
         }
         return false;
+    }
+
+    /**
+     * The upsert of an EXISTING row of an entity class with #[OwnerColumns] (own or inherited), with rights
+     * restrictions on: reads the stored owner values (locked: `SELECT … FOR UPDATE`), writes through $upsertModel and,
+     * when an owner value changed, runs the rights query again on the row AS WRITTEN — all in one transaction (an own
+     * one, or a savepoint inside the caller's). A row outside the rights rolls the write back: ForbiddenException.
+     * Every other write (no attribute, no id, rights off, no owner column in the write) is $upsertModel() unchanged.
+     *
+     * @param DefaultObject $entity The written entity; $this->ormInstance holds its mapped values
+     * @param callable $upsertModel Writes $this->ormInstance and returns the id of the written row
+     * @return int|null The id of the written row
+     * @throws ForbiddenException The row as written is outside the rights (the write is rolled back)
+     * @throws Throwable Whatever $upsertModel throws (the write is rolled back)
+     */
+    protected function upsertTestingRightsOfChangedOwnerColumns(DefaultObject $entity, callable $upsertModel): ?int
+    {
+        $entityId = $entity->id ?? null;
+        $ownerColumns = self::$applyRightsRestrictions && $entityId ? OwnerColumns::getForEntityClass($entity::class) : null;
+        $ownerFieldNames = $ownerColumns ? $this->getOwnerFieldNamesOfWrite($ownerColumns) : [];
+        if ($ownerFieldNames === []) {
+            return $upsertModel();
+        }
+        $connection = EntityManagerFactory::getInstance()->getConnection();
+        $ownTransaction = false;
+        $savepointName = null;
+        if (!$connection->isTransactionActive()) {
+            $connection->beginTransaction();
+            $ownTransaction = true;
+        } else {
+            $savepointName = 'DDD_OWNER_COLUMNS_RIGHTS_' . ++self::$ownerColumnsRightsSavepointCounter;
+            $connection->createSavepoint($savepointName);
+        }
+        try {
+            $storedOwnerValues = $this->findStoredOwnerValuesLockingTheRow($ownerFieldNames, $entityId);
+            $isOwnerChanged = $this->isAnyOwnerValueChanged($ownerFieldNames, $storedOwnerValues);
+            $writtenId = $upsertModel();
+            if ($isOwnerChanged && $writtenId) {
+                static::assertRowAsWrittenIsWithinRightsOfOwnerColumns($ownerColumns, $writtenId);
+            }
+            if ($ownTransaction) {
+                $connection->commit();
+            } else {
+                $connection->releaseSavepoint($savepointName);
+            }
+        } catch (Throwable $throwable) {
+            if ($ownTransaction) {
+                if ($connection->isTransactionActive()) {
+                    $connection->rollBack();
+                } else {
+                    // commit() itself threw: DBAL has zeroed its nesting counter, close() clears a possibly
+                    // orphaned server-side transaction (the connection reconnects on next use)
+                    $connection->close();
+                }
+            } elseif ($connection->isTransactionActive()) {
+                try {
+                    $connection->rollbackSavepoint($savepointName);
+                } catch (Throwable) {
+                    // the caller's transaction is broken beyond savepoint reach: its own rollback covers it
+                }
+            }
+            throw $throwable;
+        }
+        return $writtenId;
+    }
+
+    /**
+     * The owner fields the current write sets: model fields named by the attribute that the mapped model holds
+     * (an uninitialized field is not written, so it cannot change the owner).
+     *
+     * @param OwnerColumns $ownerColumns
+     * @return string[]
+     */
+    protected function getOwnerFieldNamesOfWrite(OwnerColumns $ownerColumns): array
+    {
+        if (!isset($this->ormInstance)) {
+            return [];
+        }
+        $metadata = EntityManagerFactory::getInstance()->getClassMetadata($this->ormInstance::class);
+        $modelReflectionClass = ReflectionClass::instance($this->ormInstance::class);
+        $ownerFieldNames = [];
+        foreach ($ownerColumns->propertyNames as $propertyName) {
+            if (
+                !$metadata->hasField($propertyName)
+                || $metadata->isIdentifier($propertyName)
+                || isset($this->ormInstance::$virtualColumns[$propertyName])
+                || !$modelReflectionClass->getProperty($propertyName)->isInitialized($this->ormInstance)
+            ) {
+                continue;
+            }
+            $ownerFieldNames[] = $propertyName;
+        }
+        return $ownerFieldNames;
+    }
+
+    /**
+     * The stored values of the owner fields, read with a write lock inside the running transaction, so no other
+     * writer moves the row between this read and the write. Null when the row does not exist.
+     *
+     * @param string[] $ownerFieldNames
+     * @param int|string $entityId
+     * @return array|null Stored values in the order of $ownerFieldNames, or null without a row
+     */
+    protected function findStoredOwnerValuesLockingTheRow(array $ownerFieldNames, int|string $entityId): ?array
+    {
+        $rowAlias = 'ownerColumnsStoredRow';
+        $selectedFields = [];
+        foreach (array_values($ownerFieldNames) as $position => $ownerFieldName) {
+            $selectedFields[] = "$rowAlias.$ownerFieldName AS ownerValue$position";
+        }
+        $query = EntityManagerFactory::getInstance()->createQuery(
+            'SELECT ' . implode(', ', $selectedFields) . ' FROM ' . $this->ormInstance::class . " $rowAlias WHERE $rowAlias.id = :ownerColumnsRowId"
+        );
+        $query->setParameter('ownerColumnsRowId', $entityId);
+        $query->setLockMode(LockMode::PESSIMISTIC_WRITE);
+        $storedRow = $query->getScalarResult()[0] ?? null;
+        if ($storedRow === null) {
+            return null;
+        }
+        $storedOwnerValues = [];
+        foreach (array_keys(array_values($ownerFieldNames)) as $position) {
+            $storedOwnerValues[] = $storedRow["ownerValue$position"] ?? null;
+        }
+        return $storedOwnerValues;
+    }
+
+    /**
+     * Whether the write sets an owner field to another value than the stored one. A missing row counts as changed.
+     *
+     * @param string[] $ownerFieldNames
+     * @param array|null $storedOwnerValues Stored values in the order of $ownerFieldNames
+     * @return bool
+     */
+    protected function isAnyOwnerValueChanged(array $ownerFieldNames, ?array $storedOwnerValues): bool
+    {
+        if ($storedOwnerValues === null) {
+            return true;
+        }
+        $metadata = EntityManagerFactory::getInstance()->getClassMetadata($this->ormInstance::class);
+        foreach (array_values($ownerFieldNames) as $position => $ownerFieldName) {
+            $writtenValue = static::normalizeOwnerValueForComparison($metadata->getFieldValue($this->ormInstance, $ownerFieldName));
+            if ($writtenValue !== static::normalizeOwnerValueForComparison($storedOwnerValues[$position] ?? null)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * An owner value as text, so a stored `'7'` (driver string) equals a written `7`.
+     *
+     * @param mixed $value
+     * @return string|null
+     */
+    protected static function normalizeOwnerValueForComparison(mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (is_bool($value)) {
+            return $value ? '1' : '0';
+        }
+        if (is_scalar($value) || $value instanceof \Stringable) {
+            return (string)$value;
+        }
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format('Y-m-d H:i:s');
+        }
+        return json_encode($value) ?: null;
+    }
+
+    /**
+     * Runs the rights query of the attribute (UPDATE rights, or CREATE rights with `requireCreateRightsOnNewOwner`)
+     * with the id of the row just written, in the write's transaction: `SELECT <alias>.id FROM <model> <alias>
+     * [rights joins] WHERE <rights conditions> AND <alias>.id = ?`. No row: the new owner is outside the rights.
+     *
+     * @param OwnerColumns $ownerColumns
+     * @param int|string $writtenRowId
+     * @return void
+     * @throws ForbiddenException
+     */
+    protected static function assertRowAsWrittenIsWithinRightsOfOwnerColumns(OwnerColumns $ownerColumns, int|string $writtenRowId): void
+    {
+        $rightsQueryBuilder = static::createQueryBuilder(true);
+        $rightsQueryApplied = $ownerColumns->requireCreateRightsOnNewOwner
+            ? static::applyCreateRightsQuery($rightsQueryBuilder)
+            : static::applyUpdateRightsQuery($rightsQueryBuilder);
+        if (!$rightsQueryApplied) {
+            return;
+        }
+        $modelAlias = static::getBaseModelAlias();
+        $rightsQueryBuilder->select("$modelAlias.id")
+            ->andWhere("$modelAlias.id = :ownerColumnsWrittenRowId")
+            ->setParameter('ownerColumnsWrittenRowId', $writtenRowId);
+        if ($rightsQueryBuilder->getQuery()->getScalarResult() === []) {
+            throw new ForbiddenException('The record cannot be moved to an owner outside your rights.');
+        }
     }
 
     /**

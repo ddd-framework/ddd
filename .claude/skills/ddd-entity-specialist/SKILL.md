@@ -527,6 +527,7 @@ class DB{EntityName}s extends DBEntitySet
 | `#[ChangeHistory]` | Customize column names (rare -- trait alone suffices) |
 | `#[NoRecursiveUpdate]` | Prevent recursive updates from parent |
 | `#[RolesRequiredForUpdate(Role::SUPERADMIN)]` | Restrict updates to specific roles |
+| `#[OwnerColumns(['businessId', 'locationId'])]` | An update that changes one of these owner columns is tested against the rights again on the row as written (403 + rollback when outside); `requireCreateRightsOnNewOwner: true` tests the CREATE rights; counts on parent classes. Details: `ddd-rights-specialist` › "Moving a Row to Another Owner" |
 | `#[ReuseParentEntitySet]` | Opt-in: reuse the parent's EntitySet across root namespaces (see "Constants-Only Subclasses" below) |
 
 ### Property-Level

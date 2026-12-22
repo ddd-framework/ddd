@@ -245,6 +245,14 @@
             ]
         },
         {
+            "key": "The record cannot be moved to an owner outside your rights.",
+            "text": "The record cannot be moved to an owner outside your rights.",
+            "hint": "403 on a save: the edit changed an owner column (business, location, parent) to an owner the account has no rights for; nothing was written.",
+            "origins": [
+                "DatabaseRepoEntity::assertRowAsWrittenIsWithinRightsOfOwnerColumns"
+            ]
+        },
+        {
             "key": "The runner is about to start this cron. Try again in a minute.",
             "text": "The runner is about to start this cron. Try again in a minute.",
             "hint": "Crons admin, editing or deleting a cron: the scheduler is starting it right now; the operator waits a minute and repeats the action.",

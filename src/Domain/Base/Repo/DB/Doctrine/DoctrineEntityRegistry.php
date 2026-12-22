@@ -15,6 +15,7 @@ use DDD\Infrastructure\Exceptions\BadRequestException;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Reflection\ReflectionClass;
 use DDD\Infrastructure\Services\DDDService;
+use DDD\Infrastructure\Traits\Serializer\SerializerRegistry;
 use DDD\Infrastructure\Traits\SingletonTrait;
 use Psr\Cache\InvalidArgumentException;
 use ReflectionException;
@@ -351,7 +352,11 @@ class DoctrineEntityRegistry
                     /** @var DefaultObject $entityInstance */
                     $entityInstance = new $entityOrEntitySetClass();
                     $return = json_decode($return);
-                    $entityInstance->setPropertiesFromObject($return);
+                    // a restore of what this registry stored, not input: an override of setPropertiesFromObject() that
+                    // filters client-set properties sees SerializerRegistry::isRestoringStoredObject() and keeps them
+                    SerializerRegistry::withStoredObjectRestore(
+                        static fn () => $entityInstance->setPropertiesFromObject($return)
+                    );
                     $return = $entityInstance;
                     // The cacheScopes contract on EntityCache: a persisted cache hit may only be served while no
                     // unexpired time-limited CacheScopeInvalidation covers the entity's owner. Without this check

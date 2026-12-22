@@ -2,6 +2,26 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Added
+
+- feat(rights): `#[OwnerColumns(['businessId', 'locationId'])]` on an entity (`DDD\Domain\Base\Entities\Attributes\OwnerColumns`,
+  counts on parent classes). An update that changes one of these columns, with rights restrictions on, is tested
+  against the rights a second time on the row AS WRITTEN, in the write's transaction (own transaction, or a savepoint
+  inside the caller's): outside the rights, the write is rolled back and a `ForbiddenException` (403) "The record
+  cannot be moved to an owner outside your rights." is thrown. Before, only the stored row was tested, so an account
+  that may edit a row could hand it to a foreign owner, also in a nested save. New side: the UPDATE rights;
+  `requireCreateRightsOnNewOwner: true` tests the CREATE rights (`applyCreateRightsQuery()`). Not tested: inserts,
+  rights off, an unchanged owner, `updatePartialIgnoringRights()`. Cost per update of a marked entity: one locked
+  `SELECT` of the owner columns by id; the second rights query only on a change. Opt-in: without the attribute nothing
+  changes. Adoption: replace own "owner changed" guards in services with the attribute.
+- feat(serializer): `SerializerRegistry::isRestoringStoredObject()` / `withStoredObjectRestore()`. The extended entity
+  cache (`DoctrineEntityRegistry::get()`) restores an entity inside it, so an override of `setPropertiesFromObject()`
+  that drops properties a client may not set filters input only and keeps them on cached reads (before, such an
+  override emptied them in every answer served from the cache). Existing overrides are unchanged; adopt the check
+  (skill `ddd-serializer-specialist` › "Input vs a restore of stored data").
+
 ## 4.12.1 (2026-12-22)
 
 ### Changed

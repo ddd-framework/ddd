@@ -39,6 +39,42 @@ class SerializerRegistry
     public static $setPropertiesFromObjectCache = [];
 
     /**
+     * @var int How many restores of a stored object run in the current call stack ({@see withStoredObjectRestore()}).
+     * Above 0, setPropertiesFromObject() rebuilds an object from data the framework stored itself (the extended
+     * entity cache), never from foreign input.
+     */
+    protected static int $storedObjectRestoreDepth = 0;
+
+    /**
+     * Whether the running hydration restores an object the framework stored itself (an entity of the extended entity
+     * cache) instead of reading input (a request body, a payload). An override of setPropertiesFromObject() that drops
+     * properties a client may not set filters only when this is false; a restore must keep every stored property.
+     *
+     * @return bool
+     */
+    public static function isRestoringStoredObject(): bool
+    {
+        return self::$storedObjectRestoreDepth > 0;
+    }
+
+    /**
+     * Runs $operation as a restore of a stored object ({@see isRestoringStoredObject()} answers true inside it).
+     * Nestable; an exception leaves the previous state behind.
+     *
+     * @param callable $operation
+     * @return mixed What $operation returns
+     */
+    public static function withStoredObjectRestore(callable $operation): mixed
+    {
+        self::$storedObjectRestoreDepth++;
+        try {
+            return $operation();
+        } finally {
+            self::$storedObjectRestoreDepth--;
+        }
+    }
+
+    /**
      * Runs $operation with $timezone as the hydration zone and restores the previous value afterwards, so nesting
      * and exceptions leave no zone behind.
      * @param DateTimeZone|null $timezone
