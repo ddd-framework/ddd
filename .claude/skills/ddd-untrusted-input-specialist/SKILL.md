@@ -521,8 +521,9 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   configuration of the environment (`UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_ENVIRONMENT_NAMES`,
   `UntrustedInputRuntimeCheckService::IMAGEMAGICK_PROBE_ENVIRONMENT_NAME_PATTERN`) and answers exactly one
   `ImageMagickProbeAnswer` record (`ImageMagickProbeAnswer::RECORD_PREFIX`, `ImageMagickProbeAnswer::fromChildOutput()`)
-  that names its ImageMagick version, imagick version and format list; a child with another runtime ("the CLI's
-  ImageMagick differs from this process's"), without imagick, without a PHP CLI binary, with no or a malformed
+  that names its ImageMagick version, imagick version and format list; a child with another ImageMagick or imagick
+  version ("the CLI's ImageMagick differs from this process's"; the format lists are not compared: `queryFormats()`
+  names the coder modules a process has loaded so far, a fresh process none), without imagick, without a PHP CLI binary, with no or a malformed
   record, a non-zero exit or past the budget is BROKEN, never SAFE. "Unable to set format" is refused only for a coder
   missing from the child's `Imagick::queryFormats()` (`ImageMagickProbeAnswer::$isFormatListed`;
   `UntrustedInputRuntimeCheckService::UNKNOWN_FORMAT_MESSAGE_PATTERN`), a listed one is BROKEN.

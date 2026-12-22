@@ -233,8 +233,9 @@ class UntrustedInputRuntimeCoderProbeTest extends TestCase
         $formatsService = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_THREW, 'not authorized')));
         $formatsService::$otherFormatsHash = hash('sha256', 'PNG');
         $formatsCheck = $formatsService->checkOneCoder('PS');
-        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $formatsCheck->status);
-        $this->assertStringContainsString('another list of formats', $formatsCheck->detail);
+        // another list of formats is no other runtime: the list names the modules a process loaded so far
+        $this->assertSame(UntrustedInputRuntimeCheck::STATUS_SAFE, $formatsCheck->status);
+        $formatsService::$otherFormatsHash = null;
 
         $missingCheck = $this->createServiceWithChildScript($this->buildChildScript($this->buildRecord(ImageMagickProbeAnswer::ANSWER_IMAGICK_MISSING)))->checkOneCoder('PS');
         $this->assertSame(UntrustedInputRuntimeCheck::STATUS_BROKEN, $missingCheck->status);

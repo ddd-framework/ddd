@@ -2,6 +2,17 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## 4.12.1 (2026-12-22)
+
+### Changed
+
+- fix(untrusted): `app:untrusted-input:check-runtime` no longer reports BROKEN ("the CLI's ImageMagick differs from this
+  process's: another list of formats") on a runtime whose ImageMagick is the same. `Imagick::queryFormats()` names the
+  coder modules a process has loaded so far (a fresh process: none), so the lists of the command and its probe child
+  differed by what each had read; since 4.7.4 this failed image builds that run the check (raster, time-limit and
+  lower-case probes). Only the ImageMagick and imagick versions are compared now
+  (`ImageMagickProbeAnswer::$formatsHash` stays in the record, informative only).
+
 ## 4.12.0 (2026-12-22)
 
 ### Changed

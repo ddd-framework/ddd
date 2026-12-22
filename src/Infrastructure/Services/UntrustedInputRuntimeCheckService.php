@@ -790,7 +790,7 @@ class UntrustedInputRuntimeCheckService extends Service
     /**
      * @param ImageMagickProbeAnswer $imageMagickProbeAnswer
      * @return string|null why the answer cannot stand for this process: the child's PHP has no imagick, or its
-     *     ImageMagick differs from this process's (version, extension, format list); null when they match
+     *     ImageMagick differs from this process's (version, extension); null when they match
      */
     protected function findProbeRuntimeProblem(ImageMagickProbeAnswer $imageMagickProbeAnswer): ?string
     {
@@ -806,9 +806,8 @@ class UntrustedInputRuntimeCheckService extends Service
         if ($imageMagickProbeAnswer->imagickExtensionVersion !== $thisImagickExtensionVersion) {
             $differences[] = "imagick {$imageMagickProbeAnswer->imagickExtensionVersion} vs {$thisImagickExtensionVersion}";
         }
-        if ($imageMagickProbeAnswer->formatsHash !== $this->findThisProcessFormatsHash()) {
-            $differences[] = 'another list of formats';
-        }
+        // no comparison of the format lists: `Imagick::queryFormats()` names the coder modules loaded so far in a
+        // process (a fresh one: none), so the lists of two processes of one runtime differ by what each has read
         if ($differences === []) {
             return null;
         }

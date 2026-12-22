@@ -70,7 +70,10 @@ class ImageMagickProbeAnswer extends ValueObject
     /** @var string `phpversion('imagick')` of the child */
     public string $imagickExtensionVersion = '';
 
-    /** @var string sha256 of the child's `Imagick::queryFormats()`, comma-joined */
+    /**
+     * @var string sha256 of the child's `Imagick::queryFormats()`, comma-joined: informative only, never compared
+     *     (the list names the coder modules a process has loaded so far, not its runtime)
+     */
     public string $formatsHash = '';
 
     /** @var bool Whether the probed coder is in the child's `Imagick::queryFormats()` */
