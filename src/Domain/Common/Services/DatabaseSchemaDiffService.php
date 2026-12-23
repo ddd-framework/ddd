@@ -1081,6 +1081,7 @@ class DatabaseSchemaDiffService
             $current->virtualColumns
         );
         $diff->indexDiffs = $this->diffIndexes($databaseModel, $targetIndexes, $current->indexes);
+        $this->addIndexRebuildsForRebuiltColumns($databaseModel, $diff, $targetIndexes, $current->indexes);
         $diff->foreignKeyDiffs = $this->diffForeignKeys(
             $databaseModel,
             $targetForeignKeys,
@@ -2209,43 +2210,126 @@ class DatabaseSchemaDiffService
         $diffs = new DBIndexDiffs();
 
         foreach ($target->getElements() as $t) {
-            $key = $t->matchKey;
-            if ($current->getByMatchKey($key) !== null) {
+            if ($current->getByMatchKey($t->matchKey) !== null) {
                 continue;
             }
-            $idx = $this->findTargetIndexByMatchKey($databaseModel, $key);
-            $diff = new DBIndexDiff();
-            $diff->matchKey = $key;
-            $diff->changeKind = DBIndexDiff::CHANGE_KIND_ADD;
-            $diff->targetIndex = $idx;
-            $diff->sql = $idx !== null ? $this->renderIndexAddSql($tableName, $idx) : '';
-            if ($idx === null && $t->definitionSql !== null) {
-                // PostgreSQL: the target index is identified by its definition in the scratch schema
-                $diff->targetDefinitionSql = $t->definitionSql;
-                $diff->sql = $t->definitionSql;
-            }
-            $tmp = $diff;
-            $diffs->add($tmp);
+            $diff = $this->buildIndexAddDiff($databaseModel, $t);
+            $diffs->add($diff);
         }
         foreach ($current->getElements() as $c) {
-            $key = $c->matchKey;
-            if ($target->getByMatchKey($key) !== null) {
+            if ($target->getByMatchKey($c->matchKey) !== null) {
                 continue;
             }
-            $diff = new DBIndexDiff();
-            $diff->matchKey = $key;
-            $diff->changeKind = DBIndexDiff::CHANGE_KIND_DROP;
-            $diff->currentIndexName = $c->indexName;
-            $diff->currentDefinition = $c;
-            $diff->sql = $this->renderIndexDropSql($tableName, (string)$c->indexName);
-            $tmp = $diff;
-            $diffs->add($tmp);
+            $diff = $this->buildIndexDropDiff($tableName, $c);
+            $diffs->add($diff);
         }
         // Indexes matched by key cannot differ in (indexType, indexColumns) — that is the key
         // itself. They only "differ" in things like distance metric / max neighbors for VECTOR
         // indexes, which are baked into the CREATE statement. Treat any such difference as
         // DROP + ADD via a MODIFY pseudo-diff (skipped here for v1; non-vector tables hit zero).
         return $diffs;
+    }
+
+    /** An index of the target that is created (phase 9). */
+    protected function buildIndexAddDiff(DatabaseModel $databaseModel, DBCanonicalIndex $targetCanonicalIndex): DBIndexDiff
+    {
+        $key = $targetCanonicalIndex->matchKey;
+        $targetIndex = $this->findTargetIndexByMatchKey($databaseModel, $key);
+        $diff = new DBIndexDiff();
+        $diff->matchKey = $key;
+        $diff->changeKind = DBIndexDiff::CHANGE_KIND_ADD;
+        $diff->targetIndex = $targetIndex;
+        $diff->sql = $targetIndex !== null ? $this->renderIndexAddSql($databaseModel->sqlTableName, $targetIndex) : '';
+        if ($targetIndex === null && $targetCanonicalIndex->definitionSql !== null) {
+            // PostgreSQL: the target index is identified by its definition in the scratch schema
+            $diff->targetDefinitionSql = $targetCanonicalIndex->definitionSql;
+            $diff->sql = $targetCanonicalIndex->definitionSql;
+        }
+        return $diff;
+    }
+
+    /** A live index that is dropped (phase 2). */
+    protected function buildIndexDropDiff(string $tableName, DBCanonicalIndex $currentCanonicalIndex): DBIndexDiff
+    {
+        $diff = new DBIndexDiff();
+        $diff->matchKey = $currentCanonicalIndex->matchKey;
+        $diff->changeKind = DBIndexDiff::CHANGE_KIND_DROP;
+        $diff->currentIndexName = $currentCanonicalIndex->indexName;
+        $diff->currentDefinition = $currentCanonicalIndex;
+        $diff->sql = $this->renderIndexDropSql($tableName, (string)$currentCanonicalIndex->indexName);
+        return $diff;
+    }
+
+    /**
+     * Columns the apply drops and adds again: a generated column whose expression or storage changed (no engine alters
+     * a generation expression in place) and a column rebuilt by a full reset (VECTOR dimensions).
+     *
+     * @return string[]
+     */
+    protected function getColumnNamesRebuiltByDropAndAdd(DBTableDiff $diff): array
+    {
+        $columnNames = [];
+        foreach ($diff->virtualColumnDiffs->getElements() as $virtualColumnDiff) {
+            if ($virtualColumnDiff->changeKind === DBVirtualColumnDiff::CHANGE_KIND_MODIFY) {
+                $columnNames[] = $virtualColumnDiff->columnName;
+            }
+        }
+        foreach ($diff->columnDiffs->getElements() as $columnDiff) {
+            if ($columnDiff->changeKind === DBColumnDiff::CHANGE_KIND_MODIFY && $columnDiff->requiresFullReset) {
+                $columnNames[] = $columnDiff->columnName;
+            }
+        }
+        return $columnNames;
+    }
+
+    /**
+     * Dropping a column takes its indexes with it: MariaDB drops a single-column index and shrinks a composite one to
+     * the remaining columns (a composite UNIQUE index then constrains fewer columns), PostgreSQL drops every index that
+     * uses the column. A column that is dropped and added again therefore needs its indexes re-created in the same
+     * apply, else they are missing until the next diff. Every live index that covers such a column and is also in the
+     * target gets a DROP (phase 2, before the column drop, so no engine shrinks it) and an ADD (phase 9, after the
+     * column is added again). Indexes only on one side already have their DROP or ADD.
+     */
+    protected function addIndexRebuildsForRebuiltColumns(
+        DatabaseModel $databaseModel,
+        DBTableDiff $diff,
+        DBCanonicalIndexes $target,
+        DBCanonicalIndexes $current
+    ): void {
+        $rebuiltColumnNames = $this->getColumnNamesRebuiltByDropAndAdd($diff);
+        if ($rebuiltColumnNames === []) {
+            return;
+        }
+        foreach ($current->getElements() as $currentCanonicalIndex) {
+            $targetCanonicalIndex = $target->getByMatchKey($currentCanonicalIndex->matchKey);
+            if ($targetCanonicalIndex === null || !$this->indexCoversOneOfColumns($currentCanonicalIndex, $rebuiltColumnNames)) {
+                continue;
+            }
+            $dropDiff = $this->buildIndexDropDiff($databaseModel->sqlTableName, $currentCanonicalIndex);
+            $diff->indexDiffs->add($dropDiff);
+            $addDiff = $this->buildIndexAddDiff($databaseModel, $targetCanonicalIndex);
+            $diff->indexDiffs->add($addDiff);
+        }
+    }
+
+    /**
+     * Whether the index uses one of the columns: as an index column, or (PostgreSQL) inside an index expression of its
+     * definition (`pg_get_indexdef()` quotes a mixed-case name).
+     *
+     * @param string[] $columnNames
+     */
+    protected function indexCoversOneOfColumns(DBCanonicalIndex $canonicalIndex, array $columnNames): bool
+    {
+        foreach ($columnNames as $columnName) {
+            if (in_array($columnName, $canonicalIndex->indexColumns, true)) {
+                return true;
+            }
+            if ($canonicalIndex->definitionSql !== null
+                && preg_match('/"' . preg_quote($columnName, '/') . '"|(?<![\w"])' . preg_quote($columnName, '/') . '(?![\w"])/', $canonicalIndex->definitionSql) === 1) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

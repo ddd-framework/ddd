@@ -243,6 +243,14 @@ The big risk in naive ordering: `DROP COLUMN` fails if an index still references
 | **11** | Data backfill (VECTOR zero-fill UPDATEs) — runs without triggers, after columns are in final shape. |
 | **12** | CREATE triggers — last so trigger bodies reference final-shape columns AND backfill UPDATEs don't fire them. |
 
+**Indexes of a rebuilt column.** A generated column whose expression or storage changed (a virtual-column MODIFY)
+and a column rebuilt by a full reset (VECTOR) are dropped and added again; dropping a column takes its indexes with it
+(PostgreSQL drops every index using it, MariaDB drops a single-column index and shrinks a composite one to the
+remaining columns). `addIndexRebuildsForRebuiltColumns()` therefore adds, for every live index that covers such a
+column and is also in the target (single or composite, unique or not; on PostgreSQL also a column inside an index
+expression), an index DROP (phase 2, before the column drop — no engine shrinks it) and an index ADD (phase 9, after
+the column is back). One apply converges; the table's severity is `MIXED` (column rebuild + re-created indexes).
+
 `DBTableDiff::sqlStatements` is the phase-ordered execution list. The per-aspect `sql` field on child diffs is **for frontend display only** — it's the conceptual operation (e.g. drop+add concatenated for a MODIFY), not the order of execution.
 
 ### SQL splitter

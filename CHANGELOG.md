@@ -2,6 +2,17 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Fixed
+
+- fix(schema-diff): a generated column whose expression or storage changed is dropped and added again by the apply;
+  dropping it took its indexes with it (PostgreSQL drops every index on the column, MariaDB drops a single-column one
+  and shrinks a composite one), and the same apply did not re-create them — a UNIQUE index on the column was missing
+  until the next diff. The diff now carries a DROP (before the column drop) and an ADD (after the column is added
+  again) for every index of the target on such a column, single or composite, unique or not; the same for a VECTOR
+  column rebuilt by a full reset. The table's severity is then `MIXED` instead of `DESTRUCTIVE`. Nothing to adopt.
+
 ## 4.13.0 (2026-12-22)
 
 ### Added

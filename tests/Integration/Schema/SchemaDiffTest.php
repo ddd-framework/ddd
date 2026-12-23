@@ -386,6 +386,63 @@ class SchemaDiffTest extends IntegrationTestCase
         $this->applyAndAssertConverged($tableDiffs);
     }
 
+    /**
+     * A STORED generated column inside two composite UNIQUE indexes, whose expression differs on the live side while
+     * the indexes are in place: the apply drops and adds the column, which drops (PostgreSQL) or shrinks (MariaDB) the
+     * indexes — the same apply re-creates them, the next diff is empty.
+     */
+    public function testTheIndexesOfARebuiltGeneratedColumnAreRecreatedInTheSameApply(): void
+    {
+        $connection = static::connection();
+        $tableName = 'StoredBaseChildren';
+        $generatedColumnName = 'virtualStoredBaseParentId';
+        if ($this->isPostgres()) {
+            $indexDefinitions = $connection->fetchFirstColumn(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = '$tableName' AND indexdef LIKE '%$generatedColumnName%'"
+            );
+            $columnType = (string)$connection->fetchOne(
+                "SELECT format_type(atttypid, atttypmod) FROM pg_attribute WHERE attrelid = '\"$tableName\"'::regclass AND attname = '$generatedColumnName'"
+            );
+            $connection->executeStatement("ALTER TABLE \"$tableName\" DROP COLUMN \"$generatedColumnName\"");
+            $connection->executeStatement(
+                "ALTER TABLE \"$tableName\" ADD COLUMN \"$generatedColumnName\" $columnType GENERATED ALWAYS AS (COALESCE(\"storedBaseParentId\", 1)) STORED"
+            );
+        } else {
+            $indexColumnsByName = [];
+            foreach ($connection->fetchAllAssociative(
+                "SELECT INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS index_columns FROM INFORMATION_SCHEMA.STATISTICS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$tableName' GROUP BY INDEX_NAME, NON_UNIQUE
+                 HAVING FIND_IN_SET('$generatedColumnName', index_columns) > 0"
+            ) as $indexRow) {
+                $indexColumnsByName[(string)$indexRow['INDEX_NAME']] = (string)$indexRow['index_columns'];
+                $connection->executeStatement("ALTER TABLE `$tableName` DROP INDEX `{$indexRow['INDEX_NAME']}`");
+            }
+            $connection->executeStatement("ALTER TABLE `$tableName` DROP COLUMN `$generatedColumnName`");
+            $connection->executeStatement(
+                "ALTER TABLE `$tableName` ADD COLUMN `$generatedColumnName` INT UNSIGNED AS (IFNULL(storedBaseParentId, 1)) STORED"
+            );
+            $indexDefinitions = [];
+            foreach ($indexColumnsByName as $indexName => $indexColumns) {
+                $indexDefinitions[] = "CREATE UNIQUE INDEX `$indexName` ON `$tableName` (`" . str_replace(',', '`,`', $indexColumns) . '`)';
+            }
+        }
+        $this->assertCount(2, $indexDefinitions);
+        foreach ($indexDefinitions as $indexDefinition) {
+            $connection->executeStatement($indexDefinition);
+        }
+
+        $tableDiffs = $this->fixtureDiffs($this->diffService());
+
+        $tableDiff = $this->diffOf($tableDiffs, $tableName);
+        $this->assertSame(['generationExpression'], $tableDiff->virtualColumnDiffs->first()->changedAttributes);
+        $this->assertStringContainsString('DROP INDEX', $tableDiff->sql);
+        $this->assertSame(2, substr_count($tableDiff->sql, 'CREATE UNIQUE INDEX'), $tableDiff->sql);
+        $this->applyAndAssertConverged($tableDiffs);
+        $this->assertSame(2, (int)$connection->fetchOne($this->isPostgres()
+            ? "SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND tablename = '$tableName' AND indexdef LIKE 'CREATE UNIQUE INDEX%$generatedColumnName%'"
+            : "SELECT COUNT(DISTINCT INDEX_NAME) FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$tableName' AND NON_UNIQUE = 0 AND COLUMN_NAME = '$generatedColumnName'"));
+    }
+
     public function testAMissingTriggerIsCreatedAgain(): void
     {
         static::connection()->executeStatement($this->isPostgres()
