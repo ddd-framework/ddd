@@ -685,6 +685,38 @@ DTO validation is handled automatically by the framework before the controller m
 / day, optional `policy`); the first rejecting limiter answers 429 with `Retry-After`. The framework ships no types:
 an application defines them in `config/app/Common/Quota.php`, so a limit change never touches a controller.
 
+**Redis quota failures.** `QuotaGuard` handles two kinds of `QuotaStoreFailureException`. A custom
+`QuotaConsumerInterface` can throw the same exceptions. Other exceptions propagate normally.
+
+| Failure | Effect |
+|---|---|
+| `QuotaStoreUnavailableException` (connection refused, no reply or Sentinel cannot find the master) | Allow the request for this store. Skip it for `QuotaGuard::UNAVAILABLE_STORE_SKIP_SECONDS` (10). Other groups still enforce their limits. |
+| `QuotaLimiterFailureException` (invalid counter, unreadable state or rejected command) | Allow this limiter only. Keep the other limiters in the same store active. |
+
+- `IssuesLogService` logs at ERROR with `quotaType`, `quotaLimiterId`, `quotaCacheGroup`, `quotaStore` and
+  `quotaFailureScope`. The guard limits reports to one per `QuotaGuard::FAILURE_LOG_INTERVAL_SECONDS` (60)
+  per store for outages or per limiter for bad entries. It uses dedicated APCu entries. Without APCu the skip
+  lasts only within the guard, and the log deadline uses a nonblocking file lock in the kernel cache directory.
+  Logging is best effort if local storage fails.
+- Markers include the application, group and resolved backend (`QuotaRedisCache::getStoreFingerprintOf()`).
+  Replacing a failed backend with a different endpoint, namespace or cache class bypasses the old cooldown.
+- `QuotaRedisCache::createForResolvedCache()` selects only the built-in Redis and Sentinel classes. Each consumer
+  opens its own connection lazily (`QuotaRedisCache`, `QuotaRedisSentinelCache`, `QuotaRedisCacheTrait`). It discards
+  the connection after a transport or command error and on a change of resolved instance or database scope.
+  `SymfonyRateLimiterQuotaConsumer` honors storage supplied through `$storagePerCacheGroup`. Application
+  subclasses, installed test doubles, chains and non-Redis stores retain their original adapters. A plain Redis
+  group using Relay without phpredis retains its original adapter as well.
+- `QuotaStoreTimeouts` reads `Common.Quota.connectTimeoutSeconds` and `Common.Quota.readTimeoutSeconds`.
+  Each defaults to 2.0 seconds for an absent, invalid, nonpositive or nonfinite value. Each timeout applies
+  to one operation. Sentinel discovery may contact several hosts. The quota client disables Sentinel command
+  retries. Injected lock stores have independent timeouts.
+- `QuotaRedisAdapter` checks replies. `QuotaRateLimiterStorage` keeps Symfony's keys, value format and expiry.
+  A failed read cannot replace the stored state. Redis MGET returns a miss for a key of another native type
+  (e.g. a list), so the next write replaces it as before.
+- The APCu sync consumer claims pending counts atomically through `QuotaApcCache`. Concurrent increments stay
+  pending. The consumer restores the claimed count only after a definite failure before dispatch. A lost
+  reply may therefore cause an undercount during the outage.
+
 The 429 is Symfony's `TooManyRequestsHttpException`, which the framework's `ExceptionListener` does not convert (it
 converts DDD exceptions only): without more it becomes Symfony's HTML error page. `TooManyRequestsJsonResponseListener`
 (since 3.49.0) answers it as `{"error": "<message>"}` and keeps `Retry-After`, only on the path prefixes of
