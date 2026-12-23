@@ -250,6 +250,11 @@ remaining columns). `addIndexRebuildsForRebuiltColumns()` therefore adds, for ev
 column and is also in the target (single or composite, unique or not; on PostgreSQL also a column inside an index
 expression), an index DROP (phase 2, before the column drop — no engine shrinks it) and an index ADD (phase 9, after
 the column is back). One apply converges; the table's severity is `MIXED` (column rebuild + re-created indexes).
+The ADD uses the TARGET definition (the entity's `DatabaseIndex`, on PostgreSQL the scratch-schema definition), not
+the live one. A re-created UNIQUE index can fail when the new expression yields duplicates: PostgreSQL rolls the whole
+apply back; MariaDB stops at the index ADD with the driver's duplicate-key error, the column already rebuilt and the
+index missing — the next diff shows the index ADD again. Before applying a changed expression under a UNIQUE index,
+check the new values for duplicates (Pre-Apply Checklist, step 3).
 
 `DBTableDiff::sqlStatements` is the phase-ordered execution list. The per-aspect `sql` field on child diffs is **for frontend display only** — it's the conceptual operation (e.g. drop+add concatenated for a MODIFY), not the order of execution.
 
@@ -298,7 +303,8 @@ MariaDB cannot ALTER a VECTOR column's dimensionality in place — storage is di
 1. `DBColumnDiff::$requiresFullReset = true`.
 2. `resetSql = "UPDATE \`t\` SET \`c\` = VEC_FromText('[0,0,…,0]')"` with N target dimensions.
 3. Phase assembler routes through Phase 4 (DROP) → Phase 7 (ADD) → Phase 11 (zero-fill backfill).
-4. Severity always `DESTRUCTIVE` (data replaced).
+4. Severity `DESTRUCTIVE` (data replaced); `MIXED` when an index on the column is re-created in the same apply (see
+   "Indexes of a rebuilt column").
 
 Also applied to **fresh ADD** of VECTOR columns so search code never encounters NULL embeddings on existing rows.
 
