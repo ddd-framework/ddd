@@ -341,7 +341,7 @@ class QuotaRedisAdapter extends RedisAdapter {
 
     /**
      * The quota failure a client exception stands for: an error reply concerns the limiter, a broken connection or a
-     * timeout the whole store. null for any other exception (a programming or configuration error).
+     * timeout the connection. null for any other exception (a programming or configuration error).
      *
      * @param Throwable $driverFailure The exception the client threw
      * @param string $operation One of the `QuotaStoreFailureException::OPERATION_*` constants
@@ -352,7 +352,7 @@ class QuotaRedisAdapter extends RedisAdapter {
         string $operation,
     ): ?QuotaStoreFailureException {
         $driverFailureClass = QuotaStoreFailureException::getShortClassName($driverFailure);
-        if ($driverFailure instanceof ServerException) {
+        if ($driverFailure instanceof ServerException || $this->isPhpRedisErrorReply($driverFailure)) {
             return new QuotaLimiterFailureException(
                 $this->quotaCacheGroup,
                 $operation,
@@ -369,6 +369,20 @@ class QuotaRedisAdapter extends RedisAdapter {
             );
         }
         return null;
+    }
+
+    /**
+     * Whether phpredis threw for an error reply. It answers some error replies (ERR, WRONGTYPE) with false and throws
+     * others (NOPERM, OOM, READONLY, LOADING) as the {@see RedisException} it also throws for a broken connection; only
+     * an error reply leaves the server's text as the client's last error.
+     */
+    protected function isPhpRedisErrorReply(Throwable $driverFailure): bool {
+        if (!$driverFailure instanceof RedisException || !$this->quotaRedisClient instanceof Redis) {
+            return false;
+        }
+        $isErrorReply = is_string($this->quotaRedisClient->getLastError());
+        $this->quotaRedisClient->clearLastError();
+        return $isErrorReply;
     }
 
     /** An error reply (phpredis: false, Predis: an error response) or a reply of the wrong shape */

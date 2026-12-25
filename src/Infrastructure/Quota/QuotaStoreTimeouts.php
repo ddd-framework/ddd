@@ -12,7 +12,8 @@ use DDD\Infrastructure\Libs\Config;
  * forever") becomes {@see self::DEFAULT_TIMEOUT_SECONDS}.
  *
  * One limit bounds one step (opening a connection, one reply), not a whole request: a Sentinel group asks its
- * Sentinels one after another, so its discovery may take one connect and one read timeout per Sentinel.
+ * Sentinels one after another, so its discovery may take one connect and one read timeout per Sentinel. In a long-lived
+ * process an attempt on a connection used before may wait for it and then for a new one.
  */
 readonly class QuotaStoreTimeouts {
     public const float DEFAULT_TIMEOUT_SECONDS = 2.0;

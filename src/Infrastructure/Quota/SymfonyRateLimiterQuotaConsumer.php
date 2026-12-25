@@ -28,6 +28,11 @@ use WeakReference;
  * its connection unusable ({@see QuotaStoreFailureException::requiresNewConnection()}); a storage a subclass put there
  * itself is used as it is. A `LockFactory` may be injected for atomic concurrent consumption; without it the limiter is
  * best-effort (acceptable for abuse guards). The lock store has its own timeouts, outside the quota's.
+ *
+ * A connection used by an earlier attempt may have been closed meanwhile (a long-lived process: Redis restarted, its
+ * idle `timeout`). When reading the state fails on it, nothing was written yet: the attempt runs once more on a new
+ * connection, whose failure is the store's. A write without a reply is not repeated, it may have been applied; the
+ * store then counts as unavailable, because it had answered the read a moment before.
  */
 class SymfonyRateLimiterQuotaConsumer implements QuotaConsumerInterface
 {
@@ -54,7 +59,32 @@ class SymfonyRateLimiterQuotaConsumer implements QuotaConsumerInterface
      */
     public function consume(QuotaLimiterSpec $limiterSpec, string $key): QuotaConsumeResult
     {
-        $storage = $this->storageForCacheGroup($limiterSpec->cacheGroup);
+        $cacheGroup = $limiterSpec->cacheGroup;
+        $usedStorage = $this->storagePerCacheGroup[$cacheGroup] ?? null;
+        $storage = $this->storageForCacheGroup($cacheGroup);
+        try {
+            return $this->consumeFromStorage($storage, $limiterSpec, $key);
+        } catch (QuotaStoreUnavailableException $quotaStoreFailure) {
+            $isRepeatable = $storage === $usedStorage
+                && $quotaStoreFailure->operation === QuotaStoreFailureException::OPERATION_READ_STATE
+                && !isset($this->storagePerCacheGroup[$cacheGroup]); // a storage a subclass supplied is not replaced
+            if (!$isRepeatable) {
+                throw $quotaStoreFailure;
+            }
+        }
+        return $this->consumeFromStorage($this->storageForCacheGroup($cacheGroup), $limiterSpec, $key);
+    }
+
+    /**
+     * One attempt on $storage, which is forgotten when its connection cannot be used again.
+     *
+     * @throws QuotaStoreFailureException When the quota's own Redis connection could not count the attempt
+     */
+    protected function consumeFromStorage(
+        CacheStorage $storage,
+        QuotaLimiterSpec $limiterSpec,
+        string $key,
+    ): QuotaConsumeResult {
         $factory = new RateLimiterFactory(
             [
                 'id' => $limiterSpec->id,

@@ -31,7 +31,9 @@ use WeakMap;
  * A cluster store that resolves to exactly the built-in Redis or RedisSentinel cache is used through the quota's own
  * connection ({@see QuotaRedisCache}: finite timeouts, failures thrown as {@see QuotaStoreFailureException}, same
  * counter key and expiry), one per resolved instance; a store that did not answer or refused the command gets a new
- * connection on its next use.
+ * connection on its next use. A connection used by an earlier push may have been closed meanwhile (a long-lived
+ * process: Redis restarted, its idle `timeout`): it is checked with a step of 0 before the push (one more round trip)
+ * and replaced when it does not answer, so a closed connection costs no attempt.
  *
  * Concurrency: with the built-in APCu cache a reconcile claims the local delta atomically ({@see QuotaApcCache}), so two
  * processes of one node never push the same attempts twice, and attempts counted meanwhile stay pending. A failed push
@@ -66,7 +68,7 @@ class ApcRedisSyncingQuotaConsumer implements QuotaConsumerInterface
         $localCache = $this->localCache();
         if (!$localCache->canCount()) {
             // APCu off in this process (apc.enable_cli=0 on the CLI): no local counter, count on the cluster store
-            // directly — exact, one round trip per attempt
+            // directly — exact, one round trip per attempt (two on a connection used before)
             $newGlobal = $this->incrementGlobalCounter(
                 $this->globalCache($limiterSpec->cacheGroup),
                 $limiterSpec->cacheGroup,
@@ -92,7 +94,7 @@ class ApcRedisSyncingQuotaConsumer implements QuotaConsumerInterface
         $reconcileNear = $estimate >= (int)ceil($limiterSpec->limit * self::SYNC_NEAR_RATIO);
 
         if ($reconcileDue || $reconcileNear) {
-            // One round-trip: push this node's delta AND read back the fresh cluster total.
+            // One step: push this node's delta AND read back the fresh cluster total.
             $newGlobal = $this->pushLocalCount($localCache, $localKey, $limiterSpec->cacheGroup, $globalCounterKey, $ttl);
             if ($newGlobal !== null) {
                 $localCache->set($snapshotKey, $newGlobal, $ttl);
@@ -151,6 +153,9 @@ class ApcRedisSyncingQuotaConsumer implements QuotaConsumerInterface
      * One counter step on the cluster store: through the quota's own connection when $globalCache is exactly the
      * built-in Redis or RedisSentinel cache, else on $globalCache itself.
      *
+     * A connection used before may have been closed meanwhile. A step of 0 finds out: it may run again on a new
+     * connection, an increment without a reply may not. A new connection that fails too is the store's failure.
+     *
      * @throws QuotaStoreFailureException When the quota's own Redis connection could not count the attempts
      */
     protected function incrementGlobalCounter(
@@ -165,6 +170,25 @@ class ApcRedisSyncingQuotaConsumer implements QuotaConsumerInterface
             $this->quotaCachesByGlobalCache = new WeakMap();
             $this->quotaConnectionScope = $scope;
         }
+        if (isset($this->quotaCachesByGlobalCache[$globalCache])) {
+            try {
+                $currentTotal = $this->incrementOnQuotaConnection($globalCache, $globalCounterKey, 0, $ttl);
+                if ($by === 0) {
+                    return $currentTotal;
+                }
+            } catch (QuotaStoreUnavailableException) {
+                // closed: forgotten by now, replaced below
+            } catch (QuotaLimiterFailureException $refusedCheck) {
+                // refused before the attempts were sent: they stay pending
+                throw new QuotaLimiterFailureException(
+                    $refusedCheck->cacheGroup,
+                    $refusedCheck->operation,
+                    $refusedCheck->failureReason,
+                    $refusedCheck->driverFailureClass,
+                    false
+                );
+            }
+        }
         if (!isset($this->quotaCachesByGlobalCache[$globalCache])) {
             $quotaRedisCache = QuotaRedisCache::createForResolvedCache($globalCache, $cacheGroup);
             if ($quotaRedisCache === null) {
@@ -172,6 +196,20 @@ class ApcRedisSyncingQuotaConsumer implements QuotaConsumerInterface
             }
             $this->quotaCachesByGlobalCache[$globalCache] = $quotaRedisCache;
         }
+        return $this->incrementOnQuotaConnection($globalCache, $globalCounterKey, $by, $ttl);
+    }
+
+    /**
+     * One counter step on the quota's connection for $globalCache, which is forgotten when it cannot be used again.
+     *
+     * @throws QuotaStoreFailureException When the connection could not count the attempts
+     */
+    protected function incrementOnQuotaConnection(
+        Cache $globalCache,
+        string $globalCounterKey,
+        int $by,
+        int $ttl,
+    ): int {
         try {
             return $this->quotaCachesByGlobalCache[$globalCache]->increment($globalCounterKey, $by, $ttl);
         } catch (QuotaStoreFailureException $quotaStoreFailure) {

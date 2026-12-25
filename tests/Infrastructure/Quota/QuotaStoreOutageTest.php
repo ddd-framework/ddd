@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace DDD\Tests\Infrastructure\Quota;
 
+use DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory;
 use DDD\Infrastructure\Cache\Apc;
 use DDD\Infrastructure\Cache\Cache;
 use DDD\Infrastructure\Cache\Redis;
@@ -17,6 +18,7 @@ use DDD\Infrastructure\Quota\QuotaKeyResolver;
 use DDD\Infrastructure\Quota\QuotaKeyStrategy;
 use DDD\Infrastructure\Quota\QuotaLimiterFailureException;
 use DDD\Infrastructure\Quota\QuotaLimiterSpec;
+use DDD\Infrastructure\Quota\QuotaRateLimiterStorage;
 use DDD\Infrastructure\Quota\QuotaRegistry;
 use DDD\Infrastructure\Quota\QuotaStoreTimeouts;
 use DDD\Infrastructure\Quota\QuotaStoreUnavailableException;
@@ -31,9 +33,12 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Controller\ControllerResolver;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 use Symfony\Component\HttpKernel\HttpKernel;
+use Symfony\Component\RateLimiter\Storage\CacheStorage;
 use LogicException;
 use RuntimeException;
 use TestContainer;
+use WeakMap;
+use WeakReference;
 
 /** Run once with ext-redis loaded and once without it, so each client uses the real built-in cache. */
 class QuotaStoreOutageTest extends QuotaStoreTestCase {
@@ -274,20 +279,63 @@ class QuotaStoreOutageTest extends QuotaStoreTestCase {
         $this->createGuard($consumer)->check($this->quotaType, $this->context);
     }
 
-    /** @return resource|null A listening socket that never replies, or null for a closed port. */
-    protected function installLoopbackStore(bool $silent, string $backend = Redis::class): mixed {
-        $listener = stream_socket_server('tcp://127.0.0.1:0');
-        self::assertIsResource($listener);
-        $address = stream_socket_get_name($listener, false);
-        $config = ['password' => 'test-password', 'namespace' => $this->group];
-        $port = (int) substr($address, strrpos($address, ':') + 1);
-        $this->installCache($backend === Redis::class
-            ? new Redis($config + ['host' => '127.0.0.1', 'port' => $port])
-            : new RedisSentinel($config + ['sentinels' => [$address]]));
-        if ($silent) {
-            return $listener;
+    /** @return string[][] */
+    public static function failedOperations(): array {
+        return [
+            'read, then no new connection opens' => [QuotaStoreUnavailableException::OPERATION_READ_STATE],
+            'write, which may have been applied' => [QuotaStoreUnavailableException::OPERATION_WRITE_STATE],
+        ];
+    }
+
+    /** @dataProvider failedOperations */
+    #[DataProvider('failedOperations')]
+    public function testAUsedConnectionThatBreaksIsAnOutageUnlessANewOneAnswers(string $failedOperation): void {
+        $this->installLoopbackStore(false);
+        $failure = new QuotaStoreUnavailableException(
+            $this->group,
+            $failedOperation,
+            QuotaStoreUnavailableException::REASON_NO_REPLY
+        );
+        $isRead = $failedOperation === QuotaStoreUnavailableException::OPERATION_READ_STATE;
+        $usedStorage = $this->createMock(QuotaRateLimiterStorage::class);
+        $fetch = $usedStorage->expects(self::once())->method('fetch');
+        $isRead ? $fetch->willThrowException($failure) : $fetch->willReturn(null);
+        $usedStorage->expects($isRead ? self::never() : self::once())->method('save')->willThrowException($failure);
+        $consumer = new class extends SymfonyRateLimiterQuotaConsumer {
+            public function installUsedStorage(string $group, CacheStorage $storage): void {
+                $this->quotaConnectionScope = EntityManagerFactory::getActiveScopeKey();
+                $this->resolvedCacheReferenceByBuiltStorage = new WeakMap();
+                $this->resolvedCacheReferenceByBuiltStorage[$storage] = WeakReference::create(Cache::instance($group));
+                $this->storagePerCacheGroup[$group] = $storage;
+            }
+        };
+        $consumer->installUsedStorage($this->group, $usedStorage);
+        try {
+            $consumer->consume(new QuotaLimiterSpec('used', 1, '1 day', 86400, cacheGroup: $this->group), 'subject');
+            self::fail('The store does not answer on any connection.');
+        } catch (QuotaStoreUnavailableException $reportedFailure) {
+            // a repeated write could count the attempt twice; a repeated read reports the new connection's failure
+            $isRead
+                ? self::assertSame(QuotaStoreUnavailableException::REASON_CONNECTION_FAILED, $reportedFailure->failureReason)
+                : self::assertSame($failure, $reportedFailure);
         }
-        fclose($listener);
-        return null;
+    }
+
+    public function testAStorageASubclassSuppliedIsAskedOnlyOnce(): void {
+        $failure = new QuotaStoreUnavailableException(
+            $this->group,
+            QuotaStoreUnavailableException::OPERATION_READ_STATE,
+            QuotaStoreUnavailableException::REASON_NO_REPLY
+        );
+        $suppliedStorage = $this->createMock(QuotaRateLimiterStorage::class);
+        $suppliedStorage->expects(self::once())->method('fetch')->willThrowException($failure);
+        $consumer = new class ($this->group, $suppliedStorage) extends SymfonyRateLimiterQuotaConsumer {
+            public function __construct(string $group, CacheStorage $suppliedStorage) {
+                parent::__construct();
+                $this->storagePerCacheGroup[$group] = $suppliedStorage;
+            }
+        };
+        $this->expectExceptionObject($failure);
+        $consumer->consume(new QuotaLimiterSpec('supplied', 1, '1 day', 86400, cacheGroup: $this->group), 'subject');
     }
 }

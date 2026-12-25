@@ -9,7 +9,8 @@ Notes on what applications must do after an upgrade. Every release is described 
 - A quota using the built-in Redis or Redis Sentinel store now fails open during an outage. Other cache groups
   still enforce their limits. An invalid counter or undecodable state affects only that limiter. The issues log
   records these failures at ERROR with rate limiting. The APCu sync consumer avoids replaying an increment when
-  its reply is lost. This can undercount attempts during an outage.
+  its reply is lost. This can undercount attempts during an outage. A kept connection that Redis closed (a restart,
+  its idle timeout) is replaced and does not count as an outage.
 - Quota connections use `Common.Quota.connectTimeoutSeconds` and `Common.Quota.readTimeoutSeconds` (two seconds
   each by default). Existing limiter keys, state formats, shared cache timeouts and `Cache::increment()` are
   unchanged. No application configuration change is required.

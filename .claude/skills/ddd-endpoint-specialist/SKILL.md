@@ -706,13 +706,20 @@ an application defines them in `config/app/Common/Quota.php`, so a limit change 
   `SymfonyRateLimiterQuotaConsumer` honors storage supplied through `$storagePerCacheGroup`. Application
   subclasses, installed test doubles, chains and non-Redis stores retain their original adapters. A plain Redis
   group using Relay without phpredis retains its original adapter as well.
+- Redis may close a kept connection of a long-lived process (FrankenPHP worker mode). That is no outage. The first
+  command on a connection used before is one that may run twice: the standard consumer reads the state, the sync
+  consumer sends an increment of 0 (one more round trip per push). If it gets no reply, the consumer opens a new
+  connection, and a failure there is the outage. A write or increment without a reply is never sent again and counts
+  as an outage. When Redis hangs, such an attempt waits for both connections.
 - `QuotaStoreTimeouts` reads `Common.Quota.connectTimeoutSeconds` and `Common.Quota.readTimeoutSeconds`.
   Each defaults to 2.0 seconds for an absent, invalid, nonpositive or nonfinite value. Each timeout applies
   to one operation. Sentinel discovery may contact several hosts. The quota client disables Sentinel command
   retries. Injected lock stores have independent timeouts.
-- `QuotaRedisAdapter` checks replies. `QuotaRateLimiterStorage` keeps Symfony's keys, value format and expiry.
-  A failed read cannot replace the stored state. Redis MGET returns a miss for a key of another native type
-  (e.g. a list), so the next write replaces it as before.
+- `QuotaRedisAdapter` checks replies. phpredis throws `RedisException` for a refused command (NOPERM, OOM, READONLY,
+  LOADING) as well as for a broken connection; the adapter tells them apart by the client's last error.
+  `QuotaRateLimiterStorage` keeps Symfony's keys, value format and expiry. A failed read cannot replace the stored
+  state. Redis MGET returns a miss for a key of another native type (e.g. a list), so the next write replaces it as
+  before.
 - The APCu sync consumer claims pending counts atomically through `QuotaApcCache`. Concurrent increments stay
   pending. The consumer restores the claimed count only after a definite failure before dispatch. A lost
   reply may therefore cause an undercount during the outage.

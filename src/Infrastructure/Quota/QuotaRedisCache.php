@@ -14,8 +14,8 @@ use Symfony\Component\Cache\Exception\InvalidArgumentException as CacheInvalidAr
 /**
  * The quota's own connection to a built-in `redis` cache group ({@see QuotaRedisCacheTrait}). phpredis when the
  * extension is loaded, else Predis (a process with only the Relay extension keeps the group's own connection). A
- * broken phpredis connection is not reconnected: the store counts as unavailable and the next attempt after the skip
- * builds a new client.
+ * broken phpredis connection is not reconnected by the client: the consumers replace it, and they alone decide which
+ * command may run again.
  *
  * Never installed as a cache group instance: {@see self::createForResolvedCache()} builds one per resolved instance.
  */

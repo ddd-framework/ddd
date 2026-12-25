@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace DDD\Tests\Infrastructure\Quota;
 
 use DDD\Infrastructure\Cache\Cache;
+use DDD\Infrastructure\Cache\Redis;
+use DDD\Infrastructure\Cache\RedisSentinel;
 use DDD\Infrastructure\Libs\Config;
 use DDD\Infrastructure\Quota\ApcRedisSyncingQuotaConsumer;
 use DDD\Infrastructure\Quota\QuotaConsumerInterface;
@@ -114,5 +116,22 @@ abstract class QuotaStoreTestCase extends TestCase {
                 new ApcRedisSyncingQuotaConsumer()
             ),
         );
+    }
+
+    /** @return resource|null A listening socket that never replies, or null for a closed port. */
+    protected function installLoopbackStore(bool $silent, string $backend = Redis::class): mixed {
+        $listener = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($listener);
+        $address = stream_socket_get_name($listener, false);
+        $config = ['password' => 'test-password', 'namespace' => $this->group];
+        $port = (int) substr($address, strrpos($address, ':') + 1);
+        $this->installCache($backend === Redis::class
+            ? new Redis($config + ['host' => '127.0.0.1', 'port' => $port])
+            : new RedisSentinel($config + ['sentinels' => [$address]]));
+        if ($silent) {
+            return $listener;
+        }
+        fclose($listener);
+        return null;
     }
 }

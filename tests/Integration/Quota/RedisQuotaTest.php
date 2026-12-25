@@ -40,6 +40,21 @@ class RedisQuotaTest extends QuotaStoreTestCase {
         $this->installCache($this->createRedisCache($this->group));
     }
 
+    protected function tearDown(): void {
+        if (isset($this->redisClient)) {
+            $this->redisClient->executeRaw(['ACL', 'DELUSER', $this->group]);
+        }
+        parent::tearDown();
+    }
+
+    /** Connects the quota as a Redis user of this test only: its connections can be closed, its commands refused. */
+    protected function installCacheOfOwnRedisUser(): void {
+        $this->redisClient->executeRaw(['ACL', 'SETUSER', $this->group, 'on', '>quota', '~*', '+@all']);
+        $this->installCache(new Redis(
+            ['namespace' => $this->group, 'password' => $this->group . ':quota'] + RedisCacheCounterAndLockTest::redisConfig()
+        ));
+    }
+
     protected function createRedisCache(string $namespace): Redis {
         return new Redis(['namespace' => $namespace] + RedisCacheCounterAndLockTest::redisConfig());
     }
@@ -168,5 +183,71 @@ class RedisQuotaTest extends QuotaStoreTestCase {
         } finally {
             EntityManagerFactory::setActiveScope($originalScope, $originalGeneration);
         }
+    }
+
+    /** @return string[][] */
+    public static function limiterStores(): array {
+        return ['standard' => [QuotaLimiterSpec::STORE_RATE_LIMITER], 'sync' => [QuotaLimiterSpec::STORE_APC_REDIS_SYNC]];
+    }
+
+    /**
+     * A long-lived process keeps its connection; Redis closes it (a restart, its idle timeout) and is reachable again.
+     *
+     * @dataProvider limiterStores
+     */
+    #[DataProvider('limiterStores')]
+    public function testAClosedConnectionIsReplacedWithoutPausingTheLimit(string $store): void {
+        $this->installCacheOfOwnRedisUser();
+        $this->configureLimiter($this->quotaType, $store);
+        $guard = $this->createGuard();
+        self::assertNull($guard->check($this->quotaType, $this->context));
+        self::assertNotNull($guard->check($this->quotaType, $this->context));
+
+        $closedConnections = $this->redisClient->executeRaw(['CLIENT', 'KILL', 'USER', $this->group]);
+        self::assertSame(1, $closedConnections);
+        self::assertNotNull($guard->check($this->quotaType, $this->context), 'The used up limit holds.');
+        if ($store === QuotaLimiterSpec::STORE_APC_REDIS_SYNC) {
+            $counterKeys = $this->redisClient->keys('ddd.ctr.' . $this->group . '.qsync:*:global');
+            self::assertSame(3, array_sum($this->redisClient->mget($counterKeys)), 'Every attempt is counted once.');
+        }
+        self::assertNotNull($this->createGuard()->check($this->quotaType, $this->context), 'No other guard skips.');
+        self::assertSame(0, $this->errorCount);
+    }
+
+    /**
+     * A rarely used process finds its connection closed on every attempt: each one must still count.
+     *
+     * @dataProvider limiterStores
+     */
+    #[DataProvider('limiterStores')]
+    public function testAttemptsCountWhenTheConnectionIsClosedBeforeEachOfThem(string $store): void {
+        $this->installCacheOfOwnRedisUser();
+        $this->configureLimiter($this->quotaType, $store, 3);
+        $guard = $this->createGuard();
+        $verdicts = [];
+        for ($attempt = 0; $attempt < 5; ++$attempt) {
+            $verdicts[] = $guard->check($this->quotaType, $this->context) === null;
+            $this->redisClient->executeRaw(['CLIENT', 'KILL', 'USER', $this->group]);
+        }
+        self::assertSame([true, true, true, false, false], $verdicts);
+        self::assertSame(0, $this->errorCount);
+    }
+
+    /** NOPERM: phpredis throws it with the exception class of a broken connection. */
+    public function testARefusedCommandDisablesOnlyItsOwnLimiter(): void {
+        $this->installCacheOfOwnRedisUser();
+        $refusedType = 'refused_' . $this->group;
+        $this->configureLimiter($refusedType, QuotaLimiterSpec::STORE_APC_REDIS_SYNC);
+        $guard = $this->createGuard();
+        self::assertNull($guard->check($this->quotaType, $this->context));
+        self::assertNotNull($guard->check($this->quotaType, $this->context));
+
+        $this->redisClient->executeRaw(['ACL', 'SETUSER', $this->group, '-@scripting']);
+        self::assertNull($guard->check($refusedType, $this->context));
+        self::assertNotNull($guard->check($this->quotaType, $this->context));
+        self::assertNotNull($this->createGuard()->check($this->quotaType, $this->context));
+        self::assertSame(1, $this->errorCount);
+        self::assertStringContainsString('"quotaFailureScope":"limiter"', $this->diagnostic);
+        self::assertStringContainsString('error reply', $this->diagnostic);
     }
 }
