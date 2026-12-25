@@ -17,6 +17,11 @@ use DDD\Infrastructure\Quota\QuotaLimiterSpec;
  *                    A group may override it per group below. `redis` = cluster-wide; `apc` = faster per-node.
  *   'sharedGroups' — limiter groups appended to EVERY type (cross-cutting layers, e.g. a per-IP flood guard).
  *   'types'        — per quota type: a list of limiter groups. The FIRST rejecting limiter denies the request.
+ *   'connectTimeoutSeconds', 'readTimeoutSeconds'
+ *                  — the time limits of the quota's own connection to a built-in `redis` or `redisSentinel` cache
+ *                    group (default 2.0 each; a missing, zero, negative or infinite value is the default). The cache
+ *                    groups keep their own connections and timeouts. A store that does not answer in time lets the
+ *                    request pass (fail open), is skipped for 10 seconds and is logged at most once a minute.
  *
  * Each group:
  *   'keyBy'      — a {@see QuotaKeyStrategy} constant (what the count is keyed on).
@@ -40,4 +45,6 @@ return [
     'cacheGroup' => Cache::CACHE_GROUP_REDIS,
     'sharedGroups' => [],
     'types' => [],
+    'connectTimeoutSeconds' => 2.0,
+    'readTimeoutSeconds' => 2.0,
 ];
