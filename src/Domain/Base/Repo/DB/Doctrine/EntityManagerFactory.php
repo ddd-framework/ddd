@@ -916,7 +916,9 @@ class EntityManagerFactory
         $proxyDir = DDDService::instance()->getCacheDir(false) . '/doctrine/orm/Proxies';
         if (!is_dir($proxyDir)) {
             // Attempt to create the directory with recursive flag set to true
-            if (!mkdir($proxyDir, 0775, true)) {
+            // another process starting at the same moment may create it between the check and the mkdir: only a
+            // directory still missing after the attempt is a failure
+            if (!@mkdir($proxyDir, 0775, true) && !is_dir($proxyDir)) {
                 throw new RuntimeException(sprintf('Could not create proxy directory "%s".', $proxyDir));
             }
         }
