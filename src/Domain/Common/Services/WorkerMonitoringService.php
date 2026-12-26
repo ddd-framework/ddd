@@ -257,7 +257,10 @@ class WorkerMonitoringService extends Service
             };
             if ($errorThrowable !== null) {
                 $workerMessageRun->errorClass = $this->shorten($errorThrowable::class, self::CLASS_NAME_MAX_LENGTH);
-                $workerMessageRun->errorMessage = $this->shorten($errorThrowable->getMessage(), self::ERROR_MESSAGE_MAX_LENGTH);
+                // a throwable of private content keeps its class and place only ({@see IssuesLogService::describeThrowableForRecord()})
+                /** @var IssuesLogService $issuesLogService */
+                $issuesLogService = DDDService::instance()->getService(IssuesLogService::class);
+                $workerMessageRun->errorMessage = $this->shorten($issuesLogService->describeThrowableForRecord($errorThrowable), self::ERROR_MESSAGE_MAX_LENGTH);
                 $workerMessageRun->issueGroupHash = $this->getIssueGroupHash($errorThrowable);
             }
             $this->currentCaughtThrowable = null;

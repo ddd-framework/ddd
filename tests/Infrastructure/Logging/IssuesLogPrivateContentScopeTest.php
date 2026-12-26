@@ -128,6 +128,26 @@ class IssuesLogPrivateContentScopeTest extends TestCase
         $this->assertArrayNotHasKey('lastQuery', $record->context);
     }
 
+    public function testAThrowableLeavingPrivateWorkIsLoggedWithoutTextAfterTheScope(): void
+    {
+        $escapedThrowable = null;
+        try {
+            $this->issuesLogService->runInPrivateContentScope(function (): void {
+                throw new RuntimeException('failed on ' . self::PRIVATE_MARKER);
+            });
+        } catch (RuntimeException $runtimeException) {
+            $escapedThrowable = $runtimeException;
+        }
+
+        $this->assertFalse($this->issuesLogService->isPrivateContentScopeOpen());
+        $this->assertTrue(IssuesLogService::isPrivateContentThrowable($escapedThrowable));
+        $this->issuesLogService->logThrowable($escapedThrowable);
+        $record = $this->testHandler->getRecords()[0];
+        $this->assertStringNotContainsString(self::PRIVATE_MARKER, $record->message . json_encode($record->context));
+        $this->assertStringNotContainsString(self::PRIVATE_MARKER, $this->issuesLogService->describeThrowableForRecord($escapedThrowable));
+        $this->assertSame('plain', $this->issuesLogService->describeThrowableForRecord(new RuntimeException('plain')));
+    }
+
     protected function buildThrowableAtOnePlace(string $message): RuntimeException
     {
         return new RuntimeException($message);

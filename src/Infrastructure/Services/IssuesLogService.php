@@ -52,6 +52,9 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
     /** @var WeakMap<Throwable, string|true>|null The throwables already logged in this process: the `event.id` of their line, or true */
     protected static ?WeakMap $loggedThrowables = null;
 
+    /** @var WeakMap<Throwable, true>|null Throwables raised while private content was worked on ({@see self::markPrivateContentThrowable()}) */
+    protected static ?WeakMap $privateContentThrowables = null;
+
     /** @var IssuesLogSettings|null Read from the environment on first use */
     protected static ?IssuesLogSettings $settings = null;
 
@@ -166,8 +169,9 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
         }
         static::markLogged($throwable);
         $additionalContext['section'] = $section;
-        $privateContentScopeOpen = $this->privateContentScopeOpen;
+        $privateContentScopeOpen = $this->privateContentScopeOpen || static::isPrivateContentThrowable($throwable);
         if ($privateContentScopeOpen) {
+            static::markPrivateContentThrowable($throwable);
             $additionalContext = $this->reduceContextForPrivateContent($additionalContext);
             $includeFullStackTrace = false;
         }
@@ -1025,14 +1029,56 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
     }
 
     /**
-     * Generate a hash for the given error fingerprint.
-     *
-     * This method generates a hash for the provided error fingerprint string using
-     * the xxh128 algorithm if available, otherwise it falls back to the md5 algorithm.
-     *
-     * @param string $errorFingerprint The error fingerprint string to hash.
-     * @return string The generated hash of the error fingerprint.
+     * Marks a throwable as raised while private content was worked on: wherever it is logged later (the capture of an
+     * uncaught error, after the scope was closed), it is logged like inside a private content scope, and
+     * {@see self::describeThrowableForRecord()} names it by class and place only. Code that runs private work catches,
+     * marks and rethrows ({@see self::runInPrivateContentScope()} does it).
      */
+    public static function markPrivateContentThrowable(Throwable $throwable): void
+    {
+        static::$privateContentThrowables ??= new WeakMap();
+        static::$privateContentThrowables[$throwable] = true;
+    }
+
+    /** Whether a throwable was raised while private content was worked on ({@see self::markPrivateContentThrowable()}) */
+    public static function isPrivateContentThrowable(Throwable $throwable): bool
+    {
+        return isset(static::$privateContentThrowables[$throwable]);
+    }
+
+    /**
+     * The text a record of a throwable may keep (a worker run's error message, a ledger line): its message, or for a
+     * throwable of private content (marked, or raised while a scope is open) `<Type> at <file>:<line>`.
+     */
+    public function describeThrowableForRecord(Throwable $throwable): string
+    {
+        if ($this->privateContentScopeOpen || static::isPrivateContentThrowable($throwable)) {
+            return $this->buildPrivateContentThrowableMessage($throwable);
+        }
+        return $throwable->getMessage();
+    }
+
+    /**
+     * Runs `$work` inside a private content scope; a throwable it raises is marked as private content
+     * ({@see self::markPrivateContentThrowable()}) before it leaves, so its later logging keeps no text either.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function runInPrivateContentScope(callable $work): mixed
+    {
+        $privateContentScopeOpenBefore = $this->enterPrivateContentScope();
+        try {
+            return $work();
+        } catch (Throwable $throwable) {
+            static::markPrivateContentThrowable($throwable);
+            throw $throwable;
+        } finally {
+            $this->restorePrivateContentScope($privateContentScopeOpenBefore);
+        }
+    }
+
     /** Whether this throwable was logged already in this process (a service logged it before it reached the capture) */
     public static function wasLogged(Throwable $throwable): bool
     {
@@ -1098,6 +1144,15 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
         return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
     }
 
+    /**
+     * Generate a hash for the given error fingerprint.
+     *
+     * This method generates a hash for the provided error fingerprint string using
+     * the xxh128 algorithm if available, otherwise it falls back to the md5 algorithm.
+     *
+     * @param string $errorFingerprint The error fingerprint string to hash.
+     * @return string The generated hash of the error fingerprint.
+     */
     protected function generateErrorFingerprintHash(string $errorFingerprint): string
     {
         $hashAlgorithms = hash_algos();

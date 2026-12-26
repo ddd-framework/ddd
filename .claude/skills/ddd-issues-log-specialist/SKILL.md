@@ -79,6 +79,16 @@ texts out. What the service adds to every event is reduced too: no request heade
 (whatever `headerPrefixes`, `includeQueryString` and `includeRequestBody` say), route parameters and the values of
 `setContextValue()` only with id values; the route name stays.
 
+**A throwable that leaves the work** is often logged later, after the scope is closed (the capture of an uncaught
+error, a handler's caller). Run the work with `IssuesLogService::runInPrivateContentScope($work)` (returns what
+`$work` returns): it opens and restores the scope and marks a throwable that leaves it
+(`IssuesLogService::markPrivateContentThrowable()`; `IssuesLogService::isPrivateContentThrowable()` asks), so wherever
+it is logged it is reduced like inside the scope. The plain `enterPrivateContentScope()` / `finally` pair does not
+mark it: there, catch, mark and rethrow yourself. A throwable logged while a scope is open is marked as well. A record
+that keeps an error text beside the issues log (the worker monitoring's `errorMessage` of a message run and
+`lastErrorMessage` of its statistics) takes it from `IssuesLogService::describeThrowableForRecord()`: the message, or
+`<Type> at <file>:<line>` for a marked throwable or while a scope is open.
+
 ## Where it goes — configuration
 
 The channel is `issues`. The DDD bundle registers its sink (`IssuesLogSinkHandler`) as the first handler of the channel.

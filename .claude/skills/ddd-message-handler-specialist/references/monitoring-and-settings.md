@@ -93,6 +93,10 @@ A high-volume transport: set `messageLog: failures` on its consumer; the statist
 | `WorkerProcess` | worker process (`processKey` = host:pid:start) | transports, start, first message, heartbeat, counts, memory, current message, stop and stop reason, restart request |
 | `WorkerMessageRun` | consumed message (by `messageLog`) | class, transport, process, start, duration, wait, outcome, error, issue group hash |
 
+The error text of a run (`errorMessage`, and so a bucket's `lastErrorMessage`) is the exception message, or only
+`<Type> at <file>:<line>` for a throwable of private content (`IssuesLogService::describeThrowableForRecord()`; skill
+`ddd-issues-log-specialist` › "Private content").
+
 - **thrown**: an exception left the handler. **caught**: the handler logged an exception through
   `AppMessageHandler::logThrowableToIssues()` and returned normally. **failed**: thrown or caught.
 - **redelivered**: an attempt after the first — and a delivery Messenger refuses because the broker sent the message

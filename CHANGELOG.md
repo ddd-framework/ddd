@@ -2,6 +2,17 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Added
+
+- **A throwable of private content stays private after the scope.** `IssuesLogService::runInPrivateContentScope()`
+  runs work inside the scope and marks a throwable that leaves it (`markPrivateContentThrowable()`,
+  `isPrivateContentThrowable()`): its later logging (the capture of an uncaught error) is reduced like inside the scope.
+  `describeThrowableForRecord()` gives the text a record may keep; the worker monitoring's `errorMessage` uses it. A
+  host that opened the scope with `enterPrivateContentScope()` / `restorePrivateContentScope()` moves that work to
+  `runInPrivateContentScope()` (or marks a throwable that leaves it); otherwise no host step.
+
 ## 4.14.0 (2026-12-26)
 
 ### Added
