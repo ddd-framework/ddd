@@ -1,6 +1,6 @@
 ---
 name: ddd-issues-log-specialist
-description: "Log, cluster, ship and track errors with the issues log: IssuesLogService::logThrowable (log-once) and logClientIssue (browser / Node / React Native errors), sinks (file/stderr/none, ECS JSON), capture, redaction, group / issue hashes; the registry job over Loki, Elasticsearch / OpenSearch or Sentry (app:issues:forward-sentry; environments, seed mode, regressions, Slack alerts, health); agent CLI app:issues:list / show / search / resolve / trend --format=json; app:runtime-errors:* (ES runtime-error dashboard); admin endpoints IssuesControllerTrait (list, trend, details, resolve / ignore / reopen) with screen guide and error drawer. Use when logging an exception, reporting frontend or mobile errors, replacing Sentry, nobody sees production errors, configuring where errors or alerts go, shipping logs, errors logged twice, one bug in many groups, fixing an environment's errors as an agent, querying runtime errors in Elasticsearch, forwarding to Sentry, or mounting an issues admin API or building its screen."
+description: "Log, cluster, ship and track errors with the issues log: IssuesLogService::logThrowable (log-once) and logClientIssue (browser / Node / React Native errors), sinks (file/stderr/none, ECS JSON), capture, redaction, private content scope, group / issue hashes; the registry job over Loki, Elasticsearch / OpenSearch or Sentry (app:issues:forward-sentry; environments, seed mode, regressions, Slack alerts, health); agent CLI app:issues:list / show / search / resolve / trend --format=json; app:runtime-errors:* (ES runtime errors); admin endpoints IssuesControllerTrait with screen guide and error drawer. Use when logging an exception, reporting frontend or mobile errors, replacing Sentry, nobody sees production errors, configuring where errors or alerts go, shipping logs, errors logged twice, one bug in many groups, fixing an environment's errors as an agent, keeping private content out of the logs, querying runtime errors in Elasticsearch, or mounting an issues admin API or building its screen."
 metadata:
   author: mgamadeus
   version: "1.8.0"
@@ -75,7 +75,9 @@ alerts hold no text; the causes keep type and place without messages; frames los
 the call's context keeps ids (int or short token values under `id`, `…Id`, `….id`, `…_id`) and the keys of
 `IssuesLogService::PRIVATE_CONTENT_KEPT_CONTEXT_KEYS`, nothing else. A client issue keeps its name, without
 breadcrumbs, tags or URLs. The hashes, and so the grouping, are unchanged. Nestable; a scope left open only leaves
-texts out.
+texts out. What the service adds to every event is reduced too: no request headers, query string or request body
+(whatever `headerPrefixes`, `includeQueryString` and `includeRequestBody` say), route parameters and the values of
+`setContextValue()` only with id values; the route name stays.
 
 ## Where it goes — configuration
 
@@ -170,7 +172,8 @@ unchanged) and the stable hashes below.
 **Privacy, before any sink:** values under secret-looking keys (password, secret, token, authorization, cookie, API key,
 credential, session) become `[REDACTED]`, also nested; the message and the stack traces (`error.stack_trace`,
 `error.full_stack_trace` — string arguments carry e-mails) lose e-mail addresses, bearer/basic credentials and digit
-runs of 9+ (`sanitizeNumberMinDigits`, 0 = off) — so do the causes' messages and the code-context lines. A too large
+runs of 9+ (`sanitizeNumberMinDigits`, 0 = off) — so do the causes' messages and the code-context lines. Content
+that must not reach the logs at all (not only its secrets) is worked on inside a private content scope (above). A too large
 event loses, in this order: `error.fingerprint`, the framework frames of `error.frames` (the throw site stays), the code
 context, the causes beyond the first, a client event's breadcrumbs and frames, the traces, the frames beyond 10; then
 the message is cut.

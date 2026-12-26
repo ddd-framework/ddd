@@ -547,7 +547,9 @@ checks no roles: restrict the path to operators; an account predicate goes into 
 
 **`Could not create proxy directory "…/doctrine/orm/Proxies"` / "must be writable" (HTTP 500, workers crash):** the
 cache was rebuilt by another user than PHP-FPM — usually a `bin/console` run as root. `chown -R <fpm uid>:<fpm gid>
-var/cache` repairs it; run console commands as the FPM user from then on (see Critical Patterns above).
+var/cache` repairs it; run console commands as the FPM user from then on (see Critical Patterns above). Two processes
+creating the directory at the same moment (a cold cache under traffic) are no cause: `EntityManagerFactory::create()`
+fails only when the directory is still missing after its own attempt.
 
 **A framework command "is not defined" after `composer update`:** `bin/console --no-debug` (and `APP_ENV=prod`) runs
 from a compiled container that is not rebuilt when `vendor/` changes, so commands added by a new Core release stay

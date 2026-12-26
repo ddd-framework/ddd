@@ -112,7 +112,8 @@ time.
 - SymfonyRuntime auto-detects FrankenPHP worker mode; a custom runtime must check `FRANKENPHP_WORKER` first.
   `APP_RUNTIME_OPTIONS` arrays pass through.
 - Deploy window: one app saw 2× 500 "Could not create proxy directory …/Proxies" in the second its cache was being
-  rebuilt under traffic. Warm the new cache before switching traffic to it.
+  rebuilt under traffic. Warm the new cache before switching traffic to it. (From ddd 4.14.0 two processes creating
+  the proxy directory at the same moment no longer fail.)
 
 ## 6. Related changes in the same ddd line
 

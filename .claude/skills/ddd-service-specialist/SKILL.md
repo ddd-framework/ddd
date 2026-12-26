@@ -958,7 +958,8 @@ $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkToken, 'clouddrive
 ### Structured Error Logging (IssuesLogService)
 
 `IssuesLogService::logThrowable($exception, LogLevel::ERROR, ['orderId' => $order->id])` — log or rethrow, sinks,
-capture, grouping and shipping: see `ddd-issues-log-specialist`.
+capture, grouping, shipping and the private content scope (`enterPrivateContentScope()`: issues carry class and place only
+while content that must not reach the logs is worked on): see `ddd-issues-log-specialist`.
 
 ### Object Storage (files by key: S3, Hetzner, MinIO, R2, filesystem)
 
