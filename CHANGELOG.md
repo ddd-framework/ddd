@@ -2,7 +2,7 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
-## Unreleased
+## 4.14.0 (2026-12-26)
 
 ### Added
 
@@ -10,7 +10,8 @@ Notes on what applications must do after an upgrade. Every release is described 
   `restorePrivateContentScope()` / `isPrivateContentScopeOpen()`: while code works on content that must not reach the
   logs, every issue carries its class and place only (`<Type> at <file>:<line>`, no exception text, no cause messages,
   no code context or full trace; ids and `IssuesLogService::PRIVATE_CONTENT_KEPT_CONTEXT_KEYS` of the call's context
-  stay); a client issue keeps its name. Grouping is unchanged. No host step.
+  stay; no request headers, query string or body; route parameters and process values only with id values); a client
+  issue keeps its name. Grouping is unchanged. No host step.
 
 ### Fixed
 
