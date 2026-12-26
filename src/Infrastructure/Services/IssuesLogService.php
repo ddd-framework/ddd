@@ -263,13 +263,37 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
         $reducedContext = [];
         foreach ($context as $contextKey => $contextValue) {
             $contextKey = (string)$contextKey;
-            if (in_array($contextKey, self::PRIVATE_CONTENT_KEPT_CONTEXT_KEYS, true)
+            if (in_array($contextKey, static::PRIVATE_CONTENT_KEPT_CONTEXT_KEYS, true)
                 || ($this->isIdContextKey($contextKey) && (is_int($contextValue) || is_string($contextValue) && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $contextValue)))
             ) {
                 $reducedContext[$contextKey] = $contextValue;
             }
         }
         return $reducedContext;
+    }
+
+    /**
+     * The request part of an enriched context reduced for private content: no request headers, query string or request
+     * body, route parameters only with id values, and of the process values ({@see self::setContextValue()}) only ids.
+     *
+     * @param array<string, mixed> $enrichedContext
+     * @return array<string, mixed>
+     */
+    protected function reduceRequestContextForPrivateContent(array $enrichedContext): array
+    {
+        unset($enrichedContext['request_headers'], $enrichedContext['url.query'], $enrichedContext['http.request.body.content']);
+        if (isset($enrichedContext['route_parameters']) && is_array($enrichedContext['route_parameters'])) {
+            $enrichedContext['route_parameters'] = $this->reduceContextForPrivateContent($enrichedContext['route_parameters']);
+            if ($enrichedContext['route_parameters'] === []) {
+                unset($enrichedContext['route_parameters']);
+            }
+        }
+        foreach ($this->contextValuesByName as $contextValueName => $contextValue) {
+            if ($this->reduceContextForPrivateContent([$contextValueName => $contextValue]) === []) {
+                unset($enrichedContext[$contextValueName]);
+            }
+        }
+        return $enrichedContext;
     }
 
     /** Whether a context key names an id (`id`, `orderId`, `account.id`, `order_id`) */
@@ -993,7 +1017,11 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
         } catch (Throwable) {
         }
 
-        return array_merge($baseContext, $this->contextValuesByName, $context);
+        $enrichedContext = array_merge($baseContext, $this->contextValuesByName, $context);
+        if ($this->privateContentScopeOpen) {
+            $enrichedContext = $this->reduceRequestContextForPrivateContent($enrichedContext);
+        }
+        return $enrichedContext;
     }
 
     /**

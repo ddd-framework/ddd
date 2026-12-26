@@ -114,6 +114,20 @@ class IssuesLogPrivateContentScopeTest extends TestCase
         $this->assertStringNotContainsString(self::PRIVATE_MARKER, json_encode($record->context));
     }
 
+    public function testTheProcessValuesKeepOnlyIdsInsideTheScope(): void
+    {
+        $this->issuesLogService->setContextValue('tenantId', 'tenant-a');
+        $this->issuesLogService->setContextValue('lastQuery', self::PRIVATE_MARKER);
+
+        $scopeOpenBefore = $this->issuesLogService->enterPrivateContentScope();
+        $this->issuesLogService->logThrowable(new RuntimeException('x'));
+        $this->issuesLogService->restorePrivateContentScope($scopeOpenBefore);
+
+        $record = $this->testHandler->getRecords()[0];
+        $this->assertSame('tenant-a', $record->context['tenantId']);
+        $this->assertArrayNotHasKey('lastQuery', $record->context);
+    }
+
     protected function buildThrowableAtOnePlace(string $message): RuntimeException
     {
         return new RuntimeException($message);
