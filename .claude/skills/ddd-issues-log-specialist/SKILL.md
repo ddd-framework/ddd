@@ -55,6 +55,28 @@ $issuesLogService->logThrowable(
   them); `null` removes it, `getContextValues()`
   lists them, the context of a single call wins.
 
+**Private content:** code that works on content which must not reach the logs (a conversation an application keeps
+encrypted) opens a scope around that work:
+
+```php
+$privateContentScopeOpenBefore = $issuesLogService->enterPrivateContentScope();
+try {
+    // … the work on the private content
+} finally {
+    $issuesLogService->restorePrivateContentScope($privateContentScopeOpenBefore);
+}
+```
+
+`IssuesLogService::enterPrivateContentScope()` returns whether a scope was open before;
+`IssuesLogService::restorePrivateContentScope()` puts that state back. While it is open
+(`IssuesLogService::isPrivateContentScopeOpen()`), every issue of the process carries its class and place only:
+`message` = `<Type> at <file>:<line>` (`IssuesLogService::buildPrivateContentThrowableMessage()`), so `IssueGroup::$sampleMessage` and
+alerts hold no text; the causes keep type and place without messages; frames lose their code context; no full trace;
+the call's context keeps ids (int or short token values under `id`, `…Id`, `….id`, `…_id`) and the keys of
+`IssuesLogService::PRIVATE_CONTENT_KEPT_CONTEXT_KEYS`, nothing else. A client issue keeps its name, without
+breadcrumbs, tags or URLs. The hashes, and so the grouping, are unchanged. Nestable; a scope left open only leaves
+texts out.
+
 ## Where it goes — configuration
 
 The channel is `issues`. The DDD bundle registers its sink (`IssuesLogSinkHandler`) as the first handler of the channel.

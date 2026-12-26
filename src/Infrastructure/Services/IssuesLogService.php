@@ -67,6 +67,21 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
     /** @var string[] Context values every logged issue carries, by name ({@see self::setContextValue()}) */
     protected array $contextValuesByName = [];
 
+    /**
+     * @var bool Whether private content is being worked on ({@see self::enterPrivateContentScope()}): an issue then
+     *      carries its class and place only, never the exception text or free context
+     */
+    protected bool $privateContentScopeOpen = false;
+
+    /**
+     * Context keys an issue keeps while a private content scope is open (besides ids, {@see self::isIdContextKey()}):
+     * what classifies the event, never a text.
+     */
+    public const array PRIVATE_CONTENT_KEPT_CONTEXT_KEYS = [
+        'section', 'error.handled', 'http_status', 'command', 'exit_code', 'messenger.message_class', 'transports',
+        'will_retry', 'messenger.handler', 'messenger.attempt', 'messenger.final',
+    ];
+
     /** @var string Constant used to indicate whether the current request is via HTTP. */
     public const string LOG_MESSAGE_SECTION_HTTP = 'HTTP';
 
@@ -151,14 +166,26 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
         }
         static::markLogged($throwable);
         $additionalContext['section'] = $section;
+        $privateContentScopeOpen = $this->privateContentScopeOpen;
+        if ($privateContentScopeOpen) {
+            $additionalContext = $this->reduceContextForPrivateContent($additionalContext);
+            $includeFullStackTrace = false;
+        }
         try {
             $context = $this->compileExceptionContext($throwable, $additionalContext, $includeFullStackTrace);
+            if ($privateContentScopeOpen) {
+                $context = $this->reduceExceptionContextForPrivateContent($context);
+            }
         } catch (Throwable) {
             // Fallback to basic context if compilation fails
             $context = $additionalContext;
         }
 
-        $this->safeLog($level, $this->buildThrowableMessage($throwable), $context);
+        $this->safeLog(
+            $level,
+            $privateContentScopeOpen ? $this->buildPrivateContentThrowableMessage($throwable) : $this->buildThrowableMessage($throwable),
+            $context
+        );
         if (isset($context['event.id']) && is_string($context['event.id'])) {
             static::$loggedThrowables[$throwable] = $context['event.id'];
         }
@@ -180,6 +207,98 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
             $this->getFingerprintBuilder()->getDisplayFile($throwable->getFile()),
             $throwable->getLine()
         );
+    }
+
+    /**
+     * The event's message while a private content scope is open: `<Type> at <file>:<line>` — what and where, never the
+     * exception text (it may quote the content being worked on).
+     */
+    public function buildPrivateContentThrowableMessage(Throwable $throwable): string
+    {
+        return sprintf(
+            '%s at %s:%d',
+            substr(strrchr('\\' . get_class($throwable), '\\'), 1),
+            $this->getFingerprintBuilder()->getDisplayFile($throwable->getFile()),
+            $throwable->getLine()
+        );
+    }
+
+    /**
+     * Opens a private content scope: until {@see self::restorePrivateContentScope()}, every issue this process logs
+     * carries its class and place only — the exception text (`message`, `IssueGroup::$sampleMessage`), the messages of
+     * its causes, the full trace and every free context value are left out; ids and the keys of
+     * {@see self::PRIVATE_CONTENT_KEPT_CONTEXT_KEYS} stay. A client issue keeps its name only. Grouping is unchanged.
+     * Nestable; restore in `finally`.
+     *
+     * @return bool Whether a scope was open before (pass it to {@see self::restorePrivateContentScope()})
+     */
+    public function enterPrivateContentScope(): bool
+    {
+        $privateContentScopeOpenBefore = $this->privateContentScopeOpen;
+        $this->privateContentScopeOpen = true;
+        return $privateContentScopeOpenBefore;
+    }
+
+    /** Puts the private content scope back to the state {@see self::enterPrivateContentScope()} returned */
+    public function restorePrivateContentScope(bool $privateContentScopeOpenBefore): void
+    {
+        $this->privateContentScopeOpen = $privateContentScopeOpenBefore;
+    }
+
+    /** Whether a private content scope is open ({@see self::enterPrivateContentScope()}) */
+    public function isPrivateContentScopeOpen(): bool
+    {
+        return $this->privateContentScopeOpen;
+    }
+
+    /**
+     * The context of a call reduced for private content: ids (int values, keys named `id`, `…Id`, `….id`, `…_id`) and
+     * {@see self::PRIVATE_CONTENT_KEPT_CONTEXT_KEYS} stay, everything else is left out.
+     *
+     * @param array<string, mixed> $context
+     * @return array<string, mixed>
+     */
+    protected function reduceContextForPrivateContent(array $context): array
+    {
+        $reducedContext = [];
+        foreach ($context as $contextKey => $contextValue) {
+            $contextKey = (string)$contextKey;
+            if (in_array($contextKey, self::PRIVATE_CONTENT_KEPT_CONTEXT_KEYS, true)
+                || ($this->isIdContextKey($contextKey) && (is_int($contextValue) || is_string($contextValue) && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $contextValue)))
+            ) {
+                $reducedContext[$contextKey] = $contextValue;
+            }
+        }
+        return $reducedContext;
+    }
+
+    /** Whether a context key names an id (`id`, `orderId`, `account.id`, `order_id`) */
+    protected function isIdContextKey(string $contextKey): bool
+    {
+        return preg_match('/(^id$|Id$|[._]id$)/', $contextKey) === 1;
+    }
+
+    /**
+     * The compiled context of a throwable reduced for private content: the causes keep type and place, not their
+     * messages; the code context of the frames is left out (lines may hold literals of the content).
+     *
+     * @param array<string, mixed> $context
+     * @return array<string, mixed>
+     */
+    protected function reduceExceptionContextForPrivateContent(array $context): array
+    {
+        if (isset($context['error.causes']) && is_array($context['error.causes'])) {
+            foreach ($context['error.causes'] as $causeIndex => $cause) {
+                unset($context['error.causes'][$causeIndex]['message']);
+            }
+        }
+        if (isset($context['error.frames']) && is_array($context['error.frames'])) {
+            foreach ($context['error.frames'] as $frameIndex => $frame) {
+                unset($context['error.frames'][$frameIndex]['code_context']);
+            }
+        }
+        unset($context['error.full_stack_trace']);
+        return $context;
     }
 
     /**
@@ -319,7 +438,13 @@ class IssuesLogService implements ScopeBoundServiceStateInterface
                     unset($enrichedContext[$clientOwnedContextKey]);
                 }
             }
-            $message = $redactor->sanitizeClientText($clientIssueEvent->name . ': ' . $clientIssueEvent->message);
+            if ($this->privateContentScopeOpen) {
+                // private content: the name only, no breadcrumbs, tags or URLs (they may quote what is worked on)
+                unset($enrichedContext['client.breadcrumbs'], $enrichedContext['client.tags'], $enrichedContext['url.original'], $enrichedContext['url.path']);
+            }
+            $message = $this->privateContentScopeOpen
+                ? $redactor->sanitizeClientText($clientIssueEvent->name)
+                : $redactor->sanitizeClientText($clientIssueEvent->name . ': ' . $clientIssueEvent->message);
             $event = new IssuesLogEvent($message, $redactor->redactContext($enrichedContext));
             $redactor->capEvent($event, $settings->getMaxEventBytesForSection($section));
             $level = $clientIssueEvent->level === ClientIssueEvent::LEVEL_WARNING ? LogLevel::WARNING : LogLevel::ERROR;

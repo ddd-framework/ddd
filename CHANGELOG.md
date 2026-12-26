@@ -2,6 +2,22 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Added
+
+- **Private content scope of the issues log.** `IssuesLogService::enterPrivateContentScope()` /
+  `restorePrivateContentScope()` / `isPrivateContentScopeOpen()`: while code works on content that must not reach the
+  logs, every issue carries its class and place only (`<Type> at <file>:<line>`, no exception text, no cause messages,
+  no code context or full trace; ids and `IssuesLogService::PRIVATE_CONTENT_KEPT_CONTEXT_KEYS` of the call's context
+  stay); a client issue keeps its name. Grouping is unchanged. No host step.
+
+### Fixed
+
+- **Proxy directory created by two processes at once.** `EntityManagerFactory::create()` no longer fails with "Could
+  not create proxy directory" (after `mkdir(): File exists`) when another process created the directory between the
+  check and the `mkdir`. No host step.
+
 ## 4.13.1 (2026-12-23)
 
 ### Fixed

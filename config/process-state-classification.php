@@ -46,6 +46,7 @@ return [
         'DDD\Domain\Common\Services\PostgresSchemaIntrospectionService->$schemaName' => 'read from the connection of the active scope and dropped with the memo when the scope key changes (invalidateCacheWhenActiveScopeChanged())',
     ],
     'tenantNeutral' => [
+        'DDD\Infrastructure\Services\IssuesLogService->$privateContentScopeOpen' => 'whether private content is worked on: opened and restored around that work (finally); a scope left open only leaves texts out of later issues',
         // the scope selector itself and configuration
         'DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::$activeScope' => 'the scope selector itself',
         'DDD\Domain\Base\Repo\DB\Doctrine\EntityManagerFactory::$activeScopeGeneration' => 'the scope selector itself',
