@@ -55,10 +55,10 @@ src/
 | Language | PHP | >= 8.3 |
 | Framework | Symfony | 7.3.* |
 | ORM | Doctrine | ^2.13 |
-| Cache | Redis / Predis | 2.0 |
+| Cache | Redis / Predis | 2.0.0 or ^3.9 |
 | HTTP | Guzzle | ^7.5 |
-| Auth | Firebase JWT | ^6.10 |
-| PDF | DomPDF | ^2.0 |
+| Auth | Firebase JWT | ^6.10 or ^7.0 |
+| PDF | DomPDF | ^2.0 or ^3.1.6 |
 | Excel | PHPSpreadsheet | ^4.2 |
 | Geo | brick/geo-doctrine | ^0.3.1 |
 | Template | Twig | ^3.0 |
@@ -563,7 +563,7 @@ Without the gate, a caller asking for "lite Entity without `setting`" pays an N-
 | Process-state inventory (tests) | `src/Testing/Isolation/`, `config/process-state-classification.php` |
 | Sink scan, behaviour tests | `src/Testing/UntrustedInput/`, `config/untrusted-sinks-allowlist.php` |
 | Unit tests | `tests/` (`vendor/bin/phpunit`) |
-| Integration tests (real MariaDB) | `tests/Integration/` — `docker compose -f tests/Integration/docker-compose.yml up -d --wait`, then `DDD_TEST_DRIVER=pdo_mysql vendor/bin/phpunit -c phpunit.integration.xml`; fixture models via `php tests/Integration/generate-fixture-models.php` |
+| Integration tests (real MariaDB) | `tests/Integration/` — `docker compose -f tests/Integration/docker-compose.yml up -d --wait`, then `DDD_TEST_DRIVER=pdo_mysql vendor/bin/phpunit -c phpunit.integration.xml`; fixture models via `php tests/Integration/generate-fixture-models.php`; the Redis Sentinel tests need `DDD_TEST_SENTINEL_HOST=127.0.0.1 DDD_TEST_SENTINEL_PORT=26390` (service `redis-sentinel`) |
 
 ---
 

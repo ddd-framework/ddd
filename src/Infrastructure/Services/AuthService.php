@@ -171,7 +171,8 @@ class AuthService
     /**
      * @param string|null $jwt
      * @return bool
-     * @throws InternalErrorException When the signing key is an unresolved secret reference
+     * @throws InternalErrorException When the signing key is an unresolved secret reference or too short for the JWT
+     *     library ({@see JWTPayload::throwIfSigningKeyRefusedAsTooShort()})
      * @throws InvalidArgumentException
      */
     public function validateJwt(?string $jwt): bool
@@ -193,7 +194,8 @@ class AuthService
                 DDDService::instance()->restoreEntityRightsRestrictionsStateSnapshot();
                 self::setAccount($account);
             }
-        } catch (Exception) {
+        } catch (Exception $exception) {
+            JWTPayload::throwIfSigningKeyRefusedAsTooShort($exception);
             return false;
         }
         return true;

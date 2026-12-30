@@ -137,8 +137,11 @@ class JWTPayloadPurposeTest extends TestCase
     public function testAnotherAlgorithmIsRefused(): void
     {
         $payload = ['n' => 5, 'expiresAt' => time() + 60, 'jwtPurpose' => 'clouddrive.content'];
-        $hs512Jwt = JWT::encode($payload, $this->derivePurposeKey('clouddrive.content'), 'HS512');
         $encode = static fn (array $part): string => rtrim(strtr(base64_encode((string)json_encode($part)), '+/', '-_'), '=');
+        // signed by hand: firebase/php-jwt 7 signs no HS512 token with the 32 bytes of a purpose key
+        $signedPart = $encode(['typ' => 'JWT', 'alg' => 'HS512']) . '.' . $encode($payload);
+        $signature = hash_hmac('sha512', $signedPart, $this->derivePurposeKey('clouddrive.content'), true);
+        $hs512Jwt = $signedPart . '.' . rtrim(strtr(base64_encode($signature), '+/', '-_'), '=');
         $noneJwt = $encode(['typ' => 'JWT', 'alg' => 'none']) . '.' . $encode($payload) . '.';
 
         $this->assertFalse(JWTPayload::getParametersFromJWT($hs512Jwt, 'clouddrive.content'));
@@ -170,11 +173,18 @@ class JWTPayloadPurposeTest extends TestCase
         $this->assertFalse(JWTPayload::getParametersFromJWT(str_repeat('a', JWTPayload::PURPOSE_MAX_JWT_LENGTH + 1), 'clouddrive.content'));
     }
 
-    public function testAShortBaseKeyThrowsOnlyOnThePurposePath(): void
+    public function testABaseKeyOfSixteenCharactersSignsPurposeTokens(): void
     {
-        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'short-key';
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = '0123456789abcdef';
+        $jwt = JWTPayload::createJWTFromParameters(['n' => 5], 60, purpose: 'clouddrive.content');
+
+        $this->assertSame(['n' => 5], JWTPayload::getParametersFromJWT($jwt, 'clouddrive.content'));
+    }
+
+    public function testABaseKeyBelowSixteenCharactersThrowsOnThePurposePath(): void
+    {
         $plainJwt = JWTPayload::createJWTFromParameters(['accountId' => 1], 60);
-        $this->assertSame(['accountId' => 1], JWTPayload::getParametersFromJWT($plainJwt));
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'short-key';
 
         $this->expectException(InternalErrorException::class);
         $this->expectExceptionMessage('APP_SECURITY_JWT_SIGNING_KEY');

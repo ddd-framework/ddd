@@ -468,7 +468,9 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   measured; `populateMediaItemContentInfo()` measures from the bytes; `loadFromUploadedFile()` decodes pinned;
   `loadFromSource()` fetches guarded and refuses stream wrappers (`phar://`, `php://`, `data:`).
 - `PDFDocument`: pages by poppler `pdftoppm`, text by `pdftotext`, OCR by `tesseract`, each an `IsolatedProcess`; never
-  Imagick or Ghostscript. `fromHTML()`: Dompdf without PHP, JavaScript and remote resources (`data:` images work).
+  Imagick or Ghostscript. `fromHTML()`: Dompdf without PHP, JavaScript and remote resources (`data:` images work),
+  with dompdf 3 rendered for the media type `print` (styles for `screen` only do not apply), with dompdf 2 for every
+  media type; a subclass overrides `getHtmlMediaType()`.
 - `FileResponseDto` (and every subclass) sends `nosniff` and the sandbox CSP (PDF without CSP); `ImageResponseDto`
   serves only image types, anything else as `application/octet-stream` attachment; PDF / Excel downloads encode the
   file name.

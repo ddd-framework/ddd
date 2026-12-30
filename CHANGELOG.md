@@ -2,6 +2,45 @@
 
 Notes on what applications must do after an upgrade. Every release is described in its commit message and tag.
 
+## Unreleased
+
+### Added
+
+- **predis 3.9, dompdf 3.1.6 and php-jwt 7 are allowed**, the lines without a security advisory: `predis/predis`
+  `2.0.0 || ^3.9`, `dompdf/dompdf` `^2.0 || ^3.1.6`, `firebase/php-jwt` `^6.10 || ^7.0`. The old lines keep working.
+  `composer update mgamadeus/ddd predis/predis dompdf/dompdf firebase/php-jwt` moves to the new ones (widen an own
+  requirement that pins an old line first); **`composer update mgamadeus/ddd -W` moves them as well.** Afterwards drop
+  their entries from an ignored-advisories list. To stay on an old line for now, name it in the application's own
+  `require` (e.g. `"firebase/php-jwt": "^6.10"`).
+- `JWTPayload::MINIMUM_KEY_LENGTH_BY_HASH_METHOD` and `JWTPayload::throwIfSigningKeyRefusedAsTooShort()`.
+
+### Changed
+
+- **Check the JWT signing key before moving to php-jwt 7.** It refuses short keys: HS256 needs at least 32 bytes, HS384
+  48, HS512 64, RS256 / RS384 / RS512 an RSA key of 2048 bits, ES256 a key of 256 bits, ES384 of 384 bits. Minting and
+  reading a plain token (every login) then throw an `InternalErrorException` that names `APP_SECURITY_JWT_SIGNING_KEY`
+  and the length. A new key logs everyone out once and invalidates open signed links: plan it, or stay on
+  `firebase/php-jwt` `^6.10` until then. Use a random key, not digits only. Tokens with a purpose keep their minimum of
+  16 characters. Code that calls `JWT::decode()` itself and answers every error with "invalid token" passes the
+  throwable to `JWTPayload::throwIfSigningKeyRefusedAsTooShort()` first.
+- **With dompdf 3, `PDFDocument::fromHTML()` renders for the CSS media type `print`;** with dompdf 2 the output is
+  unchanged (the styles of every media type apply). After the move to dompdf 3, `@media print` rules apply as before;
+  rules for `screen` only (`@media screen`, `<style media="screen">`), a list in the attribute
+  (`<style media="print, screen">`) and width queries that do not fit the page no longer do. Check templates that carry
+  such styles: move them to `@media print` or drop the media type, or override `PDFDocument::getHtmlMediaType()` in a
+  subclass.
+- `DDD\Infrastructure\Cache\Predis\*` (the Redis Sentinel client) extends the Predis classes instead of copying them.
+  Behaviour is unchanged on both lines: no credentials to sentinels, a lost master is retried every second, 20 times.
+
+### For code that uses these libraries directly
+
+- **Predis 3:** a failed connect is a `Predis\Connection\Resource\Exception\StreamInitException` (a `PredisException`, no
+  `ConnectionException` or `CommunicationException`): widen catch blocks. A plain `Predis\Client` with Sentinel waits
+  longer after every failed try, without an upper limit. An own `OptionsInterface` implementation needs `__set()`.
+- **dompdf 3:** `phenx/php-font-lib` and `phenx/php-svg-lib` are replaced by `dompdf/php-font-lib` and
+  `dompdf/php-svg-lib` (drop own requirements of the old names); `defaultMediaType` must be a string; a missing image no
+  longer prints "Image not found or type unknown".
+
 ## 4.15.0 (2026-12-27)
 
 ### Added

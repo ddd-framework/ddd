@@ -110,3 +110,27 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+
+  redis-sentinel:
+    # Master, replica and sentinel in one container for the RedisSentinel cache: DDD_TEST_SENTINEL_HOST=127.0.0.1
+    # DDD_TEST_SENTINEL_PORT=26390. The sentinel answers the addresses 127.0.0.1:6390 / :6391, so the ports are published
+    # one to one and cannot be moved. The data nodes have a password, the sentinel has none.
+    image: redis:7-alpine
+    command:
+      - sh
+      - -c
+      - |
+        redis-server --port 6390 --save "" --appendonly no --requirepass ddd-test --masterauth ddd-test &
+        redis-server --port 6391 --save "" --appendonly no --requirepass ddd-test --masterauth ddd-test --replicaof 127.0.0.1 6390 &
+        printf '%s\n' 'port 26390' 'sentinel monitor mymaster 127.0.0.1 6390 1' 'sentinel auth-pass mymaster ddd-test' \
+          'sentinel down-after-milliseconds mymaster 2000' 'sentinel failover-timeout mymaster 6000' > /tmp/sentinel.conf
+        exec redis-server /tmp/sentinel.conf --sentinel
+    ports:
+      - "127.0.0.1:6390:6390"
+      - "127.0.0.1:6391:6391"
+      - "127.0.0.1:26390:26390"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 26390 sentinel replicas mymaster | grep -A1 master-link-status | grep -q ok"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

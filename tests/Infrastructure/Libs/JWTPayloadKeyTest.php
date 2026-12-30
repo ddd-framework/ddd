@@ -42,7 +42,7 @@ class JWTPayloadKeyTest extends TestCase
 
     public function testATokenRoundTripsWithTheSigningKeyAndTheMethodSetting(): void
     {
-        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'the-one-key';
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'the-one-key-0123456789-0123456789';
         Config::overrideSettingForTest(JWTPayload::CONFIG_PATH_HASH_METHOD, 'HS256');
 
         $jwt = JWTPayload::createJWTFromParameters(['accountId' => 42], 60);
@@ -52,9 +52,9 @@ class JWTPayloadKeyTest extends TestCase
 
     public function testATokenSignedWithAnotherKeyIsRejected(): void
     {
-        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'the-one-key';
+        $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = 'the-one-key-0123456789-0123456789';
         Config::overrideSettingForTest(JWTPayload::CONFIG_PATH_HASH_METHOD, 'HS256');
-        $foreignJwt = JWT::encode(['accountId' => 42, 'expiresAt' => time() + 60], 'another-key', 'HS256');
+        $foreignJwt = JWT::encode(['accountId' => 42, 'expiresAt' => time() + 60], 'another-key-0123456789-0123456789', 'HS256');
 
         $this->assertFalse(JWTPayload::getParametersFromJWT($foreignJwt));
     }
@@ -78,14 +78,11 @@ class JWTPayloadKeyTest extends TestCase
         JWTPayload::createJWTFromParameters(['accountId' => 42], 60);
     }
 
-    public function testAnAllDigitKeyIsUsedAsAString(): void
+    public function testAnAllDigitKeyIsReadAsAString(): void
     {
         // Config::getEnv() turns an all-digit value into an int; the key must still reach firebase/jwt as a string
         $_ENV['APP_SECURITY_JWT_SIGNING_KEY'] = '1234567890';
-        Config::overrideSettingForTest(JWTPayload::CONFIG_PATH_HASH_METHOD, 'HS256');
 
-        $jwt = JWTPayload::createJWTFromParameters(['accountId' => 1], 60);
-
-        $this->assertSame(1, JWTPayload::getParametersFromJWT($jwt)['accountId']);
+        $this->assertSame('1234567890', JWTPayload::getHashKey());
     }
 }

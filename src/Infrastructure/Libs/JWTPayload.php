@@ -10,6 +10,7 @@ use Firebase\JWT\BeforeValidException;
 use Firebase\JWT\ExpiredException;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
+use DomainException;
 use Throwable;
 
 /**
@@ -32,6 +33,11 @@ use Throwable;
  * key is only HMAC input there, so a PEM key of an asymmetric `Common.Auth.jwtHashMethod` works as well. A token of one purpose
  * never verifies for another purpose, nor as a plain token: a read without a purpose refuses every token that carries
  * `jwtPurpose` (a link token never passes as a login or impersonation token).
+ *
+ * KEY LENGTH of plain tokens: firebase/php-jwt 7 refuses a key below the minimum of its algorithm (HS256 32 bytes, HS384
+ * 48, HS512 64; RS256 / RS384 / RS512 an RSA key of 2048 bits; ES256 / ES256K 256 bits, ES384 384 bits). Signing and
+ * reading then throw a configuration error ({@see self::throwIfSigningKeyRefusedAsTooShort()}) instead of reading every
+ * token as invalid. The derived key of a purpose token has 32 bytes, the minimum of HS256.
  */
 class JWTPayload
 {
@@ -60,6 +66,22 @@ class JWTPayload
 
     /** @var int A longer string is refused unread on the purpose path */
     public const int PURPOSE_MAX_JWT_LENGTH = 4096;
+
+    /** @var array<string, string> The shortest key firebase/php-jwt 7 accepts, by algorithm (EdDSA and PS256: no check) */
+    public const array MINIMUM_KEY_LENGTH_BY_HASH_METHOD = [
+        'HS256' => 'at least 32 bytes',
+        'HS384' => 'at least 48 bytes',
+        'HS512' => 'at least 64 bytes',
+        'RS256' => 'an RSA key of at least 2048 bits',
+        'RS384' => 'an RSA key of at least 2048 bits',
+        'RS512' => 'an RSA key of at least 2048 bits',
+        'ES256' => 'an EC key of at least 256 bits',
+        'ES256K' => 'an EC key of at least 256 bits',
+        'ES384' => 'an EC key of at least 384 bits',
+    ];
+
+    /** @var string The message of the DomainException firebase/php-jwt 7 throws for a key below the minimum */
+    protected const string LIBRARY_MESSAGE_KEY_TOO_SHORT = 'Provided key is too short';
 
 
     /**
@@ -102,7 +124,8 @@ class JWTPayload
      * @return string
      * @throws InternalErrorException With a purpose: an invalid purpose name or a base key below 16 characters.
      *     Always: a `jwtPurpose` parameter (the claim is set only through `$purpose`). Without a purpose: no
-     *     `Common.Auth.jwtHashMethod` set (the message names the setting).
+     *     `Common.Auth.jwtHashMethod` set (the message names the setting), or a signing key the JWT library refuses as
+     *     too short ({@see throwIfSigningKeyRefusedAsTooShort()}).
      */
     public static function createJWTFromParameters(
         array $parameters,
@@ -135,7 +158,36 @@ class JWTPayload
                 . ' (config/app/Common/Auth.php, e.g. HS256); the env variable JWT_HASH_METHOD is no longer read.'
             );
         }
-        return JWT::encode($parameters, self::getHashKey(), $hashMethod);
+        try {
+            return JWT::encode($parameters, self::getHashKey(), $hashMethod);
+        } catch (DomainException $domainException) {
+            static::throwIfSigningKeyRefusedAsTooShort($domainException);
+            throw $domainException;
+        }
+    }
+
+    /**
+     * Turns the JWT library's refusal of a too short signing key into a configuration error that names the variable and
+     * the required length (never the key); returns for every other throwable. Code that decodes a plain token itself and
+     * answers "invalid token" for any exception calls it first: a short key would otherwise read as an invalid token
+     * for every account. firebase/php-jwt 6 has no minimum and never gets here.
+     *
+     * @param Throwable $throwable What `JWT::encode()` or `JWT::decode()` threw
+     * @return void
+     * @throws InternalErrorException When the library refused the key as too short
+     */
+    public static function throwIfSigningKeyRefusedAsTooShort(Throwable $throwable): void
+    {
+        if (!$throwable instanceof DomainException || $throwable->getMessage() !== self::LIBRARY_MESSAGE_KEY_TOO_SHORT) {
+            return;
+        }
+        $hashMethod = self::getHashMethod();
+        throw new InternalErrorException(sprintf(
+            'The JWT signing key %s is too short: %s needs %s.',
+            self::ENV_HASH_KEY,
+            $hashMethod,
+            self::MINIMUM_KEY_LENGTH_BY_HASH_METHOD[$hashMethod] ?? 'a longer key'
+        ));
     }
 
     /**
@@ -188,7 +240,8 @@ class JWTPayload
      * @param string $jwt
      * @param string|null $purpose The purpose the token must carry; null = a plain token
      * @return array|bool The parameters, false for an invalid or expired token
-     * @throws InternalErrorException With a purpose: an invalid purpose name or a base key below 16 characters
+     * @throws InternalErrorException With a purpose: an invalid purpose name or a base key below 16 characters.
+     *     Without: a signing key the JWT library refuses as too short ({@see throwIfSigningKeyRefusedAsTooShort()})
      */
     public static function getParametersFromJWT(string $jwt, ?string $purpose = null): array|bool
     {
@@ -207,7 +260,8 @@ class JWTPayload
                 $jwt,
                 new Key($hashKey, self::getHashMethod())
             );
-        } catch (Throwable) {
+        } catch (Throwable $throwable) {
+            static::throwIfSigningKeyRefusedAsTooShort($throwable);
             return false;
         }
         if (property_exists($decoded, self::PURPOSE_CLAIM)) {

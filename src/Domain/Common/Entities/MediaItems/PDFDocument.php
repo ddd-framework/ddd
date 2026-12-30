@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Domain\Common\Entities\MediaItems;
 
+use Composer\InstalledVersions;
 use DDD\Infrastructure\Base\DateTime\DateTime;
 use DDD\Infrastructure\Exceptions\InternalErrorException;
 use DDD\Infrastructure\Services\DDDService;
@@ -192,7 +193,7 @@ class PDFDocument extends Document
         $options->set('isJavascriptEnabled', false);
         $options->set('isHtml5ParserEnabled', true);
         $options->set('isFontSubsettingEnabled', true);
-        $options->set('defaultMediaType', true);
+        $options->set('defaultMediaType', static::getHtmlMediaType());
         $options->set('fontDir', $cachePath);
         $options->set('fontCache', $cachePath);
         $options->set('tempDir', $cachePath);
@@ -229,6 +230,18 @@ class PDFDocument extends Document
         }
         $pdfDocument->mediaItemContent->body = $dompdf->output();
         return $pdfDocument;
+    }
+
+    /**
+     * The CSS media type {@see fromHTML()} renders for. dompdf 3 compares it strictly with the type of a rule: `print`
+     * applies `@media print`, not `@media screen`. dompdf 2 compares loosely: true applies the rules of every media type,
+     * the output existing templates were made with.
+     *
+     * @return string|bool
+     */
+    protected static function getHtmlMediaType(): string|bool
+    {
+        return version_compare((string)InstalledVersions::getVersion('dompdf/dompdf'), '3.0.0', '<') ? true : 'print';
     }
 
     public function getFileName(): ?string

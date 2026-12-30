@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DDD\Tests\Infrastructure\Untrusted;
 
+use Composer\InstalledVersions;
 use DDD\Domain\Common\Entities\MediaItems\GenericMediaItemContent;
 use DDD\Domain\Common\Entities\MediaItems\PDFDocument;
 use DDD\Infrastructure\Cache\Marshaller;
@@ -83,6 +84,28 @@ class HardenedSinksTest extends TestCase
         $pdfBody = (string)$pdfDocument->mediaItemContent->getBody();
         $this->assertStringStartsWith('%PDF-', $pdfBody);
         $this->assertStringNotContainsString('PHPRAN', $pdfBody);
+    }
+
+    public function testAPdfFromHtmlUsesThePrintStyles(): void
+    {
+        $this->assertTrue($this->isPdfTextBlueWithStyles('@media print { p { color: #00f; } }'));
+        $this->assertTrue($this->isPdfTextBlueWithStyles('@media print, screen { p { color: #00f; } }'));
+        // dompdf 2 applies the styles of every media type, dompdf 3 those of print only
+        $isDompdf2 = version_compare((string)InstalledVersions::getVersion('dompdf/dompdf'), '3.0.0', '<');
+        $this->assertSame($isDompdf2, $this->isPdfTextBlueWithStyles('@media screen { p { color: #00f; } }'));
+    }
+
+    protected function isPdfTextBlueWithStyles(string $css): bool
+    {
+        $pdfDocument = PDFDocument::fromHTML('<html><head><style>' . $css . '</style></head><body><p>text</p></body></html>');
+        preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', (string)$pdfDocument->mediaItemContent->getBody(), $streams);
+        foreach ($streams[1] as $stream) {
+            // Streams that are not deflated (fonts, metadata) are no page content
+            if (str_contains((string)@gzuncompress($stream), '0.000 0.000 1.000 rg')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public function testPdfPagesAndTextComeFromPopplerNotImagick(): void

@@ -86,7 +86,8 @@ and `APP_DEBUG=0` as real env: no file can ever boot prod in debug.
 12. **One JWT key: the secret `APP_SECURITY_JWT_SIGNING_KEY`**, with the algorithm as the setting
     `Common.Auth.jwtHashMethod` (never an env variable), signs and verifies every token, and every purpose token derives
     its key from it (skill `ddd-standards`). A rename of the key carries its VALUE over: a new value invalidates every
-    token and open signed link. `APP_SECURITY_PASSWORD_HASH_KEY` is a live pepper when the app uses `hash_hmac` for
+    token and open signed link. Length: 32 / 48 / 64 bytes for HS256 / HS384 / HS512 (enforced by `firebase/php-jwt` 7).
+    `APP_SECURITY_PASSWORD_HASH_KEY` is a live pepper when the app uses `hash_hmac` for
     passwords — check before rotating (`references/rotation-and-cleanup.md`).
 13. **Never print a secret value** — in scripts, in tool output, in handoffs. Print lengths, counts, "resolved/placeholder".
 14. **Rotation is additive first, destructive last**: new key → deploy → verify → delete old. Exceptions

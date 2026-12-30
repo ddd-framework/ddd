@@ -35,6 +35,9 @@ if ($claims === false) {
   name, an `APP_SECURITY_JWT_SIGNING_KEY` shorter than 16 characters, or a public key or certificate as `APP_SECURITY_JWT_SIGNING_KEY`.
   An `APP_SECURITY_JWT_SIGNING_KEY` that is still an unresolved `op://` reference throws on every mint and read, plain
   tokens included (`Config::getSecretEnv()`), instead of reading every token as invalid.
+- A plain token (no purpose) is signed with the key itself, and `firebase/php-jwt` 7 wants at least 32 bytes for HS256,
+  48 for HS384, 64 for HS512 (RSA 2048 bits); a shorter key throws an `InternalErrorException` on mint and read. Purpose
+  tokens keep the 16 characters: their derived key is always 32 bytes. Provision 64 random characters, not digits only.
 - Never pass `jwtPurpose` as a parameter yourself (it throws); a plain parameter named `purpose` is yours to use.
 
 ## Reading without a purpose

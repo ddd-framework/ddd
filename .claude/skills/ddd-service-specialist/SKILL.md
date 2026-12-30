@@ -887,7 +887,10 @@ come from `PLATFORM_CACHE_<GROUP>_HOST` / `_PORT` / `_DATABASE` / `_PASSWORD` (`
 group name in upper snake case, `Cache::getEnvName()`, suffixes in `Cache::CACHE_CONFIG_KEYS_BY_ENV_SUFFIX`).
 `PLATFORM_CACHE_<GROUP>_NAMESPACE`, when set, wins over the committed namespace (several deployments on one Redis).
 A Sentinel group reads its sentinels from `PLATFORM_CACHE_<GROUP>_HOSTS` (comma-separated `host:port`); without it the
-group runs as plain Redis on `_HOST` / `_PORT`.
+group runs as plain Redis on `_HOST` / `_PORT`. The group's password goes to the data nodes only, never to a sentinel.
+While no master answers (a failover), a command is tried again every second, at most 20 times, then the connection
+error is thrown; on Predis 2.0.0 and 3.9+ alike (`DDD\Infrastructure\Cache\Predis\Client`; plain Predis 3 waits longer
+after every try, without a limit per wait).
 
 **Tests without a Redis Sentinel:** `DDD\Testing\Cache\InMemoryRedisSentinelCache::installForCacheGroup()` puts an
 in-process double in place of the `redisSentinel` group (`Cache::instance(Cache::CACHE_GROUP_REDIS_SENTINEL)` answers
@@ -951,7 +954,13 @@ $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkToken, 'clouddrive
 - Reads return false, never throw, for a malformed, altered, oversized (`PURPOSE_MAX_JWT_LENGTH`, 4096) or foreign
   token, another algorithm (`none` included), and a token without an integer `expiresAt`. They throw
   `InternalErrorException` only for configuration: an invalid purpose name, a base key (`APP_SECURITY_JWT_SIGNING_KEY`) shorter than
-  16 characters, or a public key as base key. Plain tokens are unchanged.
+  16 characters, or a public key as base key.
+- **Key length of plain tokens (`firebase/php-jwt` 7):** the library refuses a short key: HS256 at least 32 bytes,
+  HS384 48, HS512 64 (`JWTPayload::MINIMUM_KEY_LENGTH_BY_HASH_METHOD`), RSA 2048 bits, ES256 256 bits, ES384 384 bits.
+  Minting and reading then throw an `InternalErrorException` that names `APP_SECURITY_JWT_SIGNING_KEY` and the length
+  (never the key). With `firebase/php-jwt` 6 short keys still work. Purpose tokens are not affected. Code that calls
+  `JWT::decode()` itself and catches everything passes the throwable to
+  `JWTPayload::throwIfSigningKeyRefusedAsTooShort($throwable)` first: a short key must not read as "invalid token".
 - Changing `APP_SECURITY_JWT_SIGNING_KEY` invalidates every purpose token with it.
 - Signed links are a mandatory standard (skill `ddd-standards` › signed tokens): no own HMAC format, no secret per feature.
 
