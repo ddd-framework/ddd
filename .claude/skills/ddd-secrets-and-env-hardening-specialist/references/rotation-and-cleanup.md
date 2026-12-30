@@ -40,7 +40,8 @@ usage log for foreign source IPs. Confluence/Jira tokens: new token, revoke old,
 
 DB: create a NEW user with the new password, deploy, drop the old user (Galera replicates the DROP).
 DB usernames are secrets too (half of the credential pair) — `op://` reference, checker rule `^(PLATFORM_)?DB_.*_USER$`.
-Redis `requirepass`/Sentinel auth: change in one go with the deploy. RabbitMQ DSN: new user, and
+Redis `requirepass` and the Sentinel's `auth-pass` for the data nodes: change in one go with the deploy (the sentinels
+themselves have no password; the Sentinel cache never sends them one). RabbitMQ DSN: new user, and
 **restart the workers** — a compiled container keeps the old DSN (`--no-debug` stale-container trap).
 
 ## 5 Cleanup (only after verification)

@@ -1,6 +1,6 @@
 ---
 name: ddd-composer-update-version
-description: "Release DDD packages and move apps onto them: knowledge gate before every tag (ddd-knowledge-check, knowledge-check.md), version only at release (PRs: only an Unreleased entry), Conventional Commits, bump, tag (tags never moved), Packagist. Apps pin every mgamadeus/* exactly; freeze = a maintenance branch from the pinned tag; hotfix = patch release, a Composer patch the exception. Covers the platform-flag policy (apps pin config.platform.php, plain composer update -W; broad --ignore-platform-reqs poisons the lock), the vendor-copy hazard (never release from vendor/), the module release order, the dependency-floor cascade, troubleshooting a version not landing. Use when releasing any DDD package, the knowledge or server-messages check fails, merging a PR that set a version, pinning or moving an app's mgamadeus/* versions, an app lags behind a release, a freeze or hotfix, running composer update in an app, choosing platform flags, propagating a fix through the module chain, or moving an app to Symfony 7.4."
+description: "Release DDD packages and move apps onto them: knowledge gate before every tag (ddd-knowledge-check, knowledge-check.md), version only at release (PRs: only an Unreleased entry), Conventional Commits, bump, tag (tags never moved), Packagist. Apps pin every mgamadeus/* exactly; freeze = a maintenance branch from the pinned tag; hotfix = patch release, a Composer patch the exception. Covers the platform-flag policy (apps pin config.platform.php, plain composer update -W; broad --ignore-platform-reqs poisons the lock), never release from vendor/, the module release order, the dependency-floor cascade, troubleshooting a version not landing. Use when releasing any DDD package, the knowledge or server-messages check fails, merging a PR that set a version, pinning or moving an app's mgamadeus/* versions, an app lags behind a release, a freeze or hotfix, running composer update in an app, platform flags, propagating a fix through the module chain, or moving an app to Symfony 7.4, php-jwt 7, dompdf 3, Predis 3."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -246,6 +246,33 @@ cd /path/to/consuming-app && composer update mgamadeus/ddd-... -W
 `-W` also moves every dependency of the package that has a newer allowed version (e.g. `mgamadeus/ddd`,
 `doctrine/doctrine-bundle`, `guzzlehttp/psr7` when only a module was meant). To change just the package in the lock,
 leave `-W` out; add it when the resolver refuses because the new version needs newer dependencies.
+
+### Moving to php-jwt 7, dompdf 3 and Predis 3 (ddd 4.16.0)
+
+ddd 4.16.0 allows the lines without a security advisory beside the old ones: `predis/predis` `2.0.0 || ^3.9`,
+`dompdf/dompdf` `^2.0 || ^3.1.6`, `firebase/php-jwt` `^6.10 || ^7.0`.
+
+```bash
+composer update mgamadeus/ddd predis/predis dompdf/dompdf firebase/php-jwt   # without -W: nothing else moves
+```
+
+`composer update mgamadeus/ddd -W` moves them as well. An own requirement that pins an old line is widened first; to
+stay on an old line for now, name it in the application's own `require` (`"firebase/php-jwt": "^6.10"`). After the move,
+drop their entries from the ignored advisories.
+
+- **php-jwt 7, before the move:** check the length of `APP_SECURITY_JWT_SIGNING_KEY` (32 / 48 / 64 bytes for HS256 /
+  HS384 / HS512, RSA 2048 bits). A shorter key fails every login with an `InternalErrorException`; a new key logs
+  everyone out once and ends open signed links. Skill `ddd-service-specialist` › "JWT for Secure Tokens".
+- **dompdf 3:** `PDFDocument::fromHTML()` renders for the media type `print`. These no longer apply: `@media screen`,
+  `<style media="screen">`, a list in the attribute (`<style media="print, screen">`), width queries that do not fit the
+  page. Move such rules to `@media print` or drop the media type, or override `PDFDocument::getHtmlMediaType()`. In own
+  Dompdf code `defaultMediaType` must be a string, and a missing image no longer prints "Image not found or type
+  unknown". `phenx/php-font-lib` / `phenx/php-svg-lib` are now `dompdf/php-font-lib` / `dompdf/php-svg-lib`: drop own
+  requirements of the old names.
+- **Predis 3 in own code:** a failed connect throws `Predis\Connection\Resource\Exception\StreamInitException` (a
+  `PredisException`, neither `ConnectionException` nor `CommunicationException`): widen catch blocks. A plain
+  `Predis\Client` with Sentinel waits longer after every failed try, without an upper limit; the framework's client does
+  not (skill `ddd-service-specialist`, cache groups). An own `OptionsInterface` implementation needs `__set()`.
 
 ### Why — `config.platform.php` is the mechanism now
 

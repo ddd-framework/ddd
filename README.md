@@ -1,6 +1,6 @@
 # mgamadeus/ddd
 
-A Domain-Driven Design entity framework built on top of Symfony 7.3 and Doctrine ORM for PHP 8.3+.
+A Domain-Driven Design entity framework built on top of Symfony 7.4 and Doctrine ORM for PHP 8.3+.
 
 ## Overview
 
@@ -24,7 +24,7 @@ A Domain-Driven Design entity framework built on top of Symfony 7.3 and Doctrine
 ## Requirements
 
 - PHP >= 8.3
-- Symfony 7.3
+- Symfony 7.4
 - Doctrine ORM ^2.13
 - Extensions: `ctype`, `dom`, `gd`, `iconv`, `libxml`, `openssl`, `zlib`, `imagick`
 

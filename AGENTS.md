@@ -1,8 +1,8 @@
 # mgamadeus/ddd -- DDD Entity Framework
 
-A Domain-Driven Design entity framework built on top of Symfony 7.3 and Doctrine ORM, providing a complete stack for building DDD-based PHP applications with entities, repositories, services, lazy loading, query options, and auto-generated database models.
+A Domain-Driven Design entity framework built on top of Symfony 7.4 and Doctrine ORM, providing a complete stack for building DDD-based PHP applications with entities, repositories, services, lazy loading, query options, and auto-generated database models.
 
-**Package:** `mgamadeus/ddd` (v2.10.x)
+**Package:** `mgamadeus/ddd` (v4.x)
 **PHP:** >= 8.3
 **License:** MIT
 **Namespace:** `DDD\`
@@ -53,7 +53,7 @@ src/
 | Component | Technology | Version |
 |-----------|------------|---------|
 | Language | PHP | >= 8.3 |
-| Framework | Symfony | 7.3.* |
+| Framework | Symfony | 7.4.* |
 | ORM | Doctrine | ^2.13 |
 | Cache | Redis / Predis | 2.0.0 or ^3.9 |
 | HTTP | Guzzle | ^7.5 |
@@ -738,6 +738,7 @@ $linkJwt = JWTPayload::createJWTFromParameters(['n' => 5], 600, purpose: 'cloudd
 $params = JWTPayload::getParametersFromJWT($linkJwt, 'clouddrive.content');               // false: invalid, expired, other purpose
 $params = JWTPayload::getParametersFromJWTIgnoringExpiry($linkJwt, 'clouddrive.content'); // keeps expiresAt: expired vs forged
 // A read without a purpose refuses every token carrying jwtPurpose; a base key under 16 characters throws (purpose path only)
+// Plain tokens with firebase/php-jwt 7: the key needs 32 / 48 / 64 bytes for HS256 / HS384 / HS512, else InternalErrorException
 // The base key must be secret (never a public key); the ignoring-expiry read leaves the expiresAt check to its caller
 ```
 

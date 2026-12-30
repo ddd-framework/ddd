@@ -1,6 +1,6 @@
 ---
 name: ddd-untrusted-input-specialist
-description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files, declared types) from being run as code. Covers the 8-point rule and helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, batch), HtmlMarkdownConverter, SafeXml, ContainedPath, IsolatedProcess (bubblewrap, gVisor), ArchiveInspector, DocumentTextExtractionService, UntrustedContentResponseDto, ExcelDocument, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer; sink scan UntrustedSinkScanTestCase + allowlist, ImageMagick policy.xml (no time limit), app:untrusted-input:check-runtime. Use when handling an upload or image, fetching user URLs, turning a page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, reading a document's text, rendering SVG to PNG, running a converter, an Excel export, a worker or PHP-FPM exits on an image (time limit exceeded), showing or creating a file name, sink scan fails, Ghostscript is found, or ImageMagick refuses jpeg or draws no text."
+description: "Keeps foreign input (uploads, mail, URLs, API bodies, model output, drive files) from being run as code. Covers the rule and helpers: RasterImageDecoder, GuardedHttpFetchService (SSRF-safe, batch), HtmlMarkdownConverter, SafeXml, ContainedPath, IsolatedProcess (bubblewrap, gVisor), ArchiveInspector, DocumentTextExtractionService, UntrustedContentResponseDto, ExcelDocument, Datafilter sanitizeHtml, UnsafeNameCharacters, SvgSanitizer, SvgRasterizer; sink scan UntrustedSinkScanTestCase + allowlist, ImageMagick policy.xml (no time limit), app:untrusted-input:check-runtime. Use when handling an upload or image, fetching user URLs, turning a page into text for a model, serving an attachment, parsing XML, SVG, PDF, Office or ZIP, reading a document's text, rendering SVG to PNG, running a converter, an Excel export, HTML to PDF loses styles, a worker or PHP-FPM exits on an image (time limit exceeded), showing or creating a file name, sink scan fails, Ghostscript is found, or ImageMagick refuses jpeg or draws no text."
 metadata:
   author: mgamadeus
   version: "1.0.0"
@@ -469,8 +469,9 @@ Errors: refused content throws `UntrustedContentException` (a 400); a refused im
   `loadFromSource()` fetches guarded and refuses stream wrappers (`phar://`, `php://`, `data:`).
 - `PDFDocument`: pages by poppler `pdftoppm`, text by `pdftotext`, OCR by `tesseract`, each an `IsolatedProcess`; never
   Imagick or Ghostscript. `fromHTML()`: Dompdf without PHP, JavaScript and remote resources (`data:` images work),
-  with dompdf 3 rendered for the media type `print` (styles for `screen` only do not apply), with dompdf 2 for every
-  media type; a subclass overrides `getHtmlMediaType()`.
+  with dompdf 3 rendered for the media type `print` (not applied: `@media screen`, `<style media="screen">`, a list in
+  the attribute such as `<style media="print, screen">`, width queries that do not fit the page), with dompdf 2 with the
+  styles of every media type; a subclass overrides `PDFDocument::getHtmlMediaType()` (`print`, or `true` on dompdf 2).
 - `FileResponseDto` (and every subclass) sends `nosniff` and the sandbox CSP (PDF without CSP); `ImageResponseDto`
   serves only image types, anything else as `application/octet-stream` attachment; PDF / Excel downloads encode the
   file name.

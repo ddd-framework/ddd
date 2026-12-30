@@ -30,7 +30,8 @@ Notes on what applications must do after an upgrade. Every release is described 
   such styles: move them to `@media print` or drop the media type, or override `PDFDocument::getHtmlMediaType()` in a
   subclass.
 - `DDD\Infrastructure\Cache\Predis\*` (the Redis Sentinel client) extends the Predis classes instead of copying them.
-  Behaviour is unchanged on both lines: no credentials to sentinels, a lost master is retried every second, 20 times.
+  The same on both lines: no credentials to sentinels; while the master is lost, a single command is retried every
+  second, 20 times.
 
 ### For code that uses these libraries directly
 
